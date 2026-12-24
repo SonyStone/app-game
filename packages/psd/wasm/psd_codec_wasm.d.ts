@@ -1,25 +1,11 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * Reads persisted styles, vectors, locks, labels, metadata and XMP without renderer admission.
- * Vector frame queries are separate from stored values and report malformed-name/rectangle refusals.
- * Optional fields are null when absent or differently tagged. Unknown descriptor leaves stay in sourceBlock.
- * Physical record indices refer to the selected layer-info section and change after structural edits.
+ * Converts measured horizontal SelectionPoints and positioned origins into legacy pen and mark
+ * arrays, including a supplied uniform shadow scale for strike descent. This imports source
+ * caches. It does not shape text, reconstruct missing font context, or authorize edited saves.
  */
-export function readPsdSource(bytes: Uint8Array): PsdSourceSnapshot;
-/**
- * Reads the bounded J-metadata query model. Missing scalars use confirmed defaults 30 and 1.
- * Refused carriers return null plus an explicit reason. File Info may contain independently
- * admitted fields and field-specific refusals. This does not edit source, infer comp selection,
- * reconcile copyright or normalize a document for saving.
- */
-export function readPsdMetadataQueries(bytes: Uint8Array): PsdMetadataQueries;
-/**
- * Writes current engine values using the reference format binary32 decimals and canonical whitespace.
- * Does not import a layout, resolve fonts or authorize an edited PSD/PSB save. The original bytes
- * remain unchanged. Malformed packets and unsupported scalar/array encodings throw.
- */
-export function writeTypeEngineValues26(bytes: Uint8Array): Uint8Array;
+export function projectTypeEngineSelection26(bytes: Uint8Array, fonts: TypeEngineFontVersion[]): Uint8Array;
 /**
  * Projects measured schema-13/14 horizontal cached engine data into save schema 7 for compatibility
  * comparison. This is a diagnostic candidate. It does not produce local TySh descriptors, validate
@@ -29,17 +15,21 @@ export function writeTypeEngineValues26(bytes: Uint8Array): Uint8Array;
  */
 export function projectTypeEngineSave26(bytes: Uint8Array, fonts: TypeEngineFontVersion[]): Uint8Array;
 /**
+ * Formats one finite binary32 engine real. Values beyond the measured native magnitude throw.
+ */
+export function formatTypeEngineReal26(value: number): Uint8Array;
+/**
+ * Writes current engine values using the reference format binary32 decimals and canonical whitespace.
+ * Does not import a layout, resolve fonts or authorize an edited PSD/PSB save. The original bytes
+ * remain unchanged. Malformed packets and unsupported scalar/array encodings throw.
+ */
+export function writeTypeEngineValues26(bytes: Uint8Array): Uint8Array;
+/**
  * Converts modern horizontal cache origins through the native visual-origin addition before
  * projecting schema 13/14. This converts stored coordinates, never shapes glyphs. Remaining
  * import/layout dependencies still require comparison; no editor admission changes.
  */
 export function projectTypeEngineGeometry26(bytes: Uint8Array, fonts: TypeEngineFontVersion[]): Uint8Array;
-/**
- * Converts measured horizontal SelectionPoints and positioned origins into legacy pen and mark
- * arrays, including a supplied uniform shadow scale for strike descent. This imports source
- * caches. It does not shape text, reconstruct missing font context, or authorize edited saves.
- */
-export function projectTypeEngineSelection26(bytes: Uint8Array, fonts: TypeEngineFontVersion[]): Uint8Array;
 /**
  * Converts measured modern major-axis caches and segment indices into schema 7.
  * Vertical caches require zero major origins and retain source layout and glyph IDs. Metric-box
@@ -48,27 +38,6 @@ export function projectTypeEngineSelection26(bytes: Uint8Array, fonts: TypeEngin
  * it does not shape text, compute vertical font geometry or authorize edited saves.
  */
 export function projectTypeEngineLayoutCache26(bytes: Uint8Array, fonts: TypeEngineFontVersion[]): Uint8Array;
-/**
- * Formats one finite binary32 engine real. Values beyond the measured native magnitude throw.
- */
-export function formatTypeEngineReal26(value: number): Uint8Array;
-/**
- * Computes local y-down ink from exact supplied font bytes and already positioned glyph IDs.
- * Standard TrueType hinting only. Missing fonts, variable/CFF faces, nonfinite values and
- * unsupported outline programs throw. Does not shape text or authorize a document save.
- */
-export function computeTypeGlyphInk26(fonts: TypeGlyphFont26[], glyphs: TypePositionedGlyph26[], tx: number, ty: number): Float32Array;
-/**
- * Computes supplied-font ink and returns a complete diagnostic TySh candidate in explicit
- * points units. Supply `unitsPerPixel = 72 / resolution`. Other import/layout properties remain
- * source-dependent; a returned packet is not an editor admission certificate.
- */
-export function writeTypeLayerGlyphs26(bytes: Uint8Array, fonts: TypeGlyphFont26[], glyphs: TypePositionedGlyph26[], units_per_pixel: number): Uint8Array;
-/**
- * Reads native-normalized OS/2 metric words from explicit static TrueType bytes.
- * Returns typo ascent/descent/gap, cap and x-height, with absent fields represented as null.
- */
-export function readTypeFontMetrics26(bytes: Uint8Array, face_index: number): any;
 /**
  * Computes ordinary TrueType box/point baselines from supplied bytes and explicit manual leading.
  * The caller establishes line breaks; `count` is at most 1,000,000 and `leading` is finite/positive.
@@ -79,6 +48,12 @@ export function readTypeFontMetrics26(bytes: Uint8Array, face_index: number): an
  */
 export function computeTypeManualBaselines26(bytes: Uint8Array, face_index: number, size: number, leading: number, count: number, boxed: boolean): Float32Array;
 /**
+ * Computes supplied-font ink and returns a complete diagnostic TySh candidate in explicit
+ * points units. Supply `unitsPerPixel = 72 / resolution`. Other import/layout properties remain
+ * source-dependent; a returned packet is not an editor admission certificate.
+ */
+export function writeTypeLayerGlyphs26(bytes: Uint8Array, fonts: TypeGlyphFont26[], glyphs: TypePositionedGlyph26[], units_per_pixel: number): Uint8Array;
+/**
  * Accumulates nominal hmtx advances with explicit shaped design adjustments and point spacing.
  * Supply glyph IDs, signed design-unit adjustments and point spacing with equal lengths, plus a
  * size in 0.5..=32767 points. Returns one binary32 point pen per glyph and a terminal pen, starting
@@ -86,6 +61,21 @@ export function computeTypeManualBaselines26(bytes: Uint8Array, face_index: numb
  * Does not perform shaping, kerning, host font lookup or choose terminal tracking or save admission.
  */
 export function computeTypeHorizontalPens26(bytes: Uint8Array, face_index: number, glyphs: Uint16Array, size: number, adjustments: Int32Array, spacing: Float32Array): Float32Array;
+/**
+ * Reads native-normalized OS/2 metric words from explicit static TrueType bytes.
+ * Returns typo ascent/descent/gap, cap and x-height, with absent fields represented as null.
+ */
+export function readTypeFontMetrics26(bytes: Uint8Array, face_index: number): any;
+/**
+ * Computes local y-down ink from exact supplied font bytes and already positioned glyph IDs.
+ * Standard TrueType hinting only. Missing fonts, variable/CFF faces, nonfinite values and
+ * unsupported outline programs throw. Does not shape text or authorize a document save.
+ */
+export function computeTypeGlyphInk26(fonts: TypeGlyphFont26[], glyphs: TypePositionedGlyph26[], tx: number, ty: number): Float32Array;
+/**
+ * Reads the raster layers of an RGB, Grayscale or Bitmap PSD or PSB at any depth, groups flattened.
+ */
+export function readPsd(bytes: Uint8Array): any;
 /**
  * Rasterizes one upright stem-free CFF2 glyph with Strong AA at 13.375..47.5625 px.
  * The caller supplies actual single-face OTTO font bytes, a complete signed 16.16 design tuple
@@ -95,17 +85,6 @@ export function computeTypeHorizontalPens26(bytes: Uint8Array, face_index: numbe
  * Returns coverage and document-space bounds only. This does not admit CFF2 to addTextFont or SetText.
  */
 export function rasterizeCff2Strong(font_bytes: Uint8Array, design_coordinates: readonly number[], character: string, size: number, origin_x: number, origin_y: number): PsdCff2Coverage;
-/**
- * Check prepared native-layout bytes under the closed the reference format v1 contract.
- * Throws on unsupported metadata layouts. A false result grants no save certificate.
- */
-export function checkPhotoshop26Save(left: Uint8Array, right: Uint8Array): any;
-/**
- * Generate an independent baseline JPEG in the reference format resource-1036 envelope.
- * Complete sRGB8 RGBA canvas pixels and explicit resolution are required. Resizing
- * refuses. This proves thumbnail generation only, never editor-save equivalence.
- */
-export function generatePhotoshop26Thumbnail(width: number, height: number, resolution: number, rgba: Uint8Array): Uint8Array;
 /**
  * Write one saved-history event using explicit retained metadata state.
  * If retained_instance_id matches the final event's instanceID, updates only action,
@@ -119,416 +98,101 @@ export function generatePhotoshop26Thumbnail(width: number, height: number, reso
  */
 export function writeSavedHistory(xmp: Uint8Array, context: PsdPhotoshop26SaveContext, retained_instance_id?: string | null): Uint8Array;
 /**
- * Reads the raster layers of an RGB, Grayscale or Bitmap PSD or PSB at any depth, groups flattened.
+ * Check prepared native-layout bytes under the closed the reference format v1 contract.
+ * Throws on unsupported metadata layouts. A false result grants no save certificate.
  */
-export function readPsd(bytes: Uint8Array): any;
-
-/** Persisted source snapshot. It contains no selection, zoom, document dirty bit or linked-file OS state. */
-export interface PsdSourceSnapshot {
-  /** Layers in physical source order. Record indices change after structural edits. */ readonly layers: readonly PsdSourceLayer[];
-  /** Resource 1060 bytes, including encoding and padding; null when absent. */ readonly xmp: Uint8Array | null;
-}
-/** Persisted source properties. Null means absent, never a synthesized default. */
-export interface PsdSourceLayer {
-  /** Lossless vector authoring models and bounded frame query, without geometry/edit admission. */ readonly vector: PsdVectorSource;
-  /** Index in the selected layer-info section. */ readonly recordIndex: number;
-  /** Stored lyid, null if absent. */ readonly layerId: number | null;
-  /** Raw lspf bits plus their named stored flags, null without lspf. */ readonly locks: SourceLocks | null;
-  /** Stored lclr index and the reference format enum name, null without lclr. */ readonly label: SourceLabel | null;
-  /** Winning modern source block, null without modern styles. Legacy lrFX stays separate. */ readonly styles: SourceStyles | null;
-  /** First legacy lrFX storage block; no rendering or edit admission follows from typing. */ readonly legacyStyles: LegacyStyleSource | null;
-  /** Persisted shmd envelope, null without the block. Payloads are retained as bytes. */ readonly metadata: SourceMetadata | null;
-}
-/** Stored lock flags. Background runtime defaults are not inserted. */
-export interface SourceLocks {
-  /** All 32 bits, including reserved bits. */ readonly bits: number;
-  /** Bit 0. */ readonly transparency: boolean;
-  /** Bit 1. */ readonly composite: boolean;
-  /** Bit 2. */ readonly position: boolean;
-  /** Bit 3. */ readonly artboardAutonest: boolean;
-  /** Bit 31. */ readonly all: boolean;
-}
-/** Persisted layer color label. */
-export interface SourceLabel {
-  /** Raw unsigned label index. */ readonly index: number;
-  /** the reference format AM name, null for an unknown index. */ readonly name: string | null;
-}
-/** Lossless shmd records and tail. */
-export interface SourceMetadata {
-  /** Source order, including duplicate keys. */ readonly records: readonly SourceMetadataEntry[];
-  /** Bytes following the declared record count. */ readonly trailing: Uint8Array;
-}
-/** A shmd record; opaque payloads do not imply typed AM metadata coverage. */
-export interface SourceMetadataEntry {
-  /** Four source signature bytes. */ readonly signature: Uint8Array;
-  /** Four metadata-key bytes. */ readonly key: Uint8Array;
-  /** Raw copy-on-sheet byte. */ readonly copyOnSheet: number;
-  /** Three reserved bytes. */ readonly reserved: Uint8Array;
-  /** Original payload and its padding. */ readonly payload: Uint8Array;
-}
-/** Stored SourceStyles snapshot; fields retain source precision and absence. */
-export interface SourceStyles {
-  /** Winning block key. */ readonly key: Uint8Array;
-  /** Stored effects version. */ readonly version: number;
-  /** Stored master switch; missing imports as true in the rendering projection. */ readonly masterFxSwitch: boolean | null;
-  /** Stored style scale, with its unit and binary64 value. */ readonly scale: SourceNumber | null;
-  /** Known families in physical source order, including disabled/UI-only instances. */ readonly instances: readonly (SourceInstance)[];
-  /** Original block bytes, including unknown entries and padding. */ readonly sourceBlock: Uint8Array;
-}
-/** Stored SourceInstance snapshot; fields retain source precision and absence. */
-export interface SourceInstance {
-  /** Family's source key, retaining the single versus Multi distinction. */ readonly key: Uint8Array;
-  /** Position in the family's source list, zero for a singleton. */ readonly index: number;
-  /** Stored settings, independent from renderer defaults and projections. */ readonly settings: SourceSettings;
-}
-/** Stored SourceSettings snapshot; fields retain source precision and absence. */
-export interface SourceSettings {
-  /** Stored `enab`; absent or differently tagged leaves remain None. */ readonly enabled: boolean | null;
-  /** Stored `present`; absent or differently tagged leaves remain None. */ readonly present: boolean | null;
-  /** Stored `showInDialog`; absent or differently tagged leaves remain None. */ readonly showInDialog: boolean | null;
-  /** Stored `AntA`; absent or differently tagged leaves remain None. */ readonly antiAlias: boolean | null;
-  /** Stored `uglg`; absent or differently tagged leaves remain None. */ readonly useGlobalAngle: boolean | null;
-  /** Stored `layerConceals`; absent or differently tagged leaves remain None. */ readonly layerConceals: boolean | null;
-  /** Stored `Invr`; absent or differently tagged leaves remain None. */ readonly invert: boolean | null;
-  /** Stored `overprint`; absent or differently tagged leaves remain None. */ readonly overprint: boolean | null;
-  /** Stored `useShape`; absent or differently tagged leaves remain None. */ readonly useShape: boolean | null;
-  /** Stored `useTexture`; absent or differently tagged leaves remain None. */ readonly useTexture: boolean | null;
-  /** Stored `antialiasGloss`; absent or differently tagged leaves remain None. */ readonly antialiasGloss: boolean | null;
-  /** Stored `InvT`; absent or differently tagged leaves remain None. */ readonly invertTexture: boolean | null;
-  /** Stored `Algn`; absent or differently tagged leaves remain None. */ readonly align: boolean | null;
-  /** Stored `Rvrs`; absent or differently tagged leaves remain None. */ readonly reverse: boolean | null;
-  /** Stored `Dthr`; absent or differently tagged leaves remain None. */ readonly dither: boolean | null;
-  /** Stored `Lnkd`; absent or differently tagged leaves remain None. */ readonly linked: boolean | null;
-  /** Stored `Opct`; absent or differently tagged leaves remain None. */ readonly opacity: SourceNumber | null;
-  /** Stored `hglO`; absent or differently tagged leaves remain None. */ readonly highlightOpacity: SourceNumber | null;
-  /** Stored `sdwO`; absent or differently tagged leaves remain None. */ readonly shadowOpacity: SourceNumber | null;
-  /** Stored `Dstn`; absent or differently tagged leaves remain None. */ readonly distance: SourceNumber | null;
-  /** Stored `blur`; absent or differently tagged leaves remain None. */ readonly blur: SourceNumber | null;
-  /** Stored `Ckmt`; absent or differently tagged leaves remain None. */ readonly choke: SourceNumber | null;
-  /** Stored `Nose`; absent or differently tagged leaves remain None. */ readonly noise: SourceNumber | null;
-  /** Stored `Angl`; absent or differently tagged leaves remain None. */ readonly angle: SourceNumber | null;
-  /** Stored `lagl`; absent or differently tagged leaves remain None. */ readonly localLightingAngle: SourceNumber | null;
-  /** Stored `Lald`; absent or differently tagged leaves remain None. */ readonly localLightingAltitude: SourceNumber | null;
-  /** Stored `ShdN`; absent or differently tagged leaves remain None. */ readonly shadingNoise: SourceNumber | null;
-  /** Stored `Inpr`; absent or differently tagged leaves remain None. */ readonly inputRange: SourceNumber | null;
-  /** Stored `Sz  `; absent or differently tagged leaves remain None. */ readonly size: SourceNumber | null;
-  /** Stored `srgR`; absent or differently tagged leaves remain None. */ readonly strength: SourceNumber | null;
-  /** Stored `Sftn`; absent or differently tagged leaves remain None. */ readonly softness: SourceNumber | null;
-  /** Stored `textureDepth`; absent or differently tagged leaves remain None. */ readonly textureDepth: SourceNumber | null;
-  /** Stored `Scl `; absent or differently tagged leaves remain None. */ readonly scale: SourceNumber | null;
-  /** Stored `Md  `; absent or differently tagged leaves remain None. */ readonly mode: SourceEnum | null;
-  /** Stored `hglM`; absent or differently tagged leaves remain None. */ readonly highlightMode: SourceEnum | null;
-  /** Stored `sdwM`; absent or differently tagged leaves remain None. */ readonly shadowMode: SourceEnum | null;
-  /** Stored `bvlS`; absent or differently tagged leaves remain None. */ readonly bevelStyle: SourceEnum | null;
-  /** Stored `bvlT`; absent or differently tagged leaves remain None. */ readonly bevelTechnique: SourceEnum | null;
-  /** Stored `bvlD`; absent or differently tagged leaves remain None. */ readonly bevelDirection: SourceEnum | null;
-  /** Stored `GlwT`; absent or differently tagged leaves remain None. */ readonly glowTechnique: SourceEnum | null;
-  /** Stored `glwS`; absent or differently tagged leaves remain None. */ readonly innerGlowSource: SourceEnum | null;
-  /** Stored `Styl`; absent or differently tagged leaves remain None. */ readonly style: SourceEnum | null;
-  /** Stored `PntT`; absent or differently tagged leaves remain None. */ readonly paintType: SourceEnum | null;
-  /** Stored `Type`; absent or differently tagged leaves remain None. */ readonly gradientType: SourceEnum | null;
-  /** Stored `gradientsInterpolationMethod`; absent or differently tagged leaves remain None. */ readonly interpolation: SourceEnum | null;
-  /** Stored `gs99`, the Gradient Overlay interpolation selector; absence stays distinct from the stroke/glow key. */ readonly gradientInterpolation: SourceEnum | null;
-  /** Stored `Clr `; absent or differently tagged leaves remain None. */ readonly color: SourceColor | null;
-  /** Stored `hglC`; absent or differently tagged leaves remain None. */ readonly highlightColor: SourceColor | null;
-  /** Stored `sdwC`; absent or differently tagged leaves remain None. */ readonly shadowColor: SourceColor | null;
-  /** Stored `TrnS`; absent or differently tagged leaves remain None. */ readonly transferSpec: SourceContour | null;
-  /** Stored `MpgS`; absent or differently tagged leaves remain None. */ readonly mappingShape: SourceContour | null;
-  /** Stored `TrnS`; absent or differently tagged leaves remain None. */ readonly transparencyShape: SourceContour | null;
-  /** Stored `Grad`; absent or differently tagged leaves remain None. */ readonly gradient: SourceGradient | null;
-  /** Stored `Ptrn`; absent or differently tagged leaves remain None. */ readonly pattern: SourcePattern | null;
-  /** Stored `phase`; absent or differently tagged leaves remain None. */ readonly phase: SourcePoint | null;
-  /** Stored `Ofst`; absent or differently tagged leaves remain None. */ readonly offset: SourcePoint | null;
-}
-/** Stored SourceNumber snapshot; fields retain source precision and absence. */
-export interface SourceNumber {
-  /** Exact binary64 value, without color scaling, percent conversion or byte rounding. */ readonly value: number;
-  /** Unit FourCC, None for an untagged numeric value. */ readonly unit: readonly (number)[] | null;
-  /** True only for the original signed-integer value tag. */ readonly integer: boolean;
-}
-/** Stored SourceEnum snapshot; fields retain source precision and absence. */
-export interface SourceEnum {
-  /** Original domain and selected identifier. */ readonly value: SourceEnumValue;
-}
-/** Stored SourceColor snapshot; fields retain source precision and absence. */
-export interface SourceColor {
-  /** Descriptor color class, such as RGBC, CMYC, LbCl, Grsc or RGBT. */ readonly class: readonly (number)[];
-  /** Red, green and blue in source RGB component units. */ readonly rgb: readonly (SourceNumber | null)[];
-  /** Float RGB components, stored separately from ordinary RGB components. */ readonly rgbFloat: readonly (SourceNumber | null)[];
-  /** Cyan, magenta, yellow and black source percentages. */ readonly cmyk: readonly (SourceNumber | null)[];
-  /** Lab lightness, a and b. */ readonly lab: readonly (SourceNumber | null)[];
-  /** Gray source component. */ readonly gray: SourceNumber | null;
-  /** Hue, saturation and brightness source components. */ readonly hsb: readonly (SourceNumber | null)[];
-}
-/** Stored SourcePoint snapshot; fields retain source precision and absence. */
-export interface SourcePoint {
-  /** Horizontal source coordinate. */ readonly horizontal: SourceNumber | null;
-  /** Vertical source coordinate. */ readonly vertical: SourceNumber | null;
-}
-/** Stored SourceContour snapshot; fields retain source precision and absence. */
-export interface SourceContour {
-  /** Raw UTF16 contour name, including any terminator. */ readonly name: Uint16Array | null;
-  /** Ordered points, None if the list is absent or differently tagged. */ readonly points: readonly (SourceContourPoint)[] | null;
-}
-/** Stored SourceContourPoint snapshot; fields retain source precision and absence. */
-export interface SourceContourPoint {
-  /** Exact source coordinates. */ readonly point: SourcePoint;
-  /** Optional continuity flag. Absence is distinct from false. */ readonly continuity: boolean | null;
-}
-/** Stored SourceGradient snapshot; fields retain source precision and absence. */
-export interface SourceGradient {
-  /** Raw UTF16 name, including any terminator. */ readonly name: Uint16Array | null;
-  /** Stored gradient form, including noise gradients. */ readonly form: SourceEnum | null;
-  /** Stored interpolation smoothness. */ readonly smoothness: SourceNumber | null;
-  /** Source color stops; None without the list. */ readonly colors: readonly (SourceColorStop)[] | null;
-  /** Source transparency stops; None without the list. */ readonly transparency: readonly (SourceOpacityStop)[] | null;
-}
-/** Stored SourceColorStop snapshot; fields retain source precision and absence. */
-export interface SourceColorStop {
-  /** Stored position, conventionally 0..4096. */ readonly location: SourceNumber | null;
-  /** Stored midpoint percentage. */ readonly midpoint: SourceNumber | null;
-  /** Stored color without conversion. */ readonly color: SourceColor | null;
-  /** User/foreground/background color-stop type. */ readonly kind: SourceEnum | null;
-}
-/** Stored SourceOpacityStop snapshot; fields retain source precision and absence. */
-export interface SourceOpacityStop {
-  /** Stored position. */ readonly location: SourceNumber | null;
-  /** Stored midpoint. */ readonly midpoint: SourceNumber | null;
-  /** Exact stored opacity percentage. */ readonly opacity: SourceNumber | null;
-}
-/** Stored SourcePattern snapshot; fields retain source precision and absence. */
-export interface SourcePattern {
-  /** Raw UTF16 display name, including any terminator. */ readonly name: Uint16Array | null;
-  /** Raw UTF16 pattern identifier, including any terminator. */ readonly id: Uint16Array | null;
-}
-/** Exact enum identifiers as text; the original FourCC/string envelope remains in sourceBlock. */
-export interface SourceEnumValue {
-  /** Enum domain. */ readonly type: string;
-  /** Selected identifier, including unknown values. */ readonly value: string;
-}
-/** Ordered lossless lrFX storage, independent of modern effects and render admission. */
-export interface LegacyStyleSource {
-  readonly version: number;
-  readonly records: readonly LegacyRecord[];
-  readonly tail: Uint8Array;
-  readonly sourceBlock: Uint8Array;
-}
-export interface LegacyRecord {
-  readonly signature: Uint8Array;
-  readonly key: Uint8Array;
-  readonly body: Uint8Array;
-  readonly tail: Uint8Array;
-  readonly settings: LegacySettings;
-}
-export type LegacySettings =
-  | (LegacyCommon & { readonly kind: 'common' })
-  | (LegacyShadow & { readonly kind: 'shadow' })
-  | (LegacyGlow & { readonly kind: 'glow' })
-  | (LegacyBevel & { readonly kind: 'bevel' })
-  | (LegacyOverlay & { readonly kind: 'overlay' })
-  | { readonly kind: 'opaque' };
-export interface LegacyCommon {
- /** Stored version, without normalization. */ readonly version: number;
- /** Stored common visibility byte; Photoshop26 reads and discards it. */ readonly visible: number;
- /** Reserved bytes preserved exactly. */ readonly reserved: readonly number[];
-}
-export interface LegacyShadow {
- /** Stored record version. */ readonly version: number;
- /** Unsigned 16.16 blur. */ readonly blur: number;
- /** Unsigned 16.16 intensity; runtime may convert it to a contour. */ readonly intensity: number;
- /** Signed 16.16 local angle. */ readonly angle: number;
- /** Unsigned 16.16 distance. */ readonly distance: number;
- /** Imported legacy color. */ readonly color: LegacyColor;
- /** Stored blend signature and key. */ readonly mode: LegacyMode;
- /** Stored enable byte. */ readonly enabled: number;
- /** Stored global-light byte. */ readonly useGlobalAngle: number;
- /** Stored opacity byte. */ readonly opacity: number;
- /** Optional compatibility color tail; ignored by the PS26 importer. */ readonly nativeColor: LegacyColor | null;
-}
-export interface LegacyGlow {
- /** Stored record version. */ readonly version: number;
- /** Unsigned 16.16 blur. */ readonly blur: number;
- /** Unsigned 16.16 intensity. */ readonly intensity: number;
- /** Imported color. */ readonly color: LegacyColor;
- /** Stored blend signature and key. */ readonly mode: LegacyMode;
- /** Stored enable byte. */ readonly enabled: number;
- /** Stored opacity byte. */ readonly opacity: number;
- /** Inner Glow source byte, present for versions above zero in PS26. */ readonly invert: number | null;
- /** Optional ignored compatibility color tail. */ readonly nativeColor: LegacyColor | null;
-}
-export interface LegacyBevel {
- /** Stored record version. */ readonly version: number;
- /** Signed 16.16 angle. */ readonly angle: number;
- /** Unsigned 16.16 legacy strength, before runtime division by blur. */ readonly strength: number;
- /** Unsigned 16.16 blur, before style-dependent runtime doubling. */ readonly blur: number;
- /** Stored highlight blend mode. */ readonly highlightMode: LegacyMode;
- /** Stored shadow blend mode. */ readonly shadowMode: LegacyMode;
- /** Imported highlight color. */ readonly highlightColor: LegacyColor;
- /** Imported shadow color. */ readonly shadowColor: LegacyColor;
- /** Stored style index. */ readonly style: number;
- /** Stored highlight opacity byte. */ readonly highlightOpacity: number;
- /** Stored shadow opacity byte. */ readonly shadowOpacity: number;
- /** Stored enable byte. */ readonly enabled: number;
- /** Stored global-light byte. */ readonly useGlobalAngle: number;
- /** Stored direction byte. */ readonly direction: number;
- /** Optional ignored native highlight tail. */ readonly nativeHighlight: LegacyColor | null;
- /** Optional ignored native shadow tail. */ readonly nativeShadow: LegacyColor | null;
-}
-export interface LegacyOverlay {
- /** Stored version; PS26 reads and discards it. */ readonly version: number;
- /** Stored blend signature and key. */ readonly mode: LegacyMode;
- /** Color used by PS26, independent of the native tail. */ readonly color: LegacyColor;
- /** Stored opacity byte. */ readonly opacity: number;
- /** Stored enable byte. */ readonly enabled: number;
- /** Optional ignored native-color tail. */ readonly nativeColor: LegacyColor | null;
-}
-export interface LegacyColor {
- /** Stored color-space identifier, without conversion. */ readonly space: number;
- /** Four raw component words, including reserved components. */ readonly components: readonly number[];
-}
-export interface LegacyMode {
- /** Stored signature; no substitution is performed. */ readonly signature: Uint8Array;
- /** Stored FourCC blend key. */ readonly key: Uint8Array;
-}
-
-
-
+export function checkPhotoshop26Save(left: Uint8Array, right: Uint8Array): any;
 /**
- * Caller-owned facts for the first save of a new flat RGB8 raster document.
- * Every operand is required. Supply truthful application, profile and compositor facts.
- * Creation is separate from imported-file preservation and later editor saves.
+ * Generate an independent baseline JPEG in the reference format resource-1036 envelope.
+ * Complete sRGB8 RGBA canvas pixels and explicit resolution are required. Resizing
+ * refuses. This proves thumbnail generation only, never editor-save equivalence.
  */
-export interface PsdNewDocumentContext {
-  /** Creation facts retained independently of later save events. */
-  readonly creation: {
-    /** Cryptographic UUID with the xmp.did: prefix. */
-    readonly originalDocumentId: string;
-    /** Created-event UUID with the xmp.iid: prefix, sharing the original creation UUID. */
-    readonly instanceId: string;
-    /** Actual ISO8601 creation clock, including seconds and timezone. */
-    readonly when: string;
-    /** Actual originating application, such as Paint. */
-    readonly creatorTool: string;
-  };
-  /** First-save facts. Generate independent save identities and capture the actual save clock. */
-  readonly save: {
-    /** Final filename without its PSD/PSB extension. */
-    readonly basename: string;
-    /** Actual ISO8601 save clock, including seconds and timezone. */
-    readonly saveTime: string;
-    /** Consistent local save wall time as YYYY:MM:DD HH:MM:SS. */
-    readonly exifTime: string;
-    /** Save-event UUID with the xmp.iid: prefix. */
-    readonly instanceId: string;
-    /** Save document UUID with the adobe:docid:photoshop: prefix. */
-    readonly documentId: string;
-    /** Actual saving application. Do not attribute Paint exports to third-party. */
-    readonly softwareAgent: string;
-    /** Caller composite policy. PSD cannot persist the format's RGBBlendGamma preference. */
-    readonly linearBlending: boolean;
-  };
-  /** Explicit resource defaults for this document and host. */
-  readonly resources: {
-    /** Actual writer application name. */
-    readonly writerName: string;
-    /** Actual reader application name. */
-    readonly readerName: string;
-    /** Complete creation requires a supplied merged composite. */
-    readonly mergedComposite: true;
-    /** Native display-unit code, 1 or 2. */
-    readonly displayUnit: 1 | 2;
-    /** Unsigned 16.16 resolution and native resolution unit. */
-    readonly missingResolution: readonly [number, number];
-    /** Horizontal and vertical grid spacing in 1/32-pixel units. */
-    readonly missingGrid: readonly [number, number];
-    /** Four ARGB guide-color bytes. */
-    readonly legacyGuideColor: readonly [number, number, number, number];
-    /** Actual localized merged-transparency channel name. */
-    readonly transparencyName: string;
-    /** Whether the supplied RGB profile is tagged as sRGB. */
-    readonly taggedSrgb: boolean;
-  };
-  /** Supported compositor and ICC state. Credential signing is outside this writer. */
-  readonly document: {
-    /** Truthful supported compositor settings for the document. */
-    readonly compositor: {
-      /** Supported compositor engine identifier. */
-      readonly engine: 'compCore' | 'compCoreGPU';
-      /** Host GPU policy. */
-      readonly gpu: 'on' | 'off' | 'feature';
-      /** Host threading policy. */
-      readonly threads: 'on' | 'off' | 'feature';
-      /** This bounded writer accepts the supported GPU-state marker. */
-      readonly gpuSupport: 'supported';
-    };
-    /** Actual ICC display state. */
-    readonly iccDisplay: string;
-    /** Actual ICC view state. */
-    readonly iccView: string;
-    /** Signing credentials must remain disabled. */
-    readonly newCredentialsEnabled: false;
-  };
-  /** Actual document RGB ICC bytes, including the caller's rendering-intent header. */
-  readonly profile: Uint8Array;
-  /** Stable positive unique signed-32-bit IDs in document.layers bottom-to-top order. */
-  readonly layerIds: readonly number[];
-  /** Finite positive layer clocks, one per layer in the same order as layerIds. */
-  readonly layerTimes: readonly number[];
-  /** Global lighting angle in degrees, 0 through 360. */
-  readonly globalAngle: number;
-  /** Global lighting altitude in degrees, 0 through 90. */
-  readonly globalAltitude: number;
-  /** Actual localized built-in CMYK proof-setup name. */
-  readonly proofSetupName: string;
-}
+export function generatePhotoshop26Thumbnail(width: number, height: number, resolution: number, rgba: Uint8Array): Uint8Array;
 /**
- * Write flat RGB8 ordinary rasters and the supplied straight-RGBA composite.
- * Context initializes complete first-save XMP/history, resources and document state.
- * Omitting context keeps the identity-only legacy mode with IDs beginning at 2,
- * no XMP initialization and the largest allocated ID in resource 1044.
- * Partial alpha, clipping and transparency protection are retained. PSB is selected
- * above 30000 pixels on either side. The codec preserves caller pixels and does not render.
- * Invalid facts, unknown context keys, duplicate IDs and invalid clocks throw without
- * mutating document, context or composite. Imported files use preservation/editor saves.
+ * Reads persisted styles, vectors, locks, labels, metadata and XMP without renderer admission.
+ * Vector frame queries are separate from stored values and report malformed-name/rectangle refusals.
+ * Optional fields are null when absent or differently tagged. Unknown descriptor leaves stay in sourceBlock.
+ * Physical record indices refer to the selected layer-info section and change after structural edits.
  */
-export function writePsd(document: unknown, composite: Uint8Array, context?: PsdNewDocumentContext): Uint8Array;
+export function readPsdSource(bytes: Uint8Array): PsdSourceSnapshot;
+/**
+ * Reads the layers and folders of a PSD or PSB, with what is needed to save them again without loss.
+ */
+export function readPsdLayers(bytes: Uint8Array): PsdLayeredDocument;
+/**
+ * Samples adjustment layer `record` of `source`; undefined for one the codec cannot render.
+ */
+export function psdAdjustmentTable(source: Uint8Array, record: number): PsdAdjustmentTable | undefined;
+/**
+ * Turns the output of `writePsd` into a layered document: `decorations` holds one entry per record, folders and their
+ * end markers being empty records of the flat one. With `source`, puts back what still applies to each record and
+ * the document; `sameCanvas` tells whether the canvas has the source's origin and size.
+ */
+export function decoratePsdLayers(bytes: Uint8Array, decorations: readonly PsdLayerDecoration[], source: Uint8Array | null | undefined, sameCanvas: boolean): Uint8Array;
+/**
+ * Reads the bounded J-metadata query model. Missing scalars use confirmed defaults 30 and 1.
+ * Refused carriers return null plus an explicit reason. File Info may contain independently
+ * admitted fields and field-specific refusals. This does not edit source, infer comp selection,
+ * reconcile copyright or normalize a document for saving.
+ */
+export function readPsdMetadataQueries(bytes: Uint8Array): PsdMetadataQueries;
 
-
-
-/** Confirmed imported queries. Source bytes remain the writing authority. */
-export interface PsdMetadataQueries {
-  /** Ordered persisted comps, null on refusal. Panel selection is not inferred. */
-  readonly compsList: readonly PsdImportedCompQuery[] | null;
-  /** Signed angle, default 30 when absent, null on refusal. */
-  readonly globalAngle: number | null;
-  /** Binary64 aspect ratio, default 1 when absent, null on refusal. Implausible-ratio correction is unresolved. */
-  readonly pixelScaleFactor: number | null;
-  /** Bounded XMP leaves; absent fields receive no empty defaults. Null on carrier refusal. */
-  readonly fileInfo: PsdImportedFileInfo | null;
-  /** Carrier or fileInfo/field reasons. Refused source bytes are retained. */
-  readonly refusals: Readonly<Record<string, string>>;
+/** Document-space rectangle. Input windows must be nonempty; clipped channel results may be empty. */
+export interface PsdNativeRect { left: number; top: number; width: number; height: number }
+/** Original native samples, without unmatting, color conversion or mask application. */
+export interface PsdNativeRegion {
+  depth: 1 | 8 | 16 | 32;
+  mode: number;
+  encoding: 'big-endian-wire';
+  source: 'savedComposite' | 'layerChannels';
+  /** IDs are saved plane indices, or layer channel IDs including -2/-3 masks. */
+  planes: Array<PsdNativeRect & { id: number; bytes: Uint8Array }>;
 }
-/** Persisted comp in source order, independent from the comp panel's selection. */
-export interface PsdImportedCompQuery {
-  /** Persistent source comp identity. */ readonly ID: number;
-  /** One-based position in resource 1065. */ readonly itemIndex: number;
-  /** Imported name. */ readonly title: string;
-  /** Omitted when the source has no comment. */ readonly comment?: string;
-  /** capturedInfo bit 1. */ readonly useVisibility: boolean;
-  /** capturedInfo bit 2. */ readonly usePosition: boolean;
-  /** capturedInfo bit 4. */ readonly useAppearance: boolean;
-  /** capturedInfo bit 8. */ readonly useChildLayerCompState: boolean;
+/** Original path identity with a validated geometry projection or a per-path refusal. */
+export type PsdSavedPath = {
+  resourceId: number | null; namedIndex: number | null;
+  legacyName: Uint8Array; unicodeName: Uint16Array | null;
+  companionStream: boolean; tail: Uint8Array;
+} & ({ outcome: 'refused'; error: Error } | {
+  outcome: 'geometry'; components: Array<{
+    operation: number; fillRule: number;
+    subpaths: Array<{ recordIndex: number; closed: boolean; originationIndex: number;
+      knots: Array<{ selector: number; q24YX: number[][];
+        before: number[]; anchor: number[]; after: number[] }> }>;
+  }>;
+});
+
+
+
+/** An actual face-context leaf for diagnostic engine serialization. No font lookup is performed. */
+export interface TypeEngineFontVersion {
+    /** Exact document PostScript name. The caller binds the program and design coordinates. */
+    name: string;
+    /** Actual current face version string. A name-based guess is invalid. */
+    version: string;
 }
-/** Read-only J-metadata leaves. General XMP/IPTC editing and copyright reconciliation remain unresolved. */
-export interface PsdImportedFileInfo {
-  /** PSD/ABR AuthorsPosition. */ readonly bylineTitle?: string;
-  /** PSD/ABR CaptionWriter. */ readonly captionWriter?: string;
-  /** PSD/ABR City. */ readonly city?: string;
-  /** PSD/ABR Country. */ readonly countryName?: string;
-  /** PSD/ABR Credit. */ readonly credit?: string;
-  /** dc:subject Bag order, preserving duplicate entries. */ readonly keywords?: readonly string[];
-  /** Sole dc:title x-default. */ readonly objectName?: string;
-  /** PSD/ABR State. */ readonly provinceState?: string;
+
+
+
+/** Exact caller-supplied static TrueType program, read in place by the caller. */
+export interface TypeGlyphFont26 {
+    /** Exact font program bytes; no host lookup or fallback is performed. */
+    bytes: Uint8Array;
+    /** Zero-based TTC face index, or zero for a standalone sfnt font. */
+    faceIndex: number;
+}
+/** Glyph after caller-established shaping, mark positioning and line layout, in local points. */
+export interface TypePositionedGlyph26 {
+    /** Index into the supplied TypeGlyphFont26 array. */
+    font: number;
+    /** Font-specific glyph ID from caller-established shaping. */
+    glyph: number;
+    /** Effective outline size in points, including caller-established scaling. */
+    size: number;
+    /** Exact binary32 local baseline x, including caller-established mark placement. */
+    x: number;
+    /** Exact binary32 local baseline y, including caller-established mark placement. */
+    y: number;
 }
 
 
@@ -661,6 +325,122 @@ export type VectorStrokePaint =
 
 
 
+/** Isolated Strong glyph coverage. Bounds are document-space pixels; no paint, layout or editor cache is produced. */
+export interface PsdCff2Coverage {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+  readonly alpha: Uint8Array;
+  readonly glyphIndex: number;
+  /** Signed 16.16 fvar/avar coordinates, distinct from the supplied design tuple. */
+  readonly normalizedCoordinates: readonly number[];
+}
+
+
+
+/**
+ * Caller-owned facts for the first save of a new flat RGB8 raster document.
+ * Every operand is required. Supply truthful application, profile and compositor facts.
+ * Creation is separate from imported-file preservation and later editor saves.
+ */
+export interface PsdNewDocumentContext {
+  /** Creation facts retained independently of later save events. */
+  readonly creation: {
+    /** Cryptographic UUID with the xmp.did: prefix. */
+    readonly originalDocumentId: string;
+    /** Created-event UUID with the xmp.iid: prefix, sharing the original creation UUID. */
+    readonly instanceId: string;
+    /** Actual ISO8601 creation clock, including seconds and timezone. */
+    readonly when: string;
+    /** Actual originating application, such as Paint. */
+    readonly creatorTool: string;
+  };
+  /** First-save facts. Generate independent save identities and capture the actual save clock. */
+  readonly save: {
+    /** Final filename without its PSD/PSB extension. */
+    readonly basename: string;
+    /** Actual ISO8601 save clock, including seconds and timezone. */
+    readonly saveTime: string;
+    /** Consistent local save wall time as YYYY:MM:DD HH:MM:SS. */
+    readonly exifTime: string;
+    /** Save-event UUID with the xmp.iid: prefix. */
+    readonly instanceId: string;
+    /** Save document UUID with the adobe:docid:photoshop: prefix. */
+    readonly documentId: string;
+    /** Actual saving application. Do not attribute Paint exports to third-party. */
+    readonly softwareAgent: string;
+    /** Caller composite policy. PSD cannot persist the format's RGBBlendGamma preference. */
+    readonly linearBlending: boolean;
+  };
+  /** Explicit resource defaults for this document and host. */
+  readonly resources: {
+    /** Actual writer application name. */
+    readonly writerName: string;
+    /** Actual reader application name. */
+    readonly readerName: string;
+    /** Complete creation requires a supplied merged composite. */
+    readonly mergedComposite: true;
+    /** Native display-unit code, 1 or 2. */
+    readonly displayUnit: 1 | 2;
+    /** Unsigned 16.16 resolution and native resolution unit. */
+    readonly missingResolution: readonly [number, number];
+    /** Horizontal and vertical grid spacing in 1/32-pixel units. */
+    readonly missingGrid: readonly [number, number];
+    /** Four ARGB guide-color bytes. */
+    readonly legacyGuideColor: readonly [number, number, number, number];
+    /** Actual localized merged-transparency channel name. */
+    readonly transparencyName: string;
+    /** Whether the supplied RGB profile is tagged as sRGB. */
+    readonly taggedSrgb: boolean;
+  };
+  /** Supported compositor and ICC state. Credential signing is outside this writer. */
+  readonly document: {
+    /** Truthful supported compositor settings for the document. */
+    readonly compositor: {
+      /** Supported compositor engine identifier. */
+      readonly engine: 'compCore' | 'compCoreGPU';
+      /** Host GPU policy. */
+      readonly gpu: 'on' | 'off' | 'feature';
+      /** Host threading policy. */
+      readonly threads: 'on' | 'off' | 'feature';
+      /** This bounded writer accepts the supported GPU-state marker. */
+      readonly gpuSupport: 'supported';
+    };
+    /** Actual ICC display state. */
+    readonly iccDisplay: string;
+    /** Actual ICC view state. */
+    readonly iccView: string;
+    /** Signing credentials must remain disabled. */
+    readonly newCredentialsEnabled: false;
+  };
+  /** Actual document RGB ICC bytes, including the caller's rendering-intent header. */
+  readonly profile: Uint8Array;
+  /** Stable positive unique signed-32-bit IDs in document.layers bottom-to-top order. */
+  readonly layerIds: readonly number[];
+  /** Finite positive layer clocks, one per layer in the same order as layerIds. */
+  readonly layerTimes: readonly number[];
+  /** Global lighting angle in degrees, 0 through 360. */
+  readonly globalAngle: number;
+  /** Global lighting altitude in degrees, 0 through 90. */
+  readonly globalAltitude: number;
+  /** Actual localized built-in CMYK proof-setup name. */
+  readonly proofSetupName: string;
+}
+/**
+ * Write flat RGB8 ordinary rasters and the supplied straight-RGBA composite.
+ * Context initializes complete first-save XMP/history, resources and document state.
+ * Omitting context keeps the identity-only legacy mode with IDs beginning at 2,
+ * no XMP initialization and the largest allocated ID in resource 1044.
+ * Partial alpha, clipping and transparency protection are retained. PSB is selected
+ * above 30000 pixels on either side. The codec preserves caller pixels and does not render.
+ * Invalid facts, unknown context keys, duplicate IDs and invalid clocks throw without
+ * mutating document, context or composite. Imported files use preservation/editor saves.
+ */
+export function writePsd(document: unknown, composite: Uint8Array, context?: PsdNewDocumentContext): Uint8Array;
+
+
+
 /** Host policy for a call or explicit allocation context. Defaults are 64 MiB per allocation, 512 MiB live and depth 64.
  * Limits concern accounted buffers, not OS RSS. Safe-integer byte values may raise or lower defaults.
  * retainedBytes includes caller input copies, fonts and caches not owned by this operation. */
@@ -682,88 +462,6 @@ export interface PsdBudgetError extends Error {
 export interface PsdAllocationError extends Error {
   name: 'PsdAllocationError';
   requested: bigint;
-}
-
-
-
-/** Physical source-backed primary layer metadata. Stream offsets never narrow to WASM pointers. */
-export interface PsdSourceLayer extends PsdNativeRect {
-  index: number; name: string;
-  channels: Array<{ id: number; offset: bigint; length: bigint }>;
-}
-
-
-
-/** Document-space rectangle. Input windows must be nonempty; clipped channel results may be empty. */
-export interface PsdNativeRect { left: number; top: number; width: number; height: number }
-/** Original native samples, without unmatting, color conversion or mask application. */
-export interface PsdNativeRegion {
-  depth: 1 | 8 | 16 | 32;
-  mode: number;
-  encoding: 'big-endian-wire';
-  source: 'savedComposite' | 'layerChannels';
-  /** IDs are saved plane indices, or layer channel IDs including -2/-3 masks. */
-  planes: Array<PsdNativeRect & { id: number; bytes: Uint8Array }>;
-}
-/** Original path identity with a validated geometry projection or a per-path refusal. */
-export type PsdSavedPath = {
-  resourceId: number | null; namedIndex: number | null;
-  legacyName: Uint8Array; unicodeName: Uint16Array | null;
-  companionStream: boolean; tail: Uint8Array;
-} & ({ outcome: 'refused'; error: Error } | {
-  outcome: 'geometry'; components: Array<{
-    operation: number; fillRule: number;
-    subpaths: Array<{ recordIndex: number; closed: boolean; originationIndex: number;
-      knots: Array<{ selector: number; q24YX: number[][];
-        before: number[]; anchor: number[]; after: number[] }> }>;
-  }>;
-});
-
-
-
-/** An actual face-context leaf for diagnostic engine serialization. No font lookup is performed. */
-export interface TypeEngineFontVersion {
-    /** Exact document PostScript name. The caller binds the program and design coordinates. */
-    name: string;
-    /** Actual current face version string. A name-based guess is invalid. */
-    version: string;
-}
-
-
-
-/** Exact caller-supplied static TrueType program, read in place by the caller. */
-export interface TypeGlyphFont26 {
-    /** Exact font program bytes; no host lookup or fallback is performed. */
-    bytes: Uint8Array;
-    /** Zero-based TTC face index, or zero for a standalone sfnt font. */
-    faceIndex: number;
-}
-/** Glyph after caller-established shaping, mark positioning and line layout, in local points. */
-export interface TypePositionedGlyph26 {
-    /** Index into the supplied TypeGlyphFont26 array. */
-    font: number;
-    /** Font-specific glyph ID from caller-established shaping. */
-    glyph: number;
-    /** Effective outline size in points, including caller-established scaling. */
-    size: number;
-    /** Exact binary32 local baseline x, including caller-established mark placement. */
-    x: number;
-    /** Exact binary32 local baseline y, including caller-established mark placement. */
-    y: number;
-}
-
-
-
-/** Isolated Strong glyph coverage. Bounds are document-space pixels; no paint, layout or editor cache is produced. */
-export interface PsdCff2Coverage {
-  readonly left: number;
-  readonly top: number;
-  readonly right: number;
-  readonly bottom: number;
-  readonly alpha: Uint8Array;
-  readonly glyphIndex: number;
-  /** Signed 16.16 fvar/avar coordinates, distinct from the supplied design tuple. */
-  readonly normalizedCoordinates: readonly number[];
 }
 
 
@@ -1687,6 +1385,420 @@ export type PsdXmpSaveContext = PsdPhotoshop26SaveContext & {
 };
 
 
+
+/** Persisted source snapshot. It contains no selection, zoom, document dirty bit or linked-file OS state. */
+export interface PsdSourceSnapshot {
+  /** Layers in physical source order. Record indices change after structural edits. */ readonly layers: readonly PsdSourceLayer[];
+  /** Resource 1060 bytes, including encoding and padding; null when absent. */ readonly xmp: Uint8Array | null;
+}
+/** Persisted source properties. Null means absent, never a synthesized default. */
+export interface PsdSourceLayer {
+  /** Lossless vector authoring models and bounded frame query, without geometry/edit admission. */ readonly vector: PsdVectorSource;
+  /** Index in the selected layer-info section. */ readonly recordIndex: number;
+  /** Stored lyid, null if absent. */ readonly layerId: number | null;
+  /** Raw lspf bits plus their named stored flags, null without lspf. */ readonly locks: SourceLocks | null;
+  /** Stored lclr index and the reference format enum name, null without lclr. */ readonly label: SourceLabel | null;
+  /** Winning modern source block, null without modern styles. Legacy lrFX stays separate. */ readonly styles: SourceStyles | null;
+  /** First legacy lrFX storage block; no rendering or edit admission follows from typing. */ readonly legacyStyles: LegacyStyleSource | null;
+  /** Persisted shmd envelope, null without the block. Payloads are retained as bytes. */ readonly metadata: SourceMetadata | null;
+}
+/** Stored lock flags. Background runtime defaults are not inserted. */
+export interface SourceLocks {
+  /** All 32 bits, including reserved bits. */ readonly bits: number;
+  /** Bit 0. */ readonly transparency: boolean;
+  /** Bit 1. */ readonly composite: boolean;
+  /** Bit 2. */ readonly position: boolean;
+  /** Bit 3. */ readonly artboardAutonest: boolean;
+  /** Bit 31. */ readonly all: boolean;
+}
+/** Persisted layer color label. */
+export interface SourceLabel {
+  /** Raw unsigned label index. */ readonly index: number;
+  /** the reference format AM name, null for an unknown index. */ readonly name: string | null;
+}
+/** Lossless shmd records and tail. */
+export interface SourceMetadata {
+  /** Source order, including duplicate keys. */ readonly records: readonly SourceMetadataEntry[];
+  /** Bytes following the declared record count. */ readonly trailing: Uint8Array;
+}
+/** A shmd record; opaque payloads do not imply typed AM metadata coverage. */
+export interface SourceMetadataEntry {
+  /** Four source signature bytes. */ readonly signature: Uint8Array;
+  /** Four metadata-key bytes. */ readonly key: Uint8Array;
+  /** Raw copy-on-sheet byte. */ readonly copyOnSheet: number;
+  /** Three reserved bytes. */ readonly reserved: Uint8Array;
+  /** Original payload and its padding. */ readonly payload: Uint8Array;
+}
+/** Stored SourceStyles snapshot; fields retain source precision and absence. */
+export interface SourceStyles {
+  /** Winning block key. */ readonly key: Uint8Array;
+  /** Stored effects version. */ readonly version: number;
+  /** Stored master switch; missing imports as true in the rendering projection. */ readonly masterFxSwitch: boolean | null;
+  /** Stored style scale, with its unit and binary64 value. */ readonly scale: SourceNumber | null;
+  /** Known families in physical source order, including disabled/UI-only instances. */ readonly instances: readonly (SourceInstance)[];
+  /** Original block bytes, including unknown entries and padding. */ readonly sourceBlock: Uint8Array;
+}
+/** Stored SourceInstance snapshot; fields retain source precision and absence. */
+export interface SourceInstance {
+  /** Family's source key, retaining the single versus Multi distinction. */ readonly key: Uint8Array;
+  /** Position in the family's source list, zero for a singleton. */ readonly index: number;
+  /** Stored settings, independent from renderer defaults and projections. */ readonly settings: SourceSettings;
+}
+/** Stored SourceSettings snapshot; fields retain source precision and absence. */
+export interface SourceSettings {
+  /** Stored `enab`; absent or differently tagged leaves remain None. */ readonly enabled: boolean | null;
+  /** Stored `present`; absent or differently tagged leaves remain None. */ readonly present: boolean | null;
+  /** Stored `showInDialog`; absent or differently tagged leaves remain None. */ readonly showInDialog: boolean | null;
+  /** Stored `AntA`; absent or differently tagged leaves remain None. */ readonly antiAlias: boolean | null;
+  /** Stored `uglg`; absent or differently tagged leaves remain None. */ readonly useGlobalAngle: boolean | null;
+  /** Stored `layerConceals`; absent or differently tagged leaves remain None. */ readonly layerConceals: boolean | null;
+  /** Stored `Invr`; absent or differently tagged leaves remain None. */ readonly invert: boolean | null;
+  /** Stored `overprint`; absent or differently tagged leaves remain None. */ readonly overprint: boolean | null;
+  /** Stored `useShape`; absent or differently tagged leaves remain None. */ readonly useShape: boolean | null;
+  /** Stored `useTexture`; absent or differently tagged leaves remain None. */ readonly useTexture: boolean | null;
+  /** Stored `antialiasGloss`; absent or differently tagged leaves remain None. */ readonly antialiasGloss: boolean | null;
+  /** Stored `InvT`; absent or differently tagged leaves remain None. */ readonly invertTexture: boolean | null;
+  /** Stored `Algn`; absent or differently tagged leaves remain None. */ readonly align: boolean | null;
+  /** Stored `Rvrs`; absent or differently tagged leaves remain None. */ readonly reverse: boolean | null;
+  /** Stored `Dthr`; absent or differently tagged leaves remain None. */ readonly dither: boolean | null;
+  /** Stored `Lnkd`; absent or differently tagged leaves remain None. */ readonly linked: boolean | null;
+  /** Stored `Opct`; absent or differently tagged leaves remain None. */ readonly opacity: SourceNumber | null;
+  /** Stored `hglO`; absent or differently tagged leaves remain None. */ readonly highlightOpacity: SourceNumber | null;
+  /** Stored `sdwO`; absent or differently tagged leaves remain None. */ readonly shadowOpacity: SourceNumber | null;
+  /** Stored `Dstn`; absent or differently tagged leaves remain None. */ readonly distance: SourceNumber | null;
+  /** Stored `blur`; absent or differently tagged leaves remain None. */ readonly blur: SourceNumber | null;
+  /** Stored `Ckmt`; absent or differently tagged leaves remain None. */ readonly choke: SourceNumber | null;
+  /** Stored `Nose`; absent or differently tagged leaves remain None. */ readonly noise: SourceNumber | null;
+  /** Stored `Angl`; absent or differently tagged leaves remain None. */ readonly angle: SourceNumber | null;
+  /** Stored `lagl`; absent or differently tagged leaves remain None. */ readonly localLightingAngle: SourceNumber | null;
+  /** Stored `Lald`; absent or differently tagged leaves remain None. */ readonly localLightingAltitude: SourceNumber | null;
+  /** Stored `ShdN`; absent or differently tagged leaves remain None. */ readonly shadingNoise: SourceNumber | null;
+  /** Stored `Inpr`; absent or differently tagged leaves remain None. */ readonly inputRange: SourceNumber | null;
+  /** Stored `Sz  `; absent or differently tagged leaves remain None. */ readonly size: SourceNumber | null;
+  /** Stored `srgR`; absent or differently tagged leaves remain None. */ readonly strength: SourceNumber | null;
+  /** Stored `Sftn`; absent or differently tagged leaves remain None. */ readonly softness: SourceNumber | null;
+  /** Stored `textureDepth`; absent or differently tagged leaves remain None. */ readonly textureDepth: SourceNumber | null;
+  /** Stored `Scl `; absent or differently tagged leaves remain None. */ readonly scale: SourceNumber | null;
+  /** Stored `Md  `; absent or differently tagged leaves remain None. */ readonly mode: SourceEnum | null;
+  /** Stored `hglM`; absent or differently tagged leaves remain None. */ readonly highlightMode: SourceEnum | null;
+  /** Stored `sdwM`; absent or differently tagged leaves remain None. */ readonly shadowMode: SourceEnum | null;
+  /** Stored `bvlS`; absent or differently tagged leaves remain None. */ readonly bevelStyle: SourceEnum | null;
+  /** Stored `bvlT`; absent or differently tagged leaves remain None. */ readonly bevelTechnique: SourceEnum | null;
+  /** Stored `bvlD`; absent or differently tagged leaves remain None. */ readonly bevelDirection: SourceEnum | null;
+  /** Stored `GlwT`; absent or differently tagged leaves remain None. */ readonly glowTechnique: SourceEnum | null;
+  /** Stored `glwS`; absent or differently tagged leaves remain None. */ readonly innerGlowSource: SourceEnum | null;
+  /** Stored `Styl`; absent or differently tagged leaves remain None. */ readonly style: SourceEnum | null;
+  /** Stored `PntT`; absent or differently tagged leaves remain None. */ readonly paintType: SourceEnum | null;
+  /** Stored `Type`; absent or differently tagged leaves remain None. */ readonly gradientType: SourceEnum | null;
+  /** Stored `gradientsInterpolationMethod`; absent or differently tagged leaves remain None. */ readonly interpolation: SourceEnum | null;
+  /** Stored `gs99`, the Gradient Overlay interpolation selector; absence stays distinct from the stroke/glow key. */ readonly gradientInterpolation: SourceEnum | null;
+  /** Stored `Clr `; absent or differently tagged leaves remain None. */ readonly color: SourceColor | null;
+  /** Stored `hglC`; absent or differently tagged leaves remain None. */ readonly highlightColor: SourceColor | null;
+  /** Stored `sdwC`; absent or differently tagged leaves remain None. */ readonly shadowColor: SourceColor | null;
+  /** Stored `TrnS`; absent or differently tagged leaves remain None. */ readonly transferSpec: SourceContour | null;
+  /** Stored `MpgS`; absent or differently tagged leaves remain None. */ readonly mappingShape: SourceContour | null;
+  /** Stored `TrnS`; absent or differently tagged leaves remain None. */ readonly transparencyShape: SourceContour | null;
+  /** Stored `Grad`; absent or differently tagged leaves remain None. */ readonly gradient: SourceGradient | null;
+  /** Stored `Ptrn`; absent or differently tagged leaves remain None. */ readonly pattern: SourcePattern | null;
+  /** Stored `phase`; absent or differently tagged leaves remain None. */ readonly phase: SourcePoint | null;
+  /** Stored `Ofst`; absent or differently tagged leaves remain None. */ readonly offset: SourcePoint | null;
+}
+/** Stored SourceNumber snapshot; fields retain source precision and absence. */
+export interface SourceNumber {
+  /** Exact binary64 value, without color scaling, percent conversion or byte rounding. */ readonly value: number;
+  /** Unit FourCC, None for an untagged numeric value. */ readonly unit: readonly (number)[] | null;
+  /** True only for the original signed-integer value tag. */ readonly integer: boolean;
+}
+/** Stored SourceEnum snapshot; fields retain source precision and absence. */
+export interface SourceEnum {
+  /** Original domain and selected identifier. */ readonly value: SourceEnumValue;
+}
+/** Stored SourceColor snapshot; fields retain source precision and absence. */
+export interface SourceColor {
+  /** Descriptor color class, such as RGBC, CMYC, LbCl, Grsc or RGBT. */ readonly class: readonly (number)[];
+  /** Red, green and blue in source RGB component units. */ readonly rgb: readonly (SourceNumber | null)[];
+  /** Float RGB components, stored separately from ordinary RGB components. */ readonly rgbFloat: readonly (SourceNumber | null)[];
+  /** Cyan, magenta, yellow and black source percentages. */ readonly cmyk: readonly (SourceNumber | null)[];
+  /** Lab lightness, a and b. */ readonly lab: readonly (SourceNumber | null)[];
+  /** Gray source component. */ readonly gray: SourceNumber | null;
+  /** Hue, saturation and brightness source components. */ readonly hsb: readonly (SourceNumber | null)[];
+}
+/** Stored SourcePoint snapshot; fields retain source precision and absence. */
+export interface SourcePoint {
+  /** Horizontal source coordinate. */ readonly horizontal: SourceNumber | null;
+  /** Vertical source coordinate. */ readonly vertical: SourceNumber | null;
+}
+/** Stored SourceContour snapshot; fields retain source precision and absence. */
+export interface SourceContour {
+  /** Raw UTF16 contour name, including any terminator. */ readonly name: Uint16Array | null;
+  /** Ordered points, None if the list is absent or differently tagged. */ readonly points: readonly (SourceContourPoint)[] | null;
+}
+/** Stored SourceContourPoint snapshot; fields retain source precision and absence. */
+export interface SourceContourPoint {
+  /** Exact source coordinates. */ readonly point: SourcePoint;
+  /** Optional continuity flag. Absence is distinct from false. */ readonly continuity: boolean | null;
+}
+/** Stored SourceGradient snapshot; fields retain source precision and absence. */
+export interface SourceGradient {
+  /** Raw UTF16 name, including any terminator. */ readonly name: Uint16Array | null;
+  /** Stored gradient form, including noise gradients. */ readonly form: SourceEnum | null;
+  /** Stored interpolation smoothness. */ readonly smoothness: SourceNumber | null;
+  /** Source color stops; None without the list. */ readonly colors: readonly (SourceColorStop)[] | null;
+  /** Source transparency stops; None without the list. */ readonly transparency: readonly (SourceOpacityStop)[] | null;
+}
+/** Stored SourceColorStop snapshot; fields retain source precision and absence. */
+export interface SourceColorStop {
+  /** Stored position, conventionally 0..4096. */ readonly location: SourceNumber | null;
+  /** Stored midpoint percentage. */ readonly midpoint: SourceNumber | null;
+  /** Stored color without conversion. */ readonly color: SourceColor | null;
+  /** User/foreground/background color-stop type. */ readonly kind: SourceEnum | null;
+}
+/** Stored SourceOpacityStop snapshot; fields retain source precision and absence. */
+export interface SourceOpacityStop {
+  /** Stored position. */ readonly location: SourceNumber | null;
+  /** Stored midpoint. */ readonly midpoint: SourceNumber | null;
+  /** Exact stored opacity percentage. */ readonly opacity: SourceNumber | null;
+}
+/** Stored SourcePattern snapshot; fields retain source precision and absence. */
+export interface SourcePattern {
+  /** Raw UTF16 display name, including any terminator. */ readonly name: Uint16Array | null;
+  /** Raw UTF16 pattern identifier, including any terminator. */ readonly id: Uint16Array | null;
+}
+/** Exact enum identifiers as text; the original FourCC/string envelope remains in sourceBlock. */
+export interface SourceEnumValue {
+  /** Enum domain. */ readonly type: string;
+  /** Selected identifier, including unknown values. */ readonly value: string;
+}
+/** Ordered lossless lrFX storage, independent of modern effects and render admission. */
+export interface LegacyStyleSource {
+  readonly version: number;
+  readonly records: readonly LegacyRecord[];
+  readonly tail: Uint8Array;
+  readonly sourceBlock: Uint8Array;
+}
+export interface LegacyRecord {
+  readonly signature: Uint8Array;
+  readonly key: Uint8Array;
+  readonly body: Uint8Array;
+  readonly tail: Uint8Array;
+  readonly settings: LegacySettings;
+}
+export type LegacySettings =
+  | (LegacyCommon & { readonly kind: 'common' })
+  | (LegacyShadow & { readonly kind: 'shadow' })
+  | (LegacyGlow & { readonly kind: 'glow' })
+  | (LegacyBevel & { readonly kind: 'bevel' })
+  | (LegacyOverlay & { readonly kind: 'overlay' })
+  | { readonly kind: 'opaque' };
+export interface LegacyCommon {
+ /** Stored version, without normalization. */ readonly version: number;
+ /** Stored common visibility byte; Photoshop26 reads and discards it. */ readonly visible: number;
+ /** Reserved bytes preserved exactly. */ readonly reserved: readonly number[];
+}
+export interface LegacyShadow {
+ /** Stored record version. */ readonly version: number;
+ /** Unsigned 16.16 blur. */ readonly blur: number;
+ /** Unsigned 16.16 intensity; runtime may convert it to a contour. */ readonly intensity: number;
+ /** Signed 16.16 local angle. */ readonly angle: number;
+ /** Unsigned 16.16 distance. */ readonly distance: number;
+ /** Imported legacy color. */ readonly color: LegacyColor;
+ /** Stored blend signature and key. */ readonly mode: LegacyMode;
+ /** Stored enable byte. */ readonly enabled: number;
+ /** Stored global-light byte. */ readonly useGlobalAngle: number;
+ /** Stored opacity byte. */ readonly opacity: number;
+ /** Optional compatibility color tail; ignored by the PS26 importer. */ readonly nativeColor: LegacyColor | null;
+}
+export interface LegacyGlow {
+ /** Stored record version. */ readonly version: number;
+ /** Unsigned 16.16 blur. */ readonly blur: number;
+ /** Unsigned 16.16 intensity. */ readonly intensity: number;
+ /** Imported color. */ readonly color: LegacyColor;
+ /** Stored blend signature and key. */ readonly mode: LegacyMode;
+ /** Stored enable byte. */ readonly enabled: number;
+ /** Stored opacity byte. */ readonly opacity: number;
+ /** Inner Glow source byte, present for versions above zero in PS26. */ readonly invert: number | null;
+ /** Optional ignored compatibility color tail. */ readonly nativeColor: LegacyColor | null;
+}
+export interface LegacyBevel {
+ /** Stored record version. */ readonly version: number;
+ /** Signed 16.16 angle. */ readonly angle: number;
+ /** Unsigned 16.16 legacy strength, before runtime division by blur. */ readonly strength: number;
+ /** Unsigned 16.16 blur, before style-dependent runtime doubling. */ readonly blur: number;
+ /** Stored highlight blend mode. */ readonly highlightMode: LegacyMode;
+ /** Stored shadow blend mode. */ readonly shadowMode: LegacyMode;
+ /** Imported highlight color. */ readonly highlightColor: LegacyColor;
+ /** Imported shadow color. */ readonly shadowColor: LegacyColor;
+ /** Stored style index. */ readonly style: number;
+ /** Stored highlight opacity byte. */ readonly highlightOpacity: number;
+ /** Stored shadow opacity byte. */ readonly shadowOpacity: number;
+ /** Stored enable byte. */ readonly enabled: number;
+ /** Stored global-light byte. */ readonly useGlobalAngle: number;
+ /** Stored direction byte. */ readonly direction: number;
+ /** Optional ignored native highlight tail. */ readonly nativeHighlight: LegacyColor | null;
+ /** Optional ignored native shadow tail. */ readonly nativeShadow: LegacyColor | null;
+}
+export interface LegacyOverlay {
+ /** Stored version; PS26 reads and discards it. */ readonly version: number;
+ /** Stored blend signature and key. */ readonly mode: LegacyMode;
+ /** Color used by PS26, independent of the native tail. */ readonly color: LegacyColor;
+ /** Stored opacity byte. */ readonly opacity: number;
+ /** Stored enable byte. */ readonly enabled: number;
+ /** Optional ignored native-color tail. */ readonly nativeColor: LegacyColor | null;
+}
+export interface LegacyColor {
+ /** Stored color-space identifier, without conversion. */ readonly space: number;
+ /** Four raw component words, including reserved components. */ readonly components: readonly number[];
+}
+export interface LegacyMode {
+ /** Stored signature; no substitution is performed. */ readonly signature: Uint8Array;
+ /** Stored FourCC blend key. */ readonly key: Uint8Array;
+}
+
+
+
+/** Physical source-backed primary layer metadata. Stream offsets never narrow to WASM pointers. */
+export interface PsdSourceLayer extends PsdNativeRect {
+  index: number; name: string;
+  channels: Array<{ id: number; offset: bigint; length: bigint }>;
+}
+
+
+
+/** A document as layers and folders, 8-bit sRGB whatever the file's depth and color mode. */
+export type PsdLayeredDocument = {
+  width: number;
+  height: number;
+  /** Bits per channel of the file. */
+  depth: number;
+  /** Color mode of the file: 0 Bitmap, 1 Grayscale, 2 Indexed, 3 RGB, 4 CMYK, 7 Multichannel, 8 Duotone, 9 Lab. */
+  mode: number;
+  /** Bottom to top, every folder right after its contents. */
+  nodes: PsdLayerNode[];
+  /**
+   * The document without its colors, for `decoratePsdLayers` and `psdAdjustmentTable`; undefined for a document
+   * without layers and for color modes whose settings do not carry over to RGB.
+   */
+  source?: Uint8Array;
+};
+
+/** A layer or folder of a `PsdLayeredDocument`. */
+export type PsdLayerNode = {
+  /** The index in `nodes` of the folder the node is in. */
+  parent?: number;
+  /** The index of its record in the document's `source`. */
+  record?: number;
+  group: boolean;
+  /** Whether the Layers panel shows the folder expanded. */
+  open: boolean;
+  name: string;
+  /** Its own visibility, whatever the folders around it. */
+  visible: boolean;
+  /** Opacity and Fill, 0 to 1. */
+  opacity: number;
+  fill: number;
+  /** A `PsdBlend`; `passThrough` on folders only. */
+  blend: string;
+  clipping: boolean;
+  /** As a clipping base, "Blend Clipped Layers as Group" is off. */
+  clipsApart: boolean;
+  /** "Transparency Shapes Layer" is off: transparency joins Fill inside the blend. */
+  alphaFills: boolean;
+  transparencyLocked: boolean;
+  /** Bounds of `pixels`, straight RGBA; empty for folders and adjustments. They may reach past the canvas. */
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  pixels: Uint8Array;
+  /** Its mask with density, feather and a vector mask applied. */
+  mask?: PsdNodeMask;
+  /** What makes the pixels. */
+  content: 'pixels' | 'text' | 'smartObject' | 'shape' | 'fill' | 'adjustment';
+  /** The name of an adjustment. */
+  label?: string;
+  /** Names of the enabled layer effects, which `pixels` do not show. */
+  effects: string[];
+  /** Other settings the fields above do not express. */
+  hidden: ('blendIf' | 'knockout' | 'channels' | 'artboard' | 'clippedFolder' | 'blendMode')[];
+};
+
+/** One channel of coverage, a byte per pixel. */
+export type PsdNodeMask = {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  pixels: Uint8Array;
+  /** The coverage outside the bounds, 0 to 255. */
+  outside: number;
+  enabled: boolean;
+  linked: boolean;
+};
+
+/** How `decoratePsdLayers` changes one record of a flat document. */
+export type PsdLayerDecoration = {
+  /** A folder's own record, above its contents, or the marker below them. An ordinary layer without it. */
+  section?: 'openFolder' | 'closedFolder' | 'folderEnd';
+  /** A folder is Pass Through instead of the record's mode. */
+  passThrough?: boolean;
+  clipsApart?: boolean;
+  alphaFills?: boolean;
+  mask?: PsdNodeMask;
+  /** The record of the source that the node came from. */
+  record?: number;
+};
+
+/** What an adjustment layer makes of colors at full opacity in Normal mode. */
+export type PsdAdjustmentTable = {
+  /** The results for the 256 grays, RGBA. */
+  ramp: Uint8Array;
+  /** Whether every channel depends on itself alone, so that `ramp` says it all. */
+  separable: boolean;
+  /** Levels on each axis of `cube`. */
+  side: number;
+  /** The results for a cube of evenly spaced levels, RGBA, red fastest, then green. */
+  cube: Uint8Array;
+};
+
+
+
+/** Confirmed imported queries. Source bytes remain the writing authority. */
+export interface PsdMetadataQueries {
+  /** Ordered persisted comps, null on refusal. Panel selection is not inferred. */
+  readonly compsList: readonly PsdImportedCompQuery[] | null;
+  /** Signed angle, default 30 when absent, null on refusal. */
+  readonly globalAngle: number | null;
+  /** Binary64 aspect ratio, default 1 when absent, null on refusal. Implausible-ratio correction is unresolved. */
+  readonly pixelScaleFactor: number | null;
+  /** Bounded XMP leaves; absent fields receive no empty defaults. Null on carrier refusal. */
+  readonly fileInfo: PsdImportedFileInfo | null;
+  /** Carrier or fileInfo/field reasons. Refused source bytes are retained. */
+  readonly refusals: Readonly<Record<string, string>>;
+}
+/** Persisted comp in source order, independent from the comp panel's selection. */
+export interface PsdImportedCompQuery {
+  /** Persistent source comp identity. */ readonly ID: number;
+  /** One-based position in resource 1065. */ readonly itemIndex: number;
+  /** Imported name. */ readonly title: string;
+  /** Omitted when the source has no comment. */ readonly comment?: string;
+  /** capturedInfo bit 1. */ readonly useVisibility: boolean;
+  /** capturedInfo bit 2. */ readonly usePosition: boolean;
+  /** capturedInfo bit 4. */ readonly useAppearance: boolean;
+  /** capturedInfo bit 8. */ readonly useChildLayerCompState: boolean;
+}
+/** Read-only J-metadata leaves. General XMP/IPTC editing and copyright reconciliation remain unresolved. */
+export interface PsdImportedFileInfo {
+  /** PSD/ABR AuthorsPosition. */ readonly bylineTitle?: string;
+  /** PSD/ABR CaptionWriter. */ readonly captionWriter?: string;
+  /** PSD/ABR City. */ readonly city?: string;
+  /** PSD/ABR Country. */ readonly countryName?: string;
+  /** PSD/ABR Credit. */ readonly credit?: string;
+  /** dc:subject Bag order, preserving duplicate entries. */ readonly keywords?: readonly string[];
+  /** Sole dc:title x-default. */ readonly objectName?: string;
+  /** PSD/ABR State. */ readonly provinceState?: string;
+}
+
+
 /**
  * Shared conservative account for explicit editor rename transactions.
  * Existing document models, supplied assets, batch strings and JS/WASM copies belong in retainedBytes.
@@ -1714,83 +1826,47 @@ export class PsdAllocationContext {
 export class PsdEditorSession {
   free(): void;
   /**
-   * Opens an in-memory PSD/PSB. Untouched save works for any container the lossless parser accepts.
-   * This bounded API does not claim paged input or arbitrary-size PSB support.
+   * Moves/scales the sole smart layer or replaces its embedded PNG atomically. Requires one opaque raster
+   * backdrop and one unfiltered Normal smart layer in unprofiled RGB8, at integer upright in-canvas bounds.
+   * setSmartAxisTransform requires a fresh placementId and explicit nearestNeighbor or bilinear interpolation.
+   * Bilinear retains at least half of each source axis, or reduces both into exact power-of-two bins
+   * of at least four samples. Cubic scaling requires unavailable table state.
+   * Replacement must have the same dimensions, positive alpha and fresh distinct host-generated UUIDs.
+   * Updates SoLd/PlLd, linked bytes and lengths, parent channels/bounds and real merged data; omits thumbnails.
+   * External/shared contents, filters and unsupported dependencies throw Dependency with propertyPath.
+   * duplicateSmart, applySmartComp, appendSmartFilter and updateSmartLink always refuse with named paths;
+   * native authoring observations alone do not certify their dependent editor writes.
+   * Failure preserves bytes and revision. linearBlending is the host gamma-1 preference, false by default.
    */
-  constructor(bytes: Uint8Array);
+  editSmart(edit: PsdSmartEdit, linear_blending?: boolean | null): M01EditOutcome;
   /**
-   * Supply actual active font bytes for SetText. Nothing is loaded from the host automatically.
-   * Collection index names the face in the original TTC. This changes no source or revision.
+   * Atomically edits persisted locks, labels, copy flags, style UI flags and existing percent opacity.
+   * Locks change the modern source word; later legacy aliases and Background defaults remain independent.
+   * Style dialog edits change the stored flag; native import may force effective visibility true.
+   * Record indices come from inspectSource and change after structural edits. Opacity edits require
+   * strict merged-image regeneration at prepareSave; unsupported rendering refuses the save.
+   * Visual edits admit RGB8 primary layers on canvases at most 2000x1000. Labels must be in 0..11.
+   * Color Overlay edits admit one enabled singleton Normal RGB effect on flat unmasked RGB8 raster layers,
+   * synchronize existing legacy companions, and require strict prepareSave regeneration.
+   * Arbitrary shmd/XMP replacement, other colors, nested paint edits and runtime state refuse.
    */
-  addTextFont(bytes: Uint8Array, face_index: number): void;
+  editSource(batch: readonly PsdSourceEdit[]): M01EditOutcome;
   /**
-   * Replaces text and optional uniform style in one atomic text-only transaction.
-   * Register actual original/requested fonts and the whitespace-marker face with addTextFont first.
-   * Supports bounded printable ASCII/CR in left horizontal Crisp point or left/center/right Single-line RGB8 boxes.
-   * Fitting Every-line boxes admit terminal aliases with integral size and zero tracking.
-   * Two alphabetic words separated by one space may wrap in left/center/right modes when conservative
-   * margins force one break. Wrapped style mutations, competing/near-fit breaks and full justification refuse.
-   * Center/right require integral font size and zero tracking; non-left point text refuses.
-   * Full CFF edits refuse because actual-size ink bounds remain unresolved; planCffText is read-only.
-   * Unsupported shaping, mixed styles, negative spacing, overflow and dependencies throw named errors.
-   * Mixed raster/type batches remain refused. Font registration changes no revision or source bytes.
+   * Selects a comp for application UI only. Null clears selection; no bytes/revision change.
+   * Requires a unique existing comp ID and unambiguous layer IDs. Does not apply pixels or set lastAppliedComp.
    */
-  setText(layer_id: number, text: string, patch: PsdTextStylePatch | undefined): M01EditOutcome;
+  selectComp(id?: number | null): void;
   /**
-   * Builds a read-only CFF1 layout plan using fonts registered with addTextFont.
-   * Admits unchanged size/font at size/unitsPerEm = 1/16 for printable ASCII/CR in left Crisp point
-   * or Single-line boxes, or exactly one graphic ASCII glyph at unchanged 24 points in point text.
-   * Requires zero tracking/baseline and exact source raster regeneration in both domains.
-   * Shaping, soft wrapping, negative extents and other dependencies throw. Revision and bytes stay intact.
-   * Omits unresolved actual-size ink bounds. This plan cannot be committed by setText or prepareSave.
+   * Applies native-plane replacement, opacity and rename commands atomically in Gray8/16, RGB16/32 or CMYK8.
+   * moveProcessLayer translates only alpha-tight canonical RGB16 rasters on the fixed PSD/PSB canvas.
+   * IDs and bounds come from inspectProcess. Planes are complete big-endian native wire samples,
+   * process channels first and alpha last; CMYK is inverted. No RGBA8 conversion occurs.
+   * Requires explicit host gamma context, flat Normal rasters, measured native defaults and bounded samples.
+   * RGB32 colors must be finite and alpha in 0..1. Masks, groups, generators, extra channels,
+   * unsupported HDR views and unknown active dependencies throw named errors without changing revision.
+   * Successful changes regenerate merged data, order depth markers before layers and remove previews.
    */
-  planCffText(layer_id: number, text: string): PsdCffLayoutCachePlan;
-  /**
-   * Returns revision as bigint, native canvas dimensions and a stable bottom-to-top raster/group tree.
-   * Inspection throws a typed refusal outside admission; untouched save remains available.
-   * Dirty inspection checks saving with encoded RGB blending and can allocate a whole-canvas render.
-   */
-  inspect(): M01Snapshot;
-  /**
-   * Applies a M01Edit array atomically. Positions are bottom to top and moves count after removal.
-   * New IDs are returned in insertion order. Group-end IDs cannot be targeted. Names must be control-free
-   * and at most 255 UTF-16 units. Invalid values refuse,
-   * preserving revision, tree and allocation floor. Clip/unclip must leave a preceding raster base.
-   * replacePixels preserves properties and exact straight RGBA, including hidden RGB and off-canvas samples.
-   * paintPixels replaces its rectangle exactly and extends bounds; it does not blend brush samples.
-   * setMask creates/edits the independent raster source, or removes it with null. With a vector it edits -3
-   * and rebuilds combined -2. Disabling a real source beside a vector refuses. Empty outside-white masks remain distinct from deletion.
-   * setVectorMask creates/edits/removes one absolute rectangle/ellipse path, keeping raster source independent.
-   * setSolid updates RGB8 SoCo and vector generator mirrors plus caches; shape null makes an unbounded fill.
-   * Relative/inverted/feathered masks, strokes, live origination and general curves refuse.
-   * Shape canvases are at most 2000x1000, coordinates within +/-2000.
-   * Groups refuse pixel edits; malformed buffers/extents roll back the complete batch.
-   */
-  edit(batch: readonly M01Edit[]): M01EditOutcome;
-  /**
-   * Copies the current serialized source and its revision for a checked container proposal.
-   * Pending visual edits may leave stale caches in this snapshot. This performs no save preparation.
-   * The bytes are independent of the session. Serialization and the full JS copy are unbudgeted.
-   */
-  sourceSnapshot(): PsdContainerSnapshot;
-  /**
-   * Checks a strict serialized proposal against baseRevision and atomically prepares its save.
-   * Only canonical names, opacity, locks, labels and existing metadata copy flags are bridged.
-   * Every other source byte must match an exact replay. Unaccounted changes throw Dependency;
-   * stale revisions throw Invalid. Render, parse and save failures preserve source and revision.
-   * linearBlending is the explicit host gamma-1 RGB operand. Use the returned frozen save bytes,
-   * which may replace stale proposed caches. Inherited opening caches are not certified.
-   */
-  prepareContainerMutation(base_revision: bigint, proposed: Uint8Array, linear_blending: boolean): PsdMutationSave;
-  /**
-   * Renames primary lyid/luni-only raster records through a shared allocation context.
-   * Requires unique IDs and no staged semantic state or pending visual work. Other carriers refuse.
-   * The context baseline must include the current source, supplied fonts, batch strings and host copies.
-   * Bounded serialization, reparse, name storage and final save complete before publishing one revision.
-   * Failure preserves source/revision and retains account charges. Allocation/live refusals throw
-   * PsdBudgetError and stay sticky across later calls using the same context. No visual edit is admitted.
-   */
-  renameInContext(batch: readonly PsdContextRename[], context: PsdAllocationContext): PsdPreparedSave;
+  editProcess(batch: readonly PsdProcessEdit[], linear_blending: boolean): M01EditOutcome;
   /**
    * Freezes preserve-mode bytes for this revision. Untouched output is byte-identical; rename-only saves
    * preserve all other carriers. Visual saves require exact rendering, write real merged data, set 1057 true
@@ -1800,73 +1876,53 @@ export class PsdEditorSession {
    */
   prepareSave(linear_blending?: boolean | null): PsdPreparedSave;
   /**
-   * Requests the reference format complete save preparation with explicit host operands.
-   * Requires every named context field and rejects extras. This research endpoint
-   * returns Dependency at save.thumbnail.adobe-jpeg without changing the session.
+   * Supply actual active font bytes for SetText. Nothing is loaded from the host automatically.
+   * Collection index names the face in the original TTC. This changes no source or revision.
    */
-  preparePhotoshop26Save(context: any): PsdPreparedSave;
+  addTextFont(bytes: Uint8Array, face_index: number): void;
   /**
-   * Prepares a research candidate for photoshop26.reopen-equivalent/v1.
-   * Requires explicit save context and per-layer edit times. It supplies no
-   * equivalence certificate or new edit admission. RGB8, measured sRGB profile,
-   * opaque 72-ppi canvases fitting the native preview without resizing only.
-   * Other cases throw a typed dependency and leave the session unchanged.
+   * Atomically edits current effect visibility or an existing opacity-dissolve byte on RGB8 primary
+   * canvases up to 2000x1000. Rebuilds real merged pixels strictly using the supplied host gamma.
+   * Preserves style/anFX source and unknown fields. Record indices come from inspectSource.
+   * Opacity requires flat ordinary rasters without timelines, masks, clipping or generated content.
+   * Color dissolve, keyframes, duplicate/malformed carriers and other writer modes refuse atomically.
+   * Higher-depth/CMYK/Lab visibility rendering grants no additional edit/save admission.
    */
-  prepareReopenCandidate(context: any, layer_times: any): PsdPreparedSave;
+  editCarriers(batch: readonly PsdCarrierEdit[], linear_blending: boolean): M01EditOutcome;
   /**
-   * Prepare one solid RGB8 shape cache from current source geometry and fill.
-   * Preserves session revision and every unrelated record, resource and merged cache.
-   * Requires a unique positive integer layerId and a version-3, closed, enabled path.
-   * Accepts unfeathered, unstroked solid RGB8 shapes with coherent generator carriers,
-   * coordinates within ±2000 pixels and at most four million stored pixels.
-   * Storage bounds retain Q24 fractions, round outward and add a one-pixel apron;
-   * output channels are [-1, 0, 1, 2], with only the generated mask removed.
-   * Invalid IDs, independent masks and unsupported fills/geometry throw atomically.
-   * The returned PsdPreparedSave supports nextChunk and must be disposed after use.
-   * Decoded samples and bounds match the researched domain; compressed bytes may differ.
-   * Other layer-record normalization and complete native-save certification remain open.
-   * Ordinary prepareSave stays byte-identical and never invokes this operation.
+   * Applies confirmed mask/channel operations atomically, using physical record indices and persisted alpha IDs.
+   * disableRasterMask admits an existing absolute uninverted RGB8 raster source without density/feather records.
+   * prepareSave supplies the host linearBlending context and strictly regenerates merged caches.
+   * Compound real/vector masks refuse. filterMask requires a version-4 soLD/filterFXStyle carrier and an
+   * existing placement-matched entirely white RGB8 bitmap. Density is a byte, feather is pixels, and disabling
+   * retains the bitmap. Nonwhite masks refuse.
+   * alphaOptions coordinates ASCII/supplementary names and RGB display resources without changing samples or IDs.
+   * Missing/ambiguous metadata, spot conversion and runtime allocation refuse. Reinspect after structural edits.
    */
-  preparePhotoshop26ShapeCacheCandidate(layer_id: number): PsdPreparedSave;
+  editChannels(batch: readonly PsdChannelEdit[]): M01EditOutcome;
   /**
-   * Prepare resource 1060 from the current source snapshot. No-op preservation is unchanged.
-   * Missing identity/import rules or runtime leaves throw without changing revision.
-   * The optional initialEvent contains only explicit first-preparation runtime leaves.
-   * Embedded-only linked inventory removes Ingredients; external or unresolved content throws.
+   * Resizes/translates a root artboard on a fixed canvas, or explicitly applies save-shrinkwrap.
+   * RGB8 PSD only, canvas at most 2000x1000, coordinates within +/-2000. Fixed-canvas edits require
+   * auto-expand/shrinkwrap off. shrinkwrapArtboards requires both enabled, visible root boards, complete
+   * integer origins and bounded raster/group descendants. It rebases the canvas, masks and reference points.
+   * Shrinkwrap requires an explicit linearBlending boolean; ordinary saves never invoke it implicitly.
+   * Rebuilds merged RGB/alpha strictly and omits stale previews before publishing the revision.
+   * Live edits translate one admitted unstroked rectangle and require an explicit blending boolean.
+   * Creation and frame replacement retain named typed refusals.
+   * A validated zero translation preserves bytes and revision; failures preserve the complete session.
+   * linearBlending is the host gamma-1 preference, required for live edits and shrinkwrap.
+   * Fixed-canvas board edits default to false.
    */
-  preparePhotoshop26XmpCandidate(context: PsdXmpSaveContext): PsdPreparedSave;
+  editGeometry(edit: PsdGeometryEdit, linear_blending?: boolean | null): M01EditOutcome;
   /**
-   * Prepare omission of an imported typed empty pths path-list carrier.
-   * Preserves every unrelated field and the session revision. Nonempty paths,
-   * symmetry state, duplicate carriers and unknown descriptor fields throw.
-   * This is a partial document product, not complete native-save certification.
-   * Dispose the returned prepared save after reading its chunks.
+   * Builds a read-only CFF1 layout plan using fonts registered with addTextFont.
+   * Admits unchanged size/font at size/unitsPerEm = 1/16 for printable ASCII/CR in left Crisp point
+   * or Single-line boxes, or exactly one graphic ASCII glyph at unchanged 24 points in point text.
+   * Requires zero tracking/baseline and exact source raster regeneration in both domains.
+   * Shaping, soft wrapping, negative extents and other dependencies throw. Revision and bytes stay intact.
+   * Omits unresolved actual-size ink bounds. This plan cannot be committed by setText or prepareSave.
    */
-  preparePhotoshop26EmptyPathsCandidate(): PsdPreparedSave;
-  /**
-   * Prepare one physical layer record's bounded the reference format import/save products.
-   * The index is zero-based and includes group markers. The partial candidate
-   * normalizes legacy defaults, bounded noise-fill serialization, version-4 embedded
-   * smart descriptors with default crop/inactive comp/embedded conversion and supported
-   * Gray8 generated masks. It preserves revision and unrelated source bytes and
-   * grants no whole-save certificate. Smart compInfo uses cold stored state;
-   * PSD/ABR AM inspection can materialize additional retained comp state.
-   * Missing IDs/times are not synthesized.
-   * Invalid indices or unsupported products throw without changing the session.
-   * Dispose the returned prepared save after reading its chunks.
-   */
-  preparePhotoshop26LayerRecordCandidate(physical_index: number): PsdPreparedSave;
-  /**
-   * Prepare only researched the reference format resource products, returning explicit dependencies.
-   * Never mutates the session or certifies a complete native save. Preservation saves remain unchanged.
-   */
-  preparePhotoshop26ResourceCandidate(context: PsdSaveResourceContext): PsdResourceSaveCandidate;
-  /**
-   * Freezes the same strict save as prepareSave and records the consumed RGB blending operand.
-   * Omission assumes encoded blending, false. A supplied Boolean records host input without verifying it.
-   * Fonts, text gamma and profiles are not consumed by this operation. Existing save refusals propagate.
-   */
-  prepareSaveWithContext(linear_blending?: boolean | null): PsdContextualSave;
+  planCffText(layer_id: number, text: string): PsdCffLayoutCachePlan;
   /**
    * Inspects full-precision persisted source fields for any parsed container, without RGB8 tree admission.
    * Null leaves remain absent. Vector authoring includes separate bounded frame queries with explicit refusals.
@@ -1881,57 +1937,32 @@ export class PsdEditorSession {
    */
   inspectProcess(): PsdProcessSource;
   /**
-   * Atomically edits persisted locks, labels, copy flags, style UI flags and existing percent opacity.
-   * Locks change the modern source word; later legacy aliases and Background defaults remain independent.
-   * Style dialog edits change the stored flag; native import may force effective visibility true.
-   * Record indices come from inspectSource and change after structural edits. Opacity edits require
-   * strict merged-image regeneration at prepareSave; unsupported rendering refuses the save.
-   * Visual edits admit RGB8 primary layers on canvases at most 2000x1000. Labels must be in 0..11.
-   * Color Overlay edits admit one enabled singleton Normal RGB effect on flat unmasked RGB8 raster layers,
-   * synchronize existing legacy companions, and require strict prepareSave regeneration.
-   * Arbitrary shmd/XMP replacement, other colors, nested paint edits and runtime state refuse.
+   * Copies the current serialized source and its revision for a checked container proposal.
+   * Pending visual edits may leave stale caches in this snapshot. This performs no save preparation.
+   * The bytes are independent of the session. Serialization and the full JS copy are unbudgeted.
    */
-  editSource(batch: readonly PsdSourceEdit[]): M01EditOutcome;
+  sourceSnapshot(): PsdContainerSnapshot;
   /**
-   * Atomically edits current effect visibility or an existing opacity-dissolve byte on RGB8 primary
-   * canvases up to 2000x1000. Rebuilds real merged pixels strictly using the supplied host gamma.
-   * Preserves style/anFX source and unknown fields. Record indices come from inspectSource.
-   * Opacity requires flat ordinary rasters without timelines, masks, clipping or generated content.
-   * Color dissolve, keyframes, duplicate/malformed carriers and other writer modes refuse atomically.
-   * Higher-depth/CMYK/Lab visibility rendering grants no additional edit/save admission.
+   * Changes the existing sole Surface Blur on one identity full-canvas embedded RGB8 PNG.
+   * Requires an untagged positive-alpha source and one opaque Normal backdrop, up to 512 per axis.
+   * Preserves content identity, PNG/link bytes, quads and source precision. A fresh canonical host
+   * placementId updates SoLd and FEid together. Rebuilds FEid input, parent and real merged caches,
+   * preserves the raw filter mask and removes stale thumbnails. Repeated edits use the original PNG.
+   * Existing Normal/Multiply returns and enabled unlinked white-extended masks admit integer density
+   * and feather 0, 0.5 or 2. linearBlending is required host gamma context; it is never inferred.
+   * Unknown settings/dependencies, stacks, transformed/shared/external sources, zero alpha and
+   * other modes/depths throw. Every failure preserves bytes and revision.
    */
-  editCarriers(batch: readonly PsdCarrierEdit[], linear_blending: boolean): M01EditOutcome;
+  editSurfaceBlur(settings: PsdSurfaceBlurEdit, linear_blending: boolean): M01EditOutcome;
   /**
-   * Applies native-plane replacement, opacity and rename commands atomically in Gray8/16, RGB16/32 or CMYK8.
-   * moveProcessLayer translates only alpha-tight canonical RGB16 rasters on the fixed PSD/PSB canvas.
-   * IDs and bounds come from inspectProcess. Planes are complete big-endian native wire samples,
-   * process channels first and alpha last; CMYK is inverted. No RGBA8 conversion occurs.
-   * Requires explicit host gamma context, flat Normal rasters, measured native defaults and bounded samples.
-   * RGB32 colors must be finite and alpha in 0..1. Masks, groups, generators, extra channels,
-   * unsupported HDR views and unknown active dependencies throw named errors without changing revision.
-   * Successful changes regenerate merged data, order depth markers before layers and remove previews.
+   * Renames primary lyid/luni-only raster records through a shared allocation context.
+   * Requires unique IDs and no staged semantic state or pending visual work. Other carriers refuse.
+   * The context baseline must include the current source, supplied fonts, batch strings and host copies.
+   * Bounded serialization, reparse, name storage and final save complete before publishing one revision.
+   * Failure preserves source/revision and retains account charges. Allocation/live refusals throw
+   * PsdBudgetError and stay sticky across later calls using the same context. No visual edit is admitted.
    */
-  editProcess(batch: readonly PsdProcessEdit[], linear_blending: boolean): M01EditOutcome;
-  /**
-   * Changes existing version-2 Lab or version-3 XYZ settings in the bounded CMYK8/16 two-layer product.
-   * recordIndex comes from inspectSource. Requires the measured embedded coated profile,
-   * opaque raw source, full strength, absent/default white mask and relative/BPC-on/dither-off context.
-   * Rebuilds native merged data and depth carriers before publishing; removes stale previews.
-   * Other profiles, identity shortcuts, incompatible Lab/XYZ patches, unknown dependencies and unsupported
-   * graphs throw named errors atomically. Omitted patch fields preserve their exact source values.
-   */
-  setCmykPhotoFilter(record_index: number, patch: PsdCmykPhotoFilterPatch, linear_blending: boolean): M01EditOutcome;
-  /**
-   * Applies confirmed mask/channel operations atomically, using physical record indices and persisted alpha IDs.
-   * disableRasterMask admits an existing absolute uninverted RGB8 raster source without density/feather records.
-   * prepareSave supplies the host linearBlending context and strictly regenerates merged caches.
-   * Compound real/vector masks refuse. filterMask requires a version-4 soLD/filterFXStyle carrier and an
-   * existing placement-matched entirely white RGB8 bitmap. Density is a byte, feather is pixels, and disabling
-   * retains the bitmap. Nonwhite masks refuse.
-   * alphaOptions coordinates ASCII/supplementary names and RGB display resources without changing samples or IDs.
-   * Missing/ambiguous metadata, spot conversion and runtime allocation refuse. Reinspect after structural edits.
-   */
-  editChannels(batch: readonly PsdChannelEdit[]): M01EditOutcome;
+  renameInContext(batch: readonly PsdContextRename[], context: PsdAllocationContext): PsdPreparedSave;
   /**
    * Repaints the selected source slot of a sole unmasked, full-strength Normal RGB8 canvas SoCo.
    * recordIndex is the physical index from inspectSource, invalidated by structural edits.
@@ -1942,18 +1973,6 @@ export class PsdEditorSession {
    * Type errors and dependency refusals preserve source bytes, pending edits and revision.
    */
   repaintSolidFill(record_index: number, color: readonly [number, number, number] | null, linear_blending: boolean): M01EditOutcome;
-  /**
-   * Edits and repaints a sole Normal RGB8 Classic canvas GdFl, with all render-input caches removed.
-   * Regenerates layer RGB/alpha and real merged caches atomically, omitting stale thumbnail 1036.
-   * Empty patch repaints the current descriptor. DitheredGradient and UnsupportedGradientInterpolation
-   * are named refusals. Active masks, shapes, styles, additional layers and other modes/depths refuse.
-   */
-  repaintGradientFill(record_index: number, patch: GradientFillPatch, linear_blending?: boolean | null): M01EditOutcome;
-  /**
-   * Selects a comp for application UI only. Null clears selection; no bytes/revision change.
-   * Requires a unique existing comp ID and unambiguous layer IDs. Does not apply pixels or set lastAppliedComp.
-   */
-  selectComp(id?: number | null): void;
   /**
    * Atomically changes bounded nonvisual metadata, including print captions and authored slice text.
    * Preserves pixels and unrelated carriers; guide edits regenerate both 1092 and 1032.
@@ -1975,6 +1994,60 @@ export class PsdEditorSession {
    */
   editStateMetadata(edits: readonly PsdStateMetadataEdit[]): M01EditOutcome;
   /**
+   * Applies an existing visibility-only comp on coherent saved flat unmasked RGB8 rasters.
+   * Preserves geometry, appearance and saved states, updates history and regenerates real merged pixels.
+   * compId must be a positive persistent i32 identity; capture flags must be 1 or 17.
+   * Requires unprofiled source, complete unique comp/state-0 mappings and explicit Boolean gamma.
+   * Tracks, masks, child state, other capture domains and pending visual edits throw typed errors,
+   * preserving bytes and revision. General applyComp and captureComp remain refused.
+   */
+  applyVisibilityComp(comp_id: number, linear_blending: boolean): M01EditOutcome;
+  /**
+   * Edits and repaints a sole Normal RGB8 Classic canvas GdFl, with all render-input caches removed.
+   * Regenerates layer RGB/alpha and real merged caches atomically, omitting stale thumbnail 1036.
+   * Empty patch repaints the current descriptor. DitheredGradient and UnsupportedGradientInterpolation
+   * are named refusals. Active masks, shapes, styles, additional layers and other modes/depths refuse.
+   */
+  repaintGradientFill(record_index: number, patch: GradientFillPatch, linear_blending?: boolean | null): M01EditOutcome;
+  /**
+   * Changes existing version-2 Lab or version-3 XYZ settings in the bounded CMYK8/16 two-layer product.
+   * recordIndex comes from inspectSource. Requires the measured embedded coated profile,
+   * opaque raw source, full strength, absent/default white mask and relative/BPC-on/dither-off context.
+   * Rebuilds native merged data and depth carriers before publishing; removes stale previews.
+   * Other profiles, identity shortcuts, incompatible Lab/XYZ patches, unknown dependencies and unsupported
+   * graphs throw named errors atomically. Omitted patch fields preserve their exact source values.
+   */
+  setCmykPhotoFilter(record_index: number, patch: PsdCmykPhotoFilterPatch, linear_blending: boolean): M01EditOutcome;
+  /**
+   * Requests the reference format complete save preparation with explicit host operands.
+   * Requires every named context field and rejects extras. This research endpoint
+   * returns Dependency at save.thumbnail.adobe-jpeg without changing the session.
+   */
+  preparePhotoshop26Save(context: any): PsdPreparedSave;
+  /**
+   * Prepares a research candidate for photoshop26.reopen-equivalent/v1.
+   * Requires explicit save context and per-layer edit times. It supplies no
+   * equivalence certificate or new edit admission. RGB8, measured sRGB profile,
+   * opaque 72-ppi canvases fitting the native preview without resizing only.
+   * Other cases throw a typed dependency and leave the session unchanged.
+   */
+  prepareReopenCandidate(context: any, layer_times: any): PsdPreparedSave;
+  /**
+   * Freezes the same strict save as prepareSave and records the consumed RGB blending operand.
+   * Omission assumes encoded blending, false. A supplied Boolean records host input without verifying it.
+   * Fonts, text gamma and profiles are not consumed by this operation. Existing save refusals propagate.
+   */
+  prepareSaveWithContext(linear_blending?: boolean | null): PsdContextualSave;
+  /**
+   * Checks a strict serialized proposal against baseRevision and atomically prepares its save.
+   * Only canonical names, opacity, locks, labels and existing metadata copy flags are bridged.
+   * Every other source byte must match an exact replay. Unaccounted changes throw Dependency;
+   * stale revisions throw Invalid. Render, parse and save failures preserve source and revision.
+   * linearBlending is the explicit host gamma-1 RGB operand. Use the returned frozen save bytes,
+   * which may replace stale proposed caches. Inherited opening caches are not certified.
+   */
+  prepareContainerMutation(base_revision: bigint, proposed: Uint8Array, linear_blending: boolean): PsdMutationSave;
+  /**
    * Repaints explicit Linear interpolation/style on a sole full-strength Normal RGB8 canvas GdFl.
    * Requires the admitted sampled sRGB profile and Dot Gain 20% working Gray; linearBlending is the
    * host gamma-1 preference, false by default. Empty patch regenerates without using source caches.
@@ -1982,54 +2055,6 @@ export class PsdEditorSession {
    * Other profiles, dither, shapes, masks, effects, extra layers and unknown inputs refuse atomically.
    */
   repaintLinearGradientFill(record_index: number, patch: LinearGradientFillPatch, linear_blending?: boolean | null): M01EditOutcome;
-  /**
-   * Repaints explicit Perceptual interpolation with Linear style on a sole full-strength Normal RGB8 canvas GdFl.
-   * Requires the admitted sampled sRGB profile and Dot Gain 20% working Gray; linearBlending is the
-   * host gamma-1 preference, false by default. Empty patch regenerates without using source caches.
-   * Preserves straight hidden RGB at zero alpha, rebuilds real merged data and removes stale thumbnails.
-   * Other profiles, dither, shapes, masks, effects, extra layers and unknown inputs refuse atomically.
-   */
-  repaintPerceptualGradientFill(record_index: number, patch: PerceptualGradientFillPatch, linear_blending?: boolean | null): M01EditOutcome;
-  /**
-   * Resizes/translates a root artboard on a fixed canvas, or explicitly applies save-shrinkwrap.
-   * RGB8 PSD only, canvas at most 2000x1000, coordinates within +/-2000. Fixed-canvas edits require
-   * auto-expand/shrinkwrap off. shrinkwrapArtboards requires both enabled, visible root boards, complete
-   * integer origins and bounded raster/group descendants. It rebases the canvas, masks and reference points.
-   * Shrinkwrap requires an explicit linearBlending boolean; ordinary saves never invoke it implicitly.
-   * Rebuilds merged RGB/alpha strictly and omits stale previews before publishing the revision.
-   * Live edits translate one admitted unstroked rectangle and require an explicit blending boolean.
-   * Creation and frame replacement retain named typed refusals.
-   * A validated zero translation preserves bytes and revision; failures preserve the complete session.
-   * linearBlending is the host gamma-1 preference, required for live edits and shrinkwrap.
-   * Fixed-canvas board edits default to false.
-   */
-  editGeometry(edit: PsdGeometryEdit, linear_blending?: boolean | null): M01EditOutcome;
-  /**
-   * Moves/scales the sole smart layer or replaces its embedded PNG atomically. Requires one opaque raster
-   * backdrop and one unfiltered Normal smart layer in unprofiled RGB8, at integer upright in-canvas bounds.
-   * setSmartAxisTransform requires a fresh placementId and explicit nearestNeighbor or bilinear interpolation.
-   * Bilinear retains at least half of each source axis, or reduces both into exact power-of-two bins
-   * of at least four samples. Cubic scaling requires unavailable table state.
-   * Replacement must have the same dimensions, positive alpha and fresh distinct host-generated UUIDs.
-   * Updates SoLd/PlLd, linked bytes and lengths, parent channels/bounds and real merged data; omits thumbnails.
-   * External/shared contents, filters and unsupported dependencies throw Dependency with propertyPath.
-   * duplicateSmart, applySmartComp, appendSmartFilter and updateSmartLink always refuse with named paths;
-   * native authoring observations alone do not certify their dependent editor writes.
-   * Failure preserves bytes and revision. linearBlending is the host gamma-1 preference, false by default.
-   */
-  editSmart(edit: PsdSmartEdit, linear_blending?: boolean | null): M01EditOutcome;
-  /**
-   * Changes the existing sole Surface Blur on one identity full-canvas embedded RGB8 PNG.
-   * Requires an untagged positive-alpha source and one opaque Normal backdrop, up to 512 per axis.
-   * Preserves content identity, PNG/link bytes, quads and source precision. A fresh canonical host
-   * placementId updates SoLd and FEid together. Rebuilds FEid input, parent and real merged caches,
-   * preserves the raw filter mask and removes stale thumbnails. Repeated edits use the original PNG.
-   * Existing Normal/Multiply returns and enabled unlinked white-extended masks admit integer density
-   * and feather 0, 0.5 or 2. linearBlending is required host gamma context; it is never inferred.
-   * Unknown settings/dependencies, stacks, transformed/shared/external sources, zero alpha and
-   * other modes/depths throw. Every failure preserves bytes and revision.
-   */
-  editSurfaceBlur(settings: PsdSurfaceBlurEdit, linear_blending: boolean): M01EditOutcome;
   /**
    * Replaces the embedded same-size positive-alpha PNG through one existing identity Surface Blur.
    * Keeps complete filter/blend/mask source state and rebuilds FEid, parent and real merged pixels.
@@ -2040,27 +2065,114 @@ export class PsdEditorSession {
    */
   replaceSurfaceBlurContents(replacement: PsdSurfaceBlurContents, linear_blending: boolean): M01EditOutcome;
   /**
-   * Applies an existing visibility-only comp on coherent saved flat unmasked RGB8 rasters.
-   * Preserves geometry, appearance and saved states, updates history and regenerates real merged pixels.
-   * compId must be a positive persistent i32 identity; capture flags must be 1 or 17.
-   * Requires unprofiled source, complete unique comp/state-0 mappings and explicit Boolean gamma.
-   * Tracks, masks, child state, other capture domains and pending visual edits throw typed errors,
-   * preserving bytes and revision. General applyComp and captureComp remain refused.
+   * Repaints explicit Perceptual interpolation with Linear style on a sole full-strength Normal RGB8 canvas GdFl.
+   * Requires the admitted sampled sRGB profile and Dot Gain 20% working Gray; linearBlending is the
+   * host gamma-1 preference, false by default. Empty patch regenerates without using source caches.
+   * Preserves straight hidden RGB at zero alpha, rebuilds real merged data and removes stale thumbnails.
+   * Other profiles, dither, shapes, masks, effects, extra layers and unknown inputs refuse atomically.
    */
-  applyVisibilityComp(comp_id: number, linear_blending: boolean): M01EditOutcome;
+  repaintPerceptualGradientFill(record_index: number, patch: PerceptualGradientFillPatch, linear_blending?: boolean | null): M01EditOutcome;
+  /**
+   * Prepare resource 1060 from the current source snapshot. No-op preservation is unchanged.
+   * Missing identity/import rules or runtime leaves throw without changing revision.
+   * The optional initialEvent contains only explicit first-preparation runtime leaves.
+   * Embedded-only linked inventory removes Ingredients; external or unresolved content throws.
+   */
+  preparePhotoshop26XmpCandidate(context: PsdXmpSaveContext): PsdPreparedSave;
+  /**
+   * Prepare only researched the reference format resource products, returning explicit dependencies.
+   * Never mutates the session or certifies a complete native save. Preservation saves remain unchanged.
+   */
+  preparePhotoshop26ResourceCandidate(context: PsdSaveResourceContext): PsdResourceSaveCandidate;
+  /**
+   * Opens an in-memory PSD/PSB. Untouched save works for any container the lossless parser accepts.
+   * This bounded API does not claim paged input or arbitrary-size PSB support.
+   */
+  constructor(bytes: Uint8Array);
+  /**
+   * Prepare omission of an imported typed empty pths path-list carrier.
+   * Preserves every unrelated field and the session revision. Nonempty paths,
+   * symmetry state, duplicate carriers and unknown descriptor fields throw.
+   * This is a partial document product, not complete native-save certification.
+   * Dispose the returned prepared save after reading its chunks.
+   */
+  preparePhotoshop26EmptyPathsCandidate(): PsdPreparedSave;
+  /**
+   * Prepare one solid RGB8 shape cache from current source geometry and fill.
+   * Preserves session revision and every unrelated record, resource and merged cache.
+   * Requires a unique positive integer layerId and a version-3, closed, enabled path.
+   * Accepts unfeathered, unstroked solid RGB8 shapes with coherent generator carriers,
+   * coordinates within ±2000 pixels and at most four million stored pixels.
+   * Storage bounds retain Q24 fractions, round outward and add a one-pixel apron;
+   * output channels are [-1, 0, 1, 2], with only the generated mask removed.
+   * Invalid IDs, independent masks and unsupported fills/geometry throw atomically.
+   * The returned PsdPreparedSave supports nextChunk and must be disposed after use.
+   * Decoded samples and bounds match the researched domain; compressed bytes may differ.
+   * Other layer-record normalization and complete native-save certification remain open.
+   * Ordinary prepareSave stays byte-identical and never invokes this operation.
+   */
+  preparePhotoshop26ShapeCacheCandidate(layer_id: number): PsdPreparedSave;
+  /**
+   * Prepare one physical layer record's bounded the reference format import/save products.
+   * The index is zero-based and includes group markers. The partial candidate
+   * normalizes legacy defaults, bounded noise-fill serialization, version-4 embedded
+   * smart descriptors with default crop/inactive comp/embedded conversion and supported
+   * Gray8 generated masks. It preserves revision and unrelated source bytes and
+   * grants no whole-save certificate. Smart compInfo uses cold stored state;
+   * PSD/ABR AM inspection can materialize additional retained comp state.
+   * Missing IDs/times are not synthesized.
+   * Invalid indices or unsupported products throw without changing the session.
+   * Dispose the returned prepared save after reading its chunks.
+   */
+  preparePhotoshop26LayerRecordCandidate(physical_index: number): PsdPreparedSave;
+  /**
+   * Applies a M01Edit array atomically. Positions are bottom to top and moves count after removal.
+   * New IDs are returned in insertion order. Group-end IDs cannot be targeted. Names must be control-free
+   * and at most 255 UTF-16 units. Invalid values refuse,
+   * preserving revision, tree and allocation floor. Clip/unclip must leave a preceding raster base.
+   * replacePixels preserves properties and exact straight RGBA, including hidden RGB and off-canvas samples.
+   * paintPixels replaces its rectangle exactly and extends bounds; it does not blend brush samples.
+   * setMask creates/edits the independent raster source, or removes it with null. With a vector it edits -3
+   * and rebuilds combined -2. Disabling a real source beside a vector refuses. Empty outside-white masks remain distinct from deletion.
+   * setVectorMask creates/edits/removes one absolute rectangle/ellipse path, keeping raster source independent.
+   * setSolid updates RGB8 SoCo and vector generator mirrors plus caches; shape null makes an unbounded fill.
+   * Relative/inverted/feathered masks, strokes, live origination and general curves refuse.
+   * Shape canvases are at most 2000x1000, coordinates within +/-2000.
+   * Groups refuse pixel edits; malformed buffers/extents roll back the complete batch.
+   */
+  edit(batch: readonly M01Edit[]): M01EditOutcome;
   /**
    * Releases the source/model. Existing prepared saves remain independent. Further session calls throw.
    */
   dispose(): void;
   /**
-   * Current source revision, including documents outside tree-inspection admission.
-   * Reading it performs no render or allocation-heavy source snapshot.
+   * Returns revision as bigint, native canvas dimensions and a stable bottom-to-top raster/group tree.
+   * Inspection throws a typed refusal outside admission; untouched save remains available.
+   * Dirty inspection checks saving with encoded RGB blending and can allocate a whole-canvas render.
    */
-  readonly revision: bigint;
+  inspect(): M01Snapshot;
+  /**
+   * Replaces text and optional uniform style in one atomic text-only transaction.
+   * Register actual original/requested fonts and the whitespace-marker face with addTextFont first.
+   * Supports bounded printable ASCII/CR in left horizontal Crisp point or left/center/right Single-line RGB8 boxes.
+   * Fitting Every-line boxes admit terminal aliases with integral size and zero tracking.
+   * Two alphabetic words separated by one space may wrap in left/center/right modes when conservative
+   * margins force one break. Wrapped style mutations, competing/near-fit breaks and full justification refuse.
+   * Center/right require integral font size and zero tracking; non-left point text refuses.
+   * Full CFF edits refuse because actual-size ink bounds remain unresolved; planCffText is read-only.
+   * Unsupported shaping, mixed styles, negative spacing, overflow and dependencies throw named errors.
+   * Mixed raster/type batches remain refused. Font registration changes no revision or source bytes.
+   */
+  setText(layer_id: number, text: string, patch: PsdTextStylePatch | undefined): M01EditOutcome;
   /**
    * Application-local selection, independent of persisted comp capture flags and lastAppliedComp.
    */
   readonly selectedComp: number | undefined;
+  /**
+   * Current source revision, including documents outside tree-inspection admission.
+   * Reading it performs no render or allocation-heavy source snapshot.
+   */
+  readonly revision: bigint;
 }
 /**
  * Frozen M01 in-memory save. Chunk reads bound each returned Uint8Array, not total WASM allocation.
@@ -2092,29 +2204,6 @@ export class PsdSourceHandle {
   private constructor();
   free(): void;
   /**
-   * Reads strict outer envelopes without repairing or materializing inner sections.
-   * Default budget is 64 MiB per allocation, 512 MiB live, i64::MAX offsets and depth 64.
-   * Options `allocationBytes`, `liveBytes`, `maxOffset`, `maxDepth`, `retainedBytes` override per call.
-   */
-  static open(read: (offset: bigint, length: number) => Uint8Array, length: bigint, options: PsdBudgetOptions | null | undefined): PsdSourceHandle;
-  /**
-   * Returns native header fields and logical section spans, with bigint offsets/lengths.
-   */
-  info(): any;
-  /**
-   * Decodes a channel grid from a payload span without its compression word. Native planar
-   * bytes are returned, including packed bits, big-endian words and IEEE payloads. ZIP/RLE
-   * rows after the requested region remain unvalidated. Uses the same per-call budget defaults as open().
-   */
-  readGrid(offset: bigint, length: bigint, compression: number, width: number, rows: number, depth: number, psb: boolean, left: number, top: number, grid_width: number, grid_height: number, step: number, options: PsdBudgetOptions | null | undefined): Uint8Array;
-  /**
-   * Reads selected saved process/alpha/spot planes directly from host file windows at native depth.
-   * No whole-file UI buffer or WASM compressed-file copy is needed, including for large RGB16 files.
-   * Saved pixels may be stale and retain their matte. Does not validate rows after the window.
-   * Options use PsdBudgetOptions; throws typed budget/corruption errors before oversized reads.
-   */
-  savedRegion(rect: PsdNativeRect, indices: Uint16Array, options: PsdBudgetOptions | null | undefined): PsdNativeRegion;
-  /**
    * Lists physical primary layer records and bigint compressed-channel spans without reading pixels.
    * Alternate Lr16/Lr32 carriers currently throw a typed unsupported refusal; savedRegion stays available.
    * Options use PsdBudgetOptions; metadata and JavaScript copies are admitted before publication.
@@ -2127,91 +2216,117 @@ export class PsdSourceHandle {
    */
   layerRegion(index: number, rect: PsdNativeRect, ids: Int16Array, options: PsdBudgetOptions | null | undefined): PsdNativeRegion;
   /**
+   * Reads selected saved process/alpha/spot planes directly from host file windows at native depth.
+   * No whole-file UI buffer or WASM compressed-file copy is needed, including for large RGB16 files.
+   * Saved pixels may be stale and retain their matte. Does not validate rows after the window.
+   * Options use PsdBudgetOptions; throws typed budget/corruption errors before oversized reads.
+   */
+  savedRegion(rect: PsdNativeRect, indices: Uint16Array, options: PsdBudgetOptions | null | undefined): PsdNativeRegion;
+  /**
    * Emits original file bytes in chunks of at most 64 KiB. The callback must consume each
    * Uint8Array before returning. It must not accumulate unaccounted chunks in linear memory.
    */
   writeUnchanged(emit: Function, options: PsdBudgetOptions | null | undefined): void;
+  /**
+   * Returns native header fields and logical section spans, with bigint offsets/lengths.
+   */
+  info(): any;
+  /**
+   * Reads strict outer envelopes without repairing or materializing inner sections.
+   * Default budget is 64 MiB per allocation, 512 MiB live, i64::MAX offsets and depth 64.
+   * Options `allocationBytes`, `liveBytes`, `maxOffset`, `maxDepth`, `retainedBytes` override per call.
+   */
+  static open(read: (offset: bigint, length: number) => Uint8Array, length: bigint, options: PsdBudgetOptions | null | undefined): PsdSourceHandle;
+  /**
+   * Decodes a channel grid from a payload span without its compression word. Native planar
+   * bytes are returned, including packed bits, big-endian words and IEEE payloads. ZIP/RLE
+   * rows after the requested region remain unvalidated. Uses the same per-call budget defaults as open().
+   */
+  readGrid(offset: bigint, length: bigint, compression: number, width: number, rows: number, depth: number, psb: boolean, left: number, top: number, grid_width: number, grid_height: number, step: number, options: PsdBudgetOptions | null | undefined): Uint8Array;
 }
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 export interface InitOutput {
   readonly memory: WebAssembly.Memory;
-  readonly readPsdSource: (a: number, b: number) => [number, number, number];
-  readonly readPsdMetadataQueries: (a: number, b: number) => [number, number, number];
   readonly __wbg_psdallocationcontext_free: (a: number, b: number) => void;
+  readonly __wbg_psdeditorsession_free: (a: number, b: number) => void;
+  readonly __wbg_psdpreparedsave_free: (a: number, b: number) => void;
+  readonly __wbg_psdsourcehandle_free: (a: number, b: number) => void;
+  readonly checkPhotoshop26Save: (a: number, b: number, c: number, d: number) => [number, number, number];
+  readonly computeTypeGlyphInk26: (a: any, b: any, c: number, d: number) => [number, number, number, number];
+  readonly computeTypeHorizontalPens26: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number, number];
+  readonly computeTypeManualBaselines26: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
+  readonly decoratePsdLayers: (a: number, b: number, c: any, d: number, e: number, f: number) => [number, number, number, number];
+  readonly formatTypeEngineReal26: (a: number) => [number, number, number, number];
+  readonly generatePhotoshop26Thumbnail: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+  readonly projectTypeEngineGeometry26: (a: number, b: number, c: any) => [number, number, number, number];
+  readonly projectTypeEngineLayoutCache26: (a: number, b: number, c: any) => [number, number, number, number];
+  readonly projectTypeEngineSave26: (a: number, b: number, c: any) => [number, number, number, number];
+  readonly projectTypeEngineSelection26: (a: number, b: number, c: any) => [number, number, number, number];
+  readonly psdAdjustmentTable: (a: number, b: number, c: number) => [number, number, number];
   readonly psdallocationcontext_new: (a: any) => [number, number, number];
   readonly psdallocationcontext_retainedBytes: (a: number) => bigint;
-  readonly __wbg_psdsourcehandle_free: (a: number, b: number) => void;
-  readonly psdsourcehandle_open: (a: any, b: bigint, c: any) => [number, number, number];
-  readonly psdsourcehandle_info: (a: number) => [number, number, number];
-  readonly psdsourcehandle_readGrid: (a: number, b: bigint, c: bigint, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: any) => [number, number, number, number];
-  readonly psdsourcehandle_savedRegion: (a: number, b: any, c: number, d: number, e: any) => [number, number, number];
-  readonly psdsourcehandle_layerInfo: (a: number, b: any) => [number, number, number];
-  readonly psdsourcehandle_layerRegion: (a: number, b: number, c: any, d: number, e: number, f: any) => [number, number, number];
-  readonly psdsourcehandle_writeUnchanged: (a: number, b: any, c: any) => [number, number];
-  readonly writeTypeEngineValues26: (a: number, b: number) => [number, number, number, number];
-  readonly projectTypeEngineSave26: (a: number, b: number, c: any) => [number, number, number, number];
-  readonly projectTypeEngineGeometry26: (a: number, b: number, c: any) => [number, number, number, number];
-  readonly projectTypeEngineSelection26: (a: number, b: number, c: any) => [number, number, number, number];
-  readonly projectTypeEngineLayoutCache26: (a: number, b: number, c: any) => [number, number, number, number];
-  readonly formatTypeEngineReal26: (a: number) => [number, number, number, number];
-  readonly computeTypeGlyphInk26: (a: any, b: any, c: number, d: number) => [number, number, number, number];
-  readonly writeTypeLayerGlyphs26: (a: number, b: number, c: any, d: any, e: number) => [number, number, number, number];
-  readonly readTypeFontMetrics26: (a: number, b: number, c: number) => [number, number, number];
-  readonly computeTypeManualBaselines26: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
-  readonly computeTypeHorizontalPens26: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number, number];
-  readonly rasterizeCff2Strong: (a: number, b: number, c: any, d: any, e: number, f: number, g: number) => [number, number, number];
-  readonly __wbg_psdeditorsession_free: (a: number, b: number) => void;
-  readonly psdeditorsession_new: (a: number, b: number) => [number, number, number];
   readonly psdeditorsession_addTextFont: (a: number, b: number, c: number, d: number) => [number, number];
-  readonly psdeditorsession_setText: (a: number, b: number, c: number, d: number, e: any) => [number, number, number];
-  readonly psdeditorsession_planCffText: (a: number, b: number, c: number, d: number) => [number, number, number];
-  readonly psdeditorsession_inspect: (a: number) => [number, number, number];
+  readonly psdeditorsession_applyVisibilityComp: (a: number, b: any, c: any) => [number, number, number];
+  readonly psdeditorsession_dispose: (a: number) => void;
   readonly psdeditorsession_edit: (a: number, b: any) => [number, number, number];
+  readonly psdeditorsession_editCarriers: (a: number, b: any, c: any) => [number, number, number];
+  readonly psdeditorsession_editChannels: (a: number, b: any) => [number, number, number];
+  readonly psdeditorsession_editGeometry: (a: number, b: any, c: number) => [number, number, number];
+  readonly psdeditorsession_editProcess: (a: number, b: any, c: any) => [number, number, number];
   readonly psdeditorsession_editRasterTreeExact: (a: number, b: any, c: number) => [number, number, number];
-  readonly psdeditorsession_revision: (a: number) => [bigint, number, number];
-  readonly psdeditorsession_sourceSnapshot: (a: number) => [number, number, number];
+  readonly psdeditorsession_editSmart: (a: number, b: any, c: number) => [number, number, number];
+  readonly psdeditorsession_editSource: (a: number, b: any) => [number, number, number];
+  readonly psdeditorsession_editStateMetadata: (a: number, b: any) => [number, number, number];
+  readonly psdeditorsession_editSurfaceBlur: (a: number, b: any, c: any) => [number, number, number];
+  readonly psdeditorsession_inspect: (a: number) => [number, number, number];
+  readonly psdeditorsession_inspectProcess: (a: number) => [number, number, number];
+  readonly psdeditorsession_inspectSource: (a: number) => [number, number, number];
+  readonly psdeditorsession_new: (a: number, b: number) => [number, number, number];
+  readonly psdeditorsession_planCffText: (a: number, b: number, c: number, d: number) => [number, number, number];
   readonly psdeditorsession_prepareContainerMutation: (a: number, b: bigint, c: number, d: number, e: number) => [number, number, number];
-  readonly psdeditorsession_renameInContext: (a: number, b: any, c: number) => [number, number, number];
-  readonly psdeditorsession_prepareSave: (a: number, b: number) => [number, number, number];
-  readonly psdeditorsession_preparePhotoshop26Save: (a: number, b: any) => [number, number, number];
-  readonly psdeditorsession_prepareReopenCandidate: (a: number, b: any, c: any) => [number, number, number];
-  readonly psdeditorsession_preparePhotoshop26ShapeCacheCandidate: (a: number, b: number) => [number, number, number];
-  readonly psdeditorsession_preparePhotoshop26XmpCandidate: (a: number, b: any) => [number, number, number];
   readonly psdeditorsession_preparePhotoshop26EmptyPathsCandidate: (a: number) => [number, number, number];
   readonly psdeditorsession_preparePhotoshop26LayerRecordCandidate: (a: number, b: number) => [number, number, number];
   readonly psdeditorsession_preparePhotoshop26ResourceCandidate: (a: number, b: any) => [number, number, number];
+  readonly psdeditorsession_preparePhotoshop26Save: (a: number, b: any) => [number, number, number];
+  readonly psdeditorsession_preparePhotoshop26ShapeCacheCandidate: (a: number, b: number) => [number, number, number];
+  readonly psdeditorsession_preparePhotoshop26XmpCandidate: (a: number, b: any) => [number, number, number];
+  readonly psdeditorsession_prepareReopenCandidate: (a: number, b: any, c: any) => [number, number, number];
+  readonly psdeditorsession_prepareSave: (a: number, b: number) => [number, number, number];
   readonly psdeditorsession_prepareSaveWithContext: (a: number, b: number) => [number, number, number];
-  readonly psdeditorsession_inspectSource: (a: number) => [number, number, number];
-  readonly psdeditorsession_inspectProcess: (a: number) => [number, number, number];
-  readonly psdeditorsession_editSource: (a: number, b: any) => [number, number, number];
-  readonly psdeditorsession_editCarriers: (a: number, b: any, c: any) => [number, number, number];
-  readonly psdeditorsession_editProcess: (a: number, b: any, c: any) => [number, number, number];
-  readonly psdeditorsession_setCmykPhotoFilter: (a: number, b: any, c: any, d: any) => [number, number, number];
-  readonly psdeditorsession_editChannels: (a: number, b: any) => [number, number, number];
-  readonly psdeditorsession_repaintSolidFill: (a: number, b: any, c: any, d: any) => [number, number, number];
+  readonly psdeditorsession_renameInContext: (a: number, b: any, c: number) => [number, number, number];
   readonly psdeditorsession_repaintGradientFill: (a: number, b: number, c: any, d: number) => [number, number, number];
-  readonly psdeditorsession_selectComp: (a: number, b: number, c: number) => [number, number];
-  readonly psdeditorsession_selectedComp: (a: number) => [number, number, number];
-  readonly psdeditorsession_editStateMetadata: (a: number, b: any) => [number, number, number];
   readonly psdeditorsession_repaintLinearGradientFill: (a: number, b: number, c: any, d: number) => [number, number, number];
   readonly psdeditorsession_repaintPerceptualGradientFill: (a: number, b: number, c: any, d: number) => [number, number, number];
-  readonly psdeditorsession_editGeometry: (a: number, b: any, c: number) => [number, number, number];
-  readonly psdeditorsession_editSmart: (a: number, b: any, c: number) => [number, number, number];
-  readonly psdeditorsession_editSurfaceBlur: (a: number, b: any, c: any) => [number, number, number];
+  readonly psdeditorsession_repaintSolidFill: (a: number, b: any, c: any, d: any) => [number, number, number];
   readonly psdeditorsession_replaceSurfaceBlurContents: (a: number, b: any, c: any) => [number, number, number];
-  readonly psdeditorsession_applyVisibilityComp: (a: number, b: any, c: any) => [number, number, number];
-  readonly psdeditorsession_dispose: (a: number) => void;
-  readonly __wbg_psdpreparedsave_free: (a: number, b: number) => void;
-  readonly psdpreparedsave_revision: (a: number) => bigint;
-  readonly psdpreparedsave_nextChunk: (a: number, b: number) => [number, number, number, number];
+  readonly psdeditorsession_revision: (a: number) => [bigint, number, number];
+  readonly psdeditorsession_selectComp: (a: number, b: number, c: number) => [number, number];
+  readonly psdeditorsession_selectedComp: (a: number) => [number, number, number];
+  readonly psdeditorsession_setCmykPhotoFilter: (a: number, b: any, c: any, d: any) => [number, number, number];
+  readonly psdeditorsession_setText: (a: number, b: number, c: number, d: number, e: any) => [number, number, number];
+  readonly psdeditorsession_sourceSnapshot: (a: number) => [number, number, number];
   readonly psdpreparedsave_dispose: (a: number) => void;
-  readonly checkPhotoshop26Save: (a: number, b: number, c: number, d: number) => [number, number, number];
-  readonly generatePhotoshop26Thumbnail: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
-  readonly writeSavedHistory: (a: number, b: number, c: any, d: number, e: number) => [number, number, number, number];
+  readonly psdpreparedsave_nextChunk: (a: number, b: number) => [number, number, number, number];
+  readonly psdpreparedsave_revision: (a: number) => bigint;
+  readonly psdsourcehandle_info: (a: number) => [number, number, number];
+  readonly psdsourcehandle_layerInfo: (a: number, b: any) => [number, number, number];
+  readonly psdsourcehandle_layerRegion: (a: number, b: number, c: any, d: number, e: number, f: any) => [number, number, number];
+  readonly psdsourcehandle_open: (a: any, b: bigint, c: any) => [number, number, number];
+  readonly psdsourcehandle_readGrid: (a: number, b: bigint, c: bigint, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: any) => [number, number, number, number];
+  readonly psdsourcehandle_savedRegion: (a: number, b: any, c: number, d: number, e: any) => [number, number, number];
+  readonly psdsourcehandle_writeUnchanged: (a: number, b: any, c: any) => [number, number];
+  readonly rasterizeCff2Strong: (a: number, b: number, c: any, d: any, e: number, f: number, g: number) => [number, number, number];
   readonly readPsd: (a: number, b: number) => [number, number, number];
+  readonly readPsdLayers: (a: number, b: number) => [number, number, number];
+  readonly readPsdMetadataQueries: (a: number, b: number) => [number, number, number];
+  readonly readPsdSource: (a: number, b: number) => [number, number, number];
+  readonly readTypeFontMetrics26: (a: number, b: number, c: number) => [number, number, number];
   readonly writePsd: (a: any, b: number, c: number, d: any) => [number, number, number, number];
+  readonly writeSavedHistory: (a: number, b: number, c: any, d: number, e: number) => [number, number, number, number];
+  readonly writeTypeEngineValues26: (a: number, b: number) => [number, number, number, number];
+  readonly writeTypeLayerGlyphs26: (a: number, b: number, c: any, d: any, e: number) => [number, number, number, number];
   readonly __wbindgen_exn_store: (a: number) => void;
   readonly __externref_table_alloc: () => number;
   readonly __wbindgen_export_2: WebAssembly.Table;

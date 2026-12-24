@@ -2,6 +2,7 @@
 import type { PsdDocument } from './psd';
 
 export * from './editor';
+export * from './layered';
 export * from './psd';
 
 /**
