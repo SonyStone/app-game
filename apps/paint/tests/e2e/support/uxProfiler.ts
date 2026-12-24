@@ -3,10 +3,11 @@ import { dirname } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 
 /** Category of a single UX step, ordered by cognitive and motor friction. */
-export type UxStepKind = 'tap' | 'drag' | 'menu' | 'mode';
+export type UxStepKind = 'key' | 'tap' | 'drag' | 'menu' | 'mode';
 
 /** Friction multiplier assigned to each UX step kind. */
 export const uxStepWeights: Record<UxStepKind, number> = {
+  key: 1,
   tap: 1,
   drag: 1.5,
   menu: 2.5,
@@ -141,6 +142,23 @@ export class UxScenarioTracer {
     return box;
   }
 
+  /** Presses a keyboard shortcut with the free hand: a step without travel, while the pen stays where it is. */
+  async key(label: string, shortcut: string): Promise<void> {
+    this.#steps.push({
+      label,
+      kind: 'key',
+      hand: 'offhand',
+      side: 'center',
+      from: { ...this.#cursor },
+      to: { ...this.#cursor },
+      target: { ...this.#cursor, width: 0, height: 0 },
+      distancePx: 0,
+      effectiveWidthPx: Infinity,
+      fittsId: 0
+    });
+    await this.page.keyboard.press(shortcut);
+  }
+
   /** Clicks an explicit relative point inside `locator` (for example on a color wheel). */
   async clickAt(
     label: string,
@@ -245,9 +263,8 @@ export class UxScenarioTracer {
     const overPar = totalSteps - this.meta.par;
     const weightedFriction = round1(this.#steps.reduce((sum, step) => sum + uxStepWeights[step.kind], 0));
     const totalFittsId = round1(this.#steps.reduce((sum, step) => sum + step.fittsId, 0));
-    const minTargetPx = this.#steps.length
-      ? Math.round(Math.min(...this.#steps.map((step) => step.effectiveWidthPx)))
-      : 0;
+    const targets = this.#steps.filter((step) => step.kind !== 'key').map((step) => step.effectiveWidthPx);
+    const minTargetPx = targets.length ? Math.round(Math.min(...targets)) : 0;
     const modeSwitches = this.#steps.filter((step) => step.kind === 'mode').length;
     const flags: string[] = [];
 

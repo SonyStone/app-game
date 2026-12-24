@@ -972,6 +972,8 @@ async function createBrowserGremlinTarget(
         if (
           (operatorId === 'selection.copy' ||
             operatorId === 'selection.cut' ||
+            operatorId === 'selection.copyToLayer' ||
+            operatorId === 'selection.moveToLayer' ||
             operatorId === 'selection.delete') &&
           !state.activePaintable
         ) {
@@ -1308,8 +1310,13 @@ async function createBrowserGremlinTarget(
     await subscribeTelemetry();
   };
 
+  let paintTarget: { id: string; target: 'mask' | 'pixels' } | undefined;
   const undoAll = async () => {
     await closeActiveTransform();
+    paintTarget = await page.evaluate(() => {
+      const { activeId, activeTarget } = window.__paintDebug!.getState();
+      return { id: activeId, target: activeTarget === 'mask' ? ('mask' as const) : ('pixels' as const) };
+    });
     let steps = 0;
     while (steps < maxHistoryWalk) {
       const canUndo = await page.evaluate(() => window.__paintDebug!.getState().canUndo);
@@ -1337,6 +1344,12 @@ async function createBrowserGremlinTarget(
       await page.evaluate(() => window.__paintDebug!.dispatch('history.redo'));
       await settle(false);
       done++;
+    }
+
+    // Choosing a layer is no undo step, yet the hash covers it: a choice made after the last edit has to be made again.
+    if (paintTarget) {
+      await page.evaluate((params) => window.__paintDebug!.dispatch('layer.select', params), paintTarget);
+      paintTarget = undefined;
     }
 
     await settle(true);
@@ -1473,6 +1486,8 @@ function mutatesDocument(id: string): boolean {
     id === 'history.redo' ||
     id === 'selection.cut' ||
     id === 'selection.paste' ||
+    id === 'selection.copyToLayer' ||
+    id === 'selection.moveToLayer' ||
     id === 'selection.delete' ||
     id === 'transform.confirm'
   );

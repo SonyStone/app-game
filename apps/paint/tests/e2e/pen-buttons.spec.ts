@@ -31,7 +31,7 @@ test('a failed transform leaves the selection bar readable and usable on a table
   const actions = await bounds(bar);
   expect(notice.top).toBeGreaterThan(actions.bottom);
   expect(notice.background).toBe(actions.background);
-  const dock = await bounds(page.getByRole('group', { name: 'Right docked panel' }));
+  const dock = await bounds(page.locator('[data-panel="ps-panels"]'));
   expect(Math.max(notice.right, actions.right)).toBeLessThanOrEqual(dock.left);
 
   await penTap(bar.getByRole('button', { name: 'Selection tool' }));

@@ -61,7 +61,7 @@ test('profiles core artist UX scenarios across Photoshop and Procreate workspace
 
 /** Opens `workspace` in fresh storage with one stroke at the canvas work point, so commands act on real pixels. */
 async function withWorkspace(browser: Browser, workspace: WorkspaceId, run: (page: Page) => Promise<void>) {
-  const context = await browser.newContext({ viewport });
+  const context = await browser.newContext({ viewport, permissions: ['clipboard-read', 'clipboard-write'] });
   try {
     const page = await context.newPage();
     await page.addInitScript((active: string) => {
@@ -399,16 +399,22 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
       workspace,
       par: 12,
       origin,
-      missingCapabilities: ['No Favorites / star filter', 'No next/prev brush stepper']
+      missingCapabilities: ['No next/prev brush stepper']
     });
 
+    await t.click('Brushes', 'menu', part('brushes').getByRole('button'));
+    await t.click('Keep open', 'tap', page.getByRole('button', { name: 'Keep open', exact: true }));
+    const options = page.locator('[role="listbox"] [role="option"]');
+    const count = await options.count();
+
     for (let i = 0; i < 10; i += 1) {
-      await t.click(`Brushes #${i + 1}`, 'menu', part('brushes').getByRole('button'));
-      const options = page.locator('[role="listbox"] [role="option"]');
-      const count = await options.count();
-      const target = options.nth(i % Math.max(1, count));
+      const target = options.nth(i % count);
+      await target.scrollIntoViewIfNeeded();
       await t.click(`Pick brush #${i + 1}`, 'tap', target);
-      await page.keyboard.press('Escape');
+      if (i === 2) {
+        await t.click('Favorite', 'tap', page.getByRole('button', { name: 'Favorite', exact: true }));
+      }
+
       await t.canvasGesture([
         { x: origin.x - 50, y: origin.y - 60 + i * 12 },
         { x: origin.x + 50, y: origin.y - 60 + i * 12 }
@@ -416,8 +422,13 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
       await waitSettled(page);
     }
 
+    // Past the Eraser preset, the list goes on painting.
+    expect(await page.evaluate(() => window.__paintDebug!.getState().tool)).toBe('brush');
+    await page.keyboard.press('Escape');
+    await expect(options).toHaveCount(0);
+
     results.push(t.finish());
-    // Reset to regular brush tool and Soft round in case cycling through Basic hit the built-in Eraser preset.
+    // Back to Soft round for the scenarios after this one.
     await page.keyboard.press('b');
     await page.evaluate(() => window.__paintDebug!.dispatch('brush.usePreset', { id: 'builtin:soft-round' }));
     await waitSettled(page);
@@ -433,7 +444,7 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
       workspace,
       par: 5,
       origin,
-      missingCapabilities: ['No single-param revert', 'Pin grip ignores tap (drag-only)']
+      missingCapabilities: ['No single-param revert']
     });
 
     if (workspace === 'photoshop') {
@@ -454,8 +465,8 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
       { x: padBox.x + padBox.width - 40, y: padBox.y + padBox.height / 2 }
     ]);
     await t.dragBy('Manual revert param', 'drag', firstSlider, -45, 0);
-    const pinGrip = studio.locator('button[aria-label^="Put "]').nth(1);
-    await t.dragTo('Pin setting to board', 'drag', pinGrip, { x: 360, y: 240 });
+    const pinGrip = studio.locator('button[aria-label^="Put "][aria-pressed="false"]').first();
+    await t.click('Pin setting to board', 'tap', pinGrip);
     await expect.poll(() => page.locator('[data-part]').count()).toBeGreaterThan(partsBefore);
     await t.click('Done studio', 'tap', studio.getByRole('button', { name: 'Done', exact: true }));
     await expect(studio).toBeHidden();
@@ -470,17 +481,11 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
       category: 'workflow',
       workspace,
       par: 1,
-      origin,
-      missingCapabilities: ['No 1-tap same-brush / transparent erase']
+      origin
     });
+    // The brush on the Eraser's tile tells that it erases with the brush in use.
+    await expect(part('eraser').getByRole('button')).toHaveAttribute('title', /current brush/);
     await t.click('Eraser', 'tap', part('eraser').getByRole('button'));
-    await t.click('Brushes (eraser mode)', 'menu', part('brushes').getByRole('button'));
-    const sameSwitch = page.getByRole('switch', { name: 'Erase with the current brush' });
-    await expect(sameSwitch).toBeVisible();
-    if ((await sameSwitch.getAttribute('aria-checked')) !== 'true') {
-      await t.click('Same brush switch', 'tap', sameSwitch);
-    }
-    await page.keyboard.press('Escape');
     await t.canvasGesture([
       { x: origin.x - 40, y: origin.y },
       { x: origin.x + 40, y: origin.y }
@@ -502,10 +507,6 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
     });
     await t.click('Eraser', 'tap', part('eraser').getByRole('button'));
     await t.click('Brushes (eraser list)', 'menu', part('brushes').getByRole('button'));
-    const sameSwitch = page.getByRole('switch', { name: 'Erase with the current brush' });
-    if ((await sameSwitch.getAttribute('aria-checked')) === 'true') {
-      await t.click('Dedicated eraser switch', 'tap', sameSwitch);
-    }
     const eraserPreset = page.locator('[role="listbox"] [role="option"][aria-selected="false"]').first();
     await t.click('Pick eraser brush', 'tap', eraserPreset);
     await page.keyboard.press('Escape');
@@ -527,7 +528,7 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
       workspace,
       par: 3,
       origin,
-      missingCapabilities: ['No global smoothing override', 'Removing temp slider needs Edit layout']
+      missingCapabilities: ['No global smoothing override']
     });
 
     if (workspace === 'photoshop') {
@@ -544,11 +545,11 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
       studio.getByRole('navigation').getByRole('button', { name: /Smoothing|Stroke/i }).first()
     );
     const smoothingPin = studio.locator('button[aria-label^="Put Smoothing on the board"]');
-    await t.dragTo('Pin Smoothing to board', 'drag', smoothingPin, { x: 430, y: 260 });
+    await t.click('Pin Smoothing to board', 'tap', smoothingPin);
     await t.click('Done studio', 'tap', studio.getByRole('button', { name: 'Done', exact: true }));
     await expect(studio).toBeHidden();
 
-    const smoothingPart = page.locator('[data-part-kind="value:brush:smoothing"]').first();
+    const smoothingPart = page.locator('[data-panel] [data-part-kind="value:brush:smoothing"]');
     await t.dragBy('Tune Smoothing slider', 'drag', smoothingPart, 48, 0);
     await t.canvasGesture([
       { x: origin.x - 50, y: origin.y - 20 },
@@ -556,21 +557,18 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
     ]);
     await waitSettled(page);
 
-    // Removing the temporary slider requires entering Edit layout -> selecting -> Put away -> Done.
-    await t.click('Options', 'mode', part('menu').getByRole('button'));
-    const optionsDialog = page.getByRole('dialog', { name: 'Parts and Options' });
-    await t.click('Edit layout', 'mode', optionsDialog.getByRole('button', { name: 'Edit layout' }));
-    await t.click('Select Smoothing tile', 'tap', smoothingPart);
-    await t.click(
-      'Put away',
-      'tap',
-      page.getByRole('toolbar', { name: 'Edit layout' }).getByRole('button', { name: 'Put away', exact: true })
-    );
-    await t.click(
-      'Done edit',
-      'mode',
-      page.getByRole('toolbar', { name: 'Edit layout' }).getByRole('button', { name: 'Done', exact: true })
-    );
+    // The studio opens on the category it was left on, where the same pin takes the slider away.
+    if (workspace === 'photoshop') {
+      await t.click('Brush settings', 'menu', part('brush-settings').getByRole('button'));
+    } else {
+      await t.click('Brushes', 'menu', part('brushes').getByRole('button'));
+      await t.click('Brush settings', 'menu', page.getByRole('button', { name: 'Brush settings', exact: true }));
+    }
+
+    await t.click('Unpin Smoothing', 'tap', smoothingPin);
+    await expect(smoothingPart).toHaveCount(0);
+    await t.click('Done studio', 'tap', studio.getByRole('button', { name: 'Done', exact: true }));
+    await expect(studio).toBeHidden();
     results.push(t.finish());
   }
 
@@ -585,20 +583,31 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
       workspace,
       par: 4,
       origin,
-      missingCapabilities: ['No Cmd/Ctrl+V image paste', 'No open-as-canvas-size', 'No Copy PNG to clipboard']
+      missingCapabilities: ['No open-as-canvas-size']
     });
-    await t.click('Options', 'mode', part('menu').getByRole('button'));
     const dialog = page.getByRole('dialog', { name: 'Parts and Options' });
-    await t.click(
-      'File section',
-      'menu',
-      dialog.getByRole('navigation', { name: 'Parts and options' }).getByRole('button', { name: 'File', exact: true })
-    );
-    const [chooser] = await Promise.all([
-      page.waitForEvent('filechooser', { timeout: 8000 }),
-      t.click('Place image', 'tap', dialog.getByRole('menuitem', { name: /Place image/ }))
-    ]);
-    await chooser.setFiles({ name: 'screenshot.png', mimeType: 'image/png', buffer: samplePng });
+    const openFile = async () => {
+      await t.click('Options', 'mode', part('menu').getByRole('button'));
+      await t.click(
+        'File section',
+        'menu',
+        dialog.getByRole('navigation', { name: 'Parts and options' }).getByRole('button', { name: 'File', exact: true })
+      );
+    };
+
+    if (workspace === 'photoshop') {
+      // At a desk the screenshot is already on the clipboard.
+      await copyPng(page, samplePng);
+      await t.key('Paste picture', 'ControlOrMeta+v');
+    } else {
+      await openFile();
+      const [chooser] = await Promise.all([
+        page.waitForEvent('filechooser', { timeout: 8000 }),
+        t.click('Place image', 'tap', dialog.getByRole('menuitem', { name: /Place image/ }))
+      ]);
+      await chooser.setFiles({ name: 'screenshot.png', mimeType: 'image/png', buffer: samplePng });
+    }
+
     await expect.poll(() => page.evaluate(() => window.__paintDebug!.getState().layers.length)).toBe(layersBefore + 1);
     await waitSettled(page);
 
@@ -615,15 +624,15 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
     ]);
     await waitSettled(page);
 
-    await t.click('Options (export)', 'mode', part('menu').getByRole('button'));
-    await t.click(
-      'File section (export)',
-      'menu',
-      dialog.getByRole('navigation', { name: 'Parts and options' }).getByRole('button', { name: 'File', exact: true })
-    );
-    const downloadWait = page.waitForEvent('download', { timeout: 5000 }).catch(() => null);
-    await t.click('Export picture', 'tap', dialog.getByRole('menuitem', { name: /Export picture/ }));
-    await downloadWait;
+    await copyPng(page, createSampleImagePng(1, 1));
+    if (workspace === 'photoshop') {
+      await t.key('Copy picture', 'ControlOrMeta+c');
+    } else {
+      await openFile();
+      await t.click('Copy picture', 'tap', dialog.getByRole('menuitem', { name: /Copy picture/ }));
+    }
+
+    await expect.poll(() => clipboardImageWidth(page)).toBeGreaterThan(1);
     results.push(t.finish());
   }
 
@@ -637,8 +646,7 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
       category: 'workflow',
       workspace,
       par: 6,
-      origin,
-      missingCapabilities: ['Move to new layer leaves source layer (must re-select source)']
+      origin
     });
     await t.click('Options', 'mode', part('menu').getByRole('button'));
     const dialog = page.getByRole('dialog', { name: 'Parts and Options' });
@@ -662,28 +670,17 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
     // Cutout #1
     await t.click('Lasso #1', 'tap', part('lasso').getByRole('button'));
     await t.canvasGesture(lassoSquare({ x: origin.x - 45, y: origin.y }, 35));
-    await t.click('Edit selection #1', 'menu', page.getByRole('button', { name: 'Edit selected pixels' }));
-    await t.click('Move to new layer #1', 'tap', page.getByRole('menuitem', { name: 'Move to new layer' }));
+    await t.click('Copy to new layer #1', 'tap', page.getByRole('button', { name: 'Copy to new layer' }));
     await waitSettled(page);
+    await expect.poll(() => page.evaluate(() => window.__paintDebug!.getState().layers.length)).toBe(layersBefore + 2);
 
-    // Must re-select the source image layer before cutting out element #2!
-    if (workspace === 'procreate') {
-      await t.click('Layers (re-select source)', 'menu', part('layers').getByRole('button'));
-    }
-    await t.click(
-      'Select source layer',
-      'tap',
-      page.getByRole('button', { name: `Select layer ${sourceLayerName}`, exact: true })
-    );
-
-    // Cutout #2 (Lasso stays active after Move to new layer #1)
-    await expect.poll(() => page.evaluate(() => window.__paintDebug!.getState().tool)).toBe('lasso');
+    // The lasso stays, and the next piece comes from the same picture although the first piece's layer is active.
     await t.canvasGesture(lassoSquare({ x: origin.x + 45, y: origin.y }, 35));
-    await t.click('Edit selection #2', 'menu', page.getByRole('button', { name: 'Edit selected pixels' }));
-    await t.click('Move to new layer #2', 'tap', page.getByRole('menuitem', { name: 'Move to new layer' }));
+    await t.click('Copy to new layer #2', 'tap', page.getByRole('button', { name: 'Copy to new layer' }));
     await waitSettled(page);
+    await expect.poll(() => page.evaluate(() => window.__paintDebug!.getState().layers.length)).toBe(layersBefore + 3);
 
-    // Delete original source image layer (must select it first so Layer properties appears)
+    // Delete original source image layer from the layers header
     if (workspace === 'procreate') {
       await t.click('Layers (delete source)', 'menu', part('layers').getByRole('button'));
     }
@@ -692,18 +689,7 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
       'tap',
       page.getByRole('button', { name: `Select layer ${sourceLayerName}`, exact: true })
     );
-    await t.click(
-      'Source layer properties',
-      'menu',
-      page.getByRole('button', { name: `Layer properties for ${sourceLayerName}`, exact: true })
-    );
-    await t.click(
-      'Delete source layer',
-      'tap',
-      page
-        .getByRole('dialog', { name: `Layer properties: ${sourceLayerName}` })
-        .getByRole('button', { name: 'Delete', exact: true })
-    );
+    await t.click('Delete source layer', 'tap', page.getByRole('button', { name: 'Delete layer', exact: true }));
     await waitSettled(page);
     await expect
       .poll(() => page.evaluate((name) => window.__paintDebug!.getState().layers.some((l) => l.name === name), sourceLayerName))
@@ -732,6 +718,22 @@ function createSampleImagePng(width: number, height: number): Buffer {
   }
 
   return PNG.sync.write(png);
+}
+
+/** Puts `png` on the system clipboard, as a screenshot tool does. */
+function copyPng(page: Page, png: Buffer) {
+  return page.evaluate(async (base64) => {
+    const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': new Blob([bytes], { type: 'image/png' }) })]);
+  }, png.toString('base64'));
+}
+
+/** The width of the picture on the system clipboard; 0 without one. */
+function clipboardImageWidth(page: Page) {
+  return page.evaluate(async () => {
+    const [item] = await navigator.clipboard.read();
+    return item?.types.includes('image/png') ? (await createImageBitmap(await item.getType('image/png'))).width : 0;
+  });
 }
 
 async function paintSeedStroke(page: PaintPage['page']) {

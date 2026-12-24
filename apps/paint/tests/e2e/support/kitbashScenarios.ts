@@ -77,13 +77,10 @@ export async function runKitbashScenarios(
 
   // Shade a plane inside its silhouette.
   {
-    const t = scenario('shade-plane', 'Shade a plane: clip + Multiply', 2, ['No one-step clipped Multiply layer']);
+    const t = scenario('shade-plane', 'Shade a plane: clip + Multiply', 2);
     await openLayers(t);
-    await t.click('New layer', 'tap', page.getByRole('button', { name: 'New layer', exact: true }));
+    await t.click('New shade layer', 'tap', page.getByRole('button', { name: 'New shade layer' }));
     await expect.poll(async () => (await layers()).nodes.length).toBe(3);
-    const properties = await openProperties(t);
-    await t.click('Clip', 'tap', properties.getByRole('button', { name: 'Clip' }));
-    await chooseBlend(t, 'Multiply');
     await expect.poll(async () => (await activeLayer()).blend).toBe('multiply');
     await t.canvasGesture(stroke(origin.y + 4));
     await settled();
@@ -94,17 +91,11 @@ export async function runKitbashScenarios(
   // Lift an element off the sheet, leaving the sheet whole, and put it in the scene.
   {
     const count = (await layers()).nodes.length;
-    const t = scenario('lift-asset', 'Lift an asset off the sheet & place it', 4, ['No one-step copy to a new layer']);
+    const t = scenario('lift-asset', 'Lift an asset off the sheet & place it', 4);
     await t.click('Lasso', 'tap', part('lasso').getByRole('button'));
     await t.canvasGesture(square(origin, 45));
-    await t.click('Edit selection', 'menu', page.getByRole('button', { name: 'Edit selected pixels' }));
-    await t.click('Copy', 'tap', page.getByRole('menuitem', { name: /^Copy/ }));
-    await settled();
-    await openLayers(t);
-    await t.click('New layer', 'tap', page.getByRole('button', { name: 'New layer', exact: true }));
+    await t.click('Copy to new layer', 'tap', page.getByRole('button', { name: 'Copy to new layer' }));
     await expect.poll(async () => (await layers()).nodes.length).toBe(count + 1);
-    await t.click('Edit selection (paste)', 'menu', page.getByRole('button', { name: 'Edit selected pixels' }));
-    await t.click('Paste', 'tap', page.getByRole('menuitem', { name: /^Paste/ }));
     await settled();
     await t.click('Transform', 'tap', page.getByRole('button', { name: 'Transform selection' }));
     await placeTransform(page, t, origin);
