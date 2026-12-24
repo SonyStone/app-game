@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { startBrowserServer } from '../../scripts/browser/server.mjs';
 import { verifyLegoDebug } from './legoDebug.mjs';
-import { enterEdit, exitEdit, openParts, storeBoard, waitForBoard } from './legoEditing.mjs';
+import { enterEdit, exitEdit, openParts, selectPart, storeBoard, waitForBoard } from './legoEditing.mjs';
 import { verifyLegoFeatures } from './legoFeaturesVerification.mjs';
 
 /**
@@ -145,7 +145,7 @@ try {
 
   await enterEdit(page);
   const wheel = parts.find((part) => part.kind === 'color:wheel' && part.looks?.['2x2'] === 'square');
-  await page.locator(`[data-part="${wheel.id}"]`).click();
+  await selectPart(page, wheel.id);
   await page.getByRole('button', { name: /Look$/ }).click();
   await page.getByRole('heading', { name: 'Look at 2×2' }).waitFor();
   const choices = page.locator('[data-part-kind="Looks"] [data-mode="preview"]');
@@ -172,7 +172,7 @@ try {
   await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
   await page.mouse.down();
   await page.mouse.move(1200, 500, { steps: 12 });
-  const ghost = page.locator('[class*="ghostBlock"]');
+  const ghost = page.locator('[data-drag-ghost]');
   await ghost.waitFor();
   assert.ok((await ghost.locator('[data-mode="preview"] > *').count()) > 0, 'carried kit renders immediately');
   await page.screenshot({ path: path.join(output, 'kit-ghost.png') });

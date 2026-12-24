@@ -1,6 +1,6 @@
 /* global window, document, requestAnimationFrame, localStorage, CSS */
 import assert from 'node:assert/strict';
-import { enterEdit, openParts, storeBoard, waitForBoard } from './legoEditing.mjs';
+import { enterEdit, openParts, selectPart, storeBoard, waitForBoard } from './legoEditing.mjs';
 
 /**
  * Independently verifies the dev-only LEGO UI introspection surface (`window.__paintLegoDebug`) in real Chrome:
@@ -271,19 +271,18 @@ export async function verifyLegoDebug(browser, url) {
     await waitForDebugApi(page);
     await enterEdit(page);
 
-    // Move `f-undo` from `p1` onto `p2` cell (0, 0) via real mouse drag + join dwell.
+    // Move `f-undo` from `p1` onto `p2` cell (0, 0) via real mouse drag.
     const fUndoBox = await page.locator('[data-part="f-undo"]').boundingBox();
     const fRedoBox = await page.locator('[data-part="f-redo"]').boundingBox();
     await page.mouse.move(fUndoBox.x + 16, fUndoBox.y + 16);
     await page.mouse.down();
     await page.mouse.move(fRedoBox.x + 16, fRedoBox.y + 16, { steps: 10 });
-    await page.waitForTimeout(750);
     await page.mouse.up();
     await waitForPartAnimations(page);
     const userAfterMove = normalizeBoard(await page.evaluate(() => window.__paintLegoDebug.getUiState()));
 
     // Select `f-size` and drag its corner Resize handle +3 columns (1x1 -> 4x1).
-    await page.locator('[data-part="f-size"]').click();
+    await selectPart(page, 'f-size');
     const resizeHandle = page.locator('[aria-label="Resize"]');
     await resizeHandle.waitFor();
     const handleBox = await resizeHandle.boundingBox();
@@ -303,14 +302,12 @@ export async function verifyLegoDebug(browser, url) {
     await lassoTile.waitFor();
     const lassoBox = await lassoTile.boundingBox();
     const p2Origin = await page.evaluate(() => {
-      const el = document.querySelector('[data-panel="p2"] [data-part="f-undo"]');
-      const rect = el.getBoundingClientRect();
-      return { x: rect.left, y: rect.top };
+      const parts = [...document.querySelectorAll('[data-panel="p2"] [data-part]')].map((el) => el.getBoundingClientRect());
+      return { x: Math.min(...parts.map(({ left }) => left)), y: Math.min(...parts.map(({ top }) => top)) };
     });
     await page.mouse.move(lassoBox.x + lassoBox.width / 2, lassoBox.y + lassoBox.height / 2);
     await page.mouse.down();
     await page.mouse.move(p2Origin.x + 2 * pitch + 16, p2Origin.y + 16, { steps: 12 });
-    await page.waitForTimeout(750);
     await page.mouse.up();
     await dialog.waitFor({ state: 'detached' });
     await waitForPartAnimations(page);
@@ -333,7 +330,7 @@ export async function verifyLegoDebug(browser, url) {
     assert.deepEqual(
       normalizeBoard(actAfterMove.state),
       userAfterMove,
-      'act movePart matches real Chrome pointer drag + dwell'
+      'act movePart matches real Chrome pointer drag'
     );
 
     const actAfterResize = await page.evaluate(async () => {
@@ -366,7 +363,7 @@ export async function verifyLegoDebug(browser, url) {
     assert.deepEqual(
       normalizeBoard(actAfterSpawn.state),
       userAfterSpawn,
-      'act spawnPart matches real Chrome catalog drag + dwell'
+      'act spawnPart matches real Chrome catalog drag'
     );
 
     const finalDomCheck = await page.evaluate(() => ({

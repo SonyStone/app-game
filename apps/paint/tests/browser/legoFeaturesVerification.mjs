@@ -2,7 +2,7 @@
 import { expect } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
-import { catalogTile, enterEdit, exitEdit, openParts, optionsPanel, waitForBoard } from './legoEditing.mjs';
+import { catalogTile, enterEdit, exitEdit, openParts, optionsPanel, selectPart, waitForBoard } from './legoEditing.mjs';
 import { verifyWindowFixes } from './legoWindowFixesVerification.mjs';
 
 /** Exercises real worker-backed LEGO controls and layer gestures in isolated storage. */
@@ -148,7 +148,7 @@ async function verifyControls(page, context, url, output) {
   await studio.waitFor({ state: 'detached' });
   await enterEdit(page);
   const symmetryPart = page.locator(`[data-part="${added.symmetry.id}"]`);
-  await symmetryPart.click({ position: { x: 8, y: 8 } });
+  await selectPart(page, added.symmetry.id);
   // Grow it to 3×2, where it has room for its mode chooser (88 × 56 px), by whole cells of the grid in use.
   const pitch = (await cellSize(page)) + 4;
   const from = await symmetryPart.boundingBox();
@@ -618,8 +618,8 @@ async function verifyLayers(page, context, url, output) {
   await page.mouse.up();
   await expect(freeWindow.locator(`[data-part="${addId}"]`)).toHaveCount(1);
   await expect(panel.locator('[data-part-kind="layer:add"]')).toHaveCount(0);
-  await freeWindow.locator(`[data-part="${addId}"]`).click();
-  const corner = freeWindow.getByLabel('Resize', { exact: true });
+  await selectPart(page, addId);
+  const corner = page.getByLabel('Resize', { exact: true });
   const cornerRect = await corner.boundingBox();
   await page.mouse.move(cornerRect.x + cornerRect.width / 2, cornerRect.y + cornerRect.height / 2);
   await page.mouse.down();
@@ -636,9 +636,8 @@ async function verifyLayers(page, context, url, output) {
       )
     )
     .toBe(2);
-  // Putting the part away leaves the empty window available for the next composition. (Dragging a plate's only part
-  // carries the whole plate, so the part leaves through the selection bar.)
-  await freeWindow.locator(`[data-part="${addId}"]`).click();
+  // Putting the part away leaves the empty window available for the next composition.
+  await selectPart(page, addId);
   await page.getByRole('button', { name: 'Put away', exact: true }).click();
   await expect(freeWindow.locator('[data-part]')).toHaveCount(0);
   await expect(freeWindow).toContainText('Drop parts here');

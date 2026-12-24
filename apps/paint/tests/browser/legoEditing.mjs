@@ -41,6 +41,14 @@ export async function enterEdit(tab) {
   await editBar(tab).waitFor();
 }
 
+/**
+ * Selects part `id` while editing. The edit surface lies over the parts and takes every press, so the pointer goes to
+ * the part's place without expecting to hit its element.
+ */
+export async function selectPart(tab, id) {
+  await tab.locator(`[data-part="${id}"]`).click({ force: true });
+}
+
 /** The floating Edit bar shown while editing. */
 export function editBar(tab) {
   return tab.locator('[aria-label="Edit layout"]');

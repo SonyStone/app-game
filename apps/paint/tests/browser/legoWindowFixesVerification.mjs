@@ -84,7 +84,7 @@ export async function verifyWindowFixes(page, context, url, output) {
       owned: [{ owner: 'kit-opener', parts: layerParts, window: { name: 'Kit Layers' } }]
     }
   ];
-  // Exercise both a bare-board drop and a drop joining an existing panel.
+  // Drop the kit on the bare board and right on another part, which gives way.
   for (const join of [false, true]) {
     await seed(page, 3, [{ id: 'target', at: { x: 0.1, y: 0.15 }, parts: [part('target-file', 'action:file')] }], kits);
     await enterEdit(page);
@@ -109,11 +109,6 @@ export async function verifyWindowFixes(page, context, url, output) {
     const target = await page.locator('[data-part="target-file"]').boundingBox();
     const drop = join ? { x: target.x + 40, y: target.y + 20 } : { x: 1100, y: 130 };
     await page.mouse.move(drop.x, drop.y, { steps: 16 });
-    if (join) {
-      // A block that grows the panel it joins lands there only after resting on it (`joinDelay`).
-      await page.waitForTimeout(800);
-    }
-
     await page.mouse.up();
     await box.waitFor({ state: 'detached' });
     await exitEdit(page);
@@ -141,9 +136,6 @@ export async function verifyWindowFixes(page, context, url, output) {
         windowRect.y + windowRect.height <= viewport.height + 1,
       'mixed-kit window stays in view'
     );
-    const data = await page.evaluate(() => JSON.parse(localStorage.getItem('paint:workspace.board')).board);
-    const host = data.panels.find((panel) => panel.parts.some((part) => part.kind === 'action:undo'));
-    assert.equal(host.id === 'target', join, 'kit joins the intended panel only on the panel drop');
   }
   console.log('PASS floating migration regressions: recovery, gap compaction, v4 expanded contents, mixed kits');
 }
