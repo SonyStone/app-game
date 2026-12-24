@@ -1,3 +1,5 @@
+import type { PreparedOverview } from '../virtualPages';
+import { createTileResampler } from './resampleTiles';
 import { paintDebugEnabled } from '../paintDebugEnabled';
 import { createBrushSolverRegistry, type BrushMark, type BrushSolverFactory } from './brushSolver';
 import { createBrushSolverHost } from './brushSolverHost';
@@ -389,6 +391,7 @@ async function assemblePaintRenderer(
         targets.invalidate();
       }
     },
+    resampleTiles: createTileResampler(root),
     /** Outlines the selection `mask` over the view, outside committed artwork and exports. */
     setSelection(mask: SelectionMask, animate = true) {
       selection.set(mask);
@@ -402,13 +405,13 @@ async function assemblePaintRenderer(
     showsSelection: () => selection.visible(),
     /**
      * Shows pixels lifted off a layer, moved, until replaced or cleared with `undefined`; see `FloatingPixels`. They
-     * appear in presented frames and exports of the view, never in tiles, history or saved documents. Uploads the
-     * pixels; use `moveFloating` to move them.
+     * appear in presented frames and exports of the view, never in tiles, history or saved documents. Visible pages upload
+     * on demand and stay resident across moves.
      */
     setFloating(next: FloatingPixels | undefined) {
       floating.set(next);
     },
-    /** Moves the shown floating pixels without uploading them again. */
+    /** Moves the shown floating pixels, reusing their cached pages. */
     moveFloating(
       matrix: FloatingPixels['matrix'],
       interpolation: FloatingPixels['interpolation'],
@@ -430,8 +433,8 @@ async function assemblePaintRenderer(
       }
     },
     /** Makes the current low-resolution image resident, rebuilding only edited branches. */
-    prepareOverview: async (layers: Layer[]) => {
-      await virtual?.prepare(layers);
+    prepareOverview: async (layers: Layer[], prepared?: PreparedOverview) => {
+      await virtual?.prepare(layers, prepared);
     },
     /** Configures on-demand profiling of the primary viewport. */
     setPassTiming: composer.setPassTiming,

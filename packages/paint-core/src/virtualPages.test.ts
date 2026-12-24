@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest';
-import { createVirtualPages, viewLod } from './virtualPages';
+import { createVirtualPages, prepareLayerOverview, viewLod } from './virtualPages';
 import { createDocument } from './document';
 import { defaultCamera } from './camera';
 import { unpackTile } from './tilePixels';
@@ -216,4 +216,46 @@ it('selects LOD from display density and then coarsens for the occupied page bud
   expect(detailed[0]!.level).toBe(0);
   expect(bounded[0]!.level).toBeGreaterThan(detailed[0]!.level);
   expect(bounded.length).toBeLessThanOrEqual(4);
+});
+
+it('prepares a whole replacement privately and reuses the same overview after storage capture', async () => {
+  const changes = Array.from({ length: 16 }, (_, i) => ({
+    layerId: 'layer', key: `${i - 8},-1`, before: undefined, after: new Uint8Array(256 * 256 * 4).fill(i+32)
+  }));
+  const prepared = await prepareLayerOverview('layer', changes);
+  expect(prepared!.interiors.size).toBe(2);
+  const stored = new Map<string, Uint8Array>();
+  const layer = { id: 'layer', tiles: new Map(changes.map(({key, after}) => [key, {storageId: key, byteLength: after.byteLength}])) };
+  const open = () => createVirtualPages(async () => { throw new Error('Unexpected full-resolution read'); }, undefined, {
+    read: async (key) => stored.get(key),
+    write(key, pixels) { stored.set(key, pixels); }
+  });
+  const pages = open();
+  pages.sync([layer]);
+  const roots = pages.overview(layer.id, 16);
+  await pages.retain(roots, prepared);
+  expect(stored.size).toBe(2);
+
+  const reference = createVirtualPages(async (data) => unpackTile(data));
+  reference.sync([{ id: layer.id, tiles: new Map(prepared!.tiles) }]);
+  const reopened = open();
+  reopened.sync([layer]);
+  for (const root of roots) {
+    const expected = await reference.bordered(root);
+    expect(Buffer.compare(await pages.bordered(root), expected)).toBe(0);
+    expect(Buffer.compare(await reopened.bordered(root), expected)).toBe(0);
+  }
+});
+
+it('keeps storage identities when preparing the overview of a tile-aligned move', async () => {
+  const layerId = 'layer';
+  const changes = Array.from({ length: 16 }, (_, i) => ({
+    layerId, key: `${i},0`, before: undefined, after: { storageId: `source-${i}`, byteLength: 256 * 256 * 4 }
+  }));
+  const loaded = new Map(changes.map(({ key, after }, i) => [key, new Uint8Array(after.byteLength).fill(i+1)]));
+  expect(await prepareLayerOverview(layerId, changes)).toBeUndefined();
+  const prepared = await prepareLayerOverview(layerId, changes, undefined, (key) => loaded.get(key));
+  expect(prepared!.tiles.get('0,0')).toBe(changes[0]!.after);
+  const row = prepared!.interiors.get('4/0,0')!;
+  expect([row[0], row[16 * 4], row[255 * 4]]).toEqual([1, 2, 16]);
 });

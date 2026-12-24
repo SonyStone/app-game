@@ -1,9 +1,11 @@
 import type { HistoryStep, Layer, LayerMask, RasterInfo, TileChange } from '../document';
 import type { FloatingPixels } from '../gpu/floatingPixels';
+import type { ResampleTiles } from '../gpu/resampleTiles';
 import type { ShownLayer } from '../layerTree';
 import type { PreviewModal } from '../operations/modalPolicy';
 import type { SelectionMask } from '../selectionMask';
 import type { TileData } from '../tilePixels';
+import type { PreparedOverview, prepareLayerOverview } from '../virtualPages';
 
 /**
  * Defines a feature module's pixel edit, such as a bucket fill or a placed image: it reads the document and returns
@@ -115,14 +117,21 @@ export type DocumentEditContext = {
    * itself. Importing a document clears them.
    */
   floating: {
+    /** Optional GPU acceleration for full-resolution affine and warped results. */
+    resampleTiles?: ResampleTiles;
+    /** Can precompute the coarse image for a whole-layer replacement without changing visible pixels. */
+    prepareOverview?: typeof prepareLayerOverview;
     /** Shows lifted pixels, replacing any shown before, and redraws. */
     show(pixels: FloatingPixels): void;
-    /** Moves the shown pixels and redraws; a `warp` bends them instead of `matrix`, see `FloatingPixels.warp`. */
+    /**
+     * Moves the shown pixels and redraws. A warp bends them instead of the matrix.
+     * When supplied, the returned predicate stays true only while this placement and renderer are current.
+     */
     move(
       matrix: FloatingPixels['matrix'],
       interpolation: FloatingPixels['interpolation'],
       warp?: FloatingPixels['warp']
-    ): void;
+    ): void | (() => boolean);
     /**
      * Stops showing the pixels once this command's changes are committed. Draws pending moves first, and with
      * changes keeps that frame on screen until the changed pixels have loaded, so they replace the floating pixels
@@ -175,6 +184,8 @@ export type PreviewTile = { layerId: string; key: string; pixels: Uint8Array | u
  */
 export type DocumentEditResult = {
   changes: TileChange[];
+  /** Optional coarse image. The runtime checks every tile identity before using it. */
+  overview?: PreparedOverview;
   layer?: RasterInfo;
   amend?: boolean;
   /** A successful no-op, such as confirming an unchanged preview. Ignored if the edit actually changed anything. */

@@ -1,8 +1,71 @@
 import { TILE_SIZE } from './brush';
 import { screenToWorld, type Camera, type ViewSize } from './camera';
-import type { Layer } from './document';
+import type { Layer, TileChange } from './document';
 import { createPageWork, ObsoletePageError } from './pageWork';
 import { packTile, unpackTile, type TileData } from './tilePixels';
+
+/** Coarse interiors computed from a complete replacement layer, before its tiles are persisted. */
+export type PreparedOverview = {
+  layerId: string;
+  tiles: ReadonlyMap<string, TileData>;
+  interiors: ReadonlyMap<string, Uint8Array>;
+};
+
+/**
+ * Build only the coarse pages of a complete layer in isolation. Never stage preview data in storage.
+ * For re-keyed storage references, `loaded` supplies their immutable pixels at the new key.
+ * The same downsampler and signed page coordinates are used for ordinary and prepared overviews.
+ */
+export async function prepareLayerOverview(
+  layerId: string,
+  changes: readonly TileChange[],
+  check?: () => void,
+  loaded?: (key: string) => Uint8Array | undefined
+): Promise<PreparedOverview | undefined> {
+  const tiles = new Map<string, TileData>();
+  const pixels = new Map<string, Uint8Array>();
+  for (const { key, after } of changes) {
+    if (after) {
+      const data = after instanceof Uint8Array ? after : loaded?.(key);
+      if (!data) {
+        return undefined;
+      }
+
+      tiles.set(key, after);
+      pixels.set(key, data);
+    }
+  }
+
+  if (tiles.size < 16) {
+    return undefined;
+  }
+
+  const work = createPageWork({ operations: 512 });
+  const pages = createVirtualPages(async (data) => data as Uint8Array, 4 * 1048576, undefined, work, 4);
+  try {
+    pages.sync([{ id: layerId, tiles: pixels }]);
+    const roots = pages.overview(layerId, 17);
+    // Bound speculative memory even for widely scattered marks.
+    if (roots.length > 16) {
+      return undefined;
+    }
+
+    const interiors = new Map<string, Uint8Array>();
+    await work.blocking(async () => {
+      for (const page of roots) {
+        const pixels = await pages.pagePixels(page, () => {
+          check?.();
+          return true;
+        });
+        interiors.set(address(page), pixels);
+      }
+    });
+    return { layerId, tiles, interiors };
+  } finally {
+    pages.clear();
+    work.dispose();
+  }
+}
 
 /** Sparse overview pyramid. Level n covers 2^n source tiles along each axis.
  * Derived pages are disposable; only level-zero snapshots are authoritative for painting and undo.
@@ -11,7 +74,9 @@ export function createVirtualPages(
   read: (data: TileData, key: string) => Promise<Uint8Array>,
   budget = 16 * 1048576,
   storage?: OverviewStorage,
-  work = createPageWork()
+  work = createPageWork(),
+  /** A transform may need coarser levels than normal canvas navigation to fit a distant group of marks. */
+  maxLevel = MAX_LEVEL
 ) {
   const layers = new Map<
     string,
@@ -22,7 +87,7 @@ export function createVirtualPages(
   let restoredPages = 0;
   const cache = new Map<string, Uint8Array>();
   const pending = new Map<string, Promise<Uint8Array>>();
-  let sourceLayers: Layer[] | undefined;
+  let sourceLayers: readonly Pick<Layer, 'id' | 'tiles'>[] | undefined;
   let bytes = 0,
     built = 0,
     generation = 0;
@@ -74,13 +139,30 @@ export function createVirtualPages(
     hashes.set(node, { revision, value });
     return value;
   };
+
+  const pixelToken = (page: VirtualPage) =>
+    `${page.layerId}/${address(page)}/${layers.get(page.layerId)?.versions.get(address(page)) ?? 0}`;
+
+  function remember(id: string, pixels: Uint8Array) {
+    if (cache.has(id)) {
+      return;
+    }
+
+    cache.set(id, pixels);
+    bytes += pixels.byteLength;
+    while (bytes > budget && cache.size) {
+      const oldest = cache.keys().next().value!;
+      bytes -= cache.get(oldest)!.byteLength;
+      cache.delete(oldest);
+    }
+  }
+
   const pagePixels = async (page: VirtualPage, valid = () => true): Promise<Uint8Array> => {
     if (!valid()) throw new ObsoletePageError();
     const layer = layers.get(page.layerId);
     if (!layer?.counts.has(address(page))) return EMPTY;
     // Interior pixels depend only on this node. Neighbor revisions invalidate gutters, not these pixels.
-    const pixelToken = () => `${page.layerId}/${address(page)}/${layer.versions.get(address(page)) ?? 0}`;
-    const id = pixelToken();
+    const id = pixelToken(page);
     const found = cache.get(id);
     if (found) {
       cache.delete(id);
@@ -119,17 +201,11 @@ export function createVirtualPages(
             if (child !== EMPTY) await work.run(() => downsampleInto(child, pixels, dx, dy), valid);
           }
       }
-      if (!valid() || id !== pixelToken()) throw new ObsoletePageError();
+      if (!valid() || id !== pixelToken(page)) throw new ObsoletePageError();
       if (key && !stored) await storage!.write(key, await work.run(() => packTile(pixels), valid));
       if (pixels !== EMPTY) {
-        cache.set(id, pixels);
-        bytes += pixels.byteLength;
+        remember(id, pixels);
         if (!stored && page.level > 0) built++;
-        while (bytes > budget && cache.size) {
-          const oldest = cache.keys().next().value!;
-          bytes -= cache.get(oldest)!.byteLength;
-          cache.delete(oldest);
-        }
       }
       return pixels;
     })().finally(() => pending.delete(id));
@@ -138,7 +214,7 @@ export function createVirtualPages(
   };
   return {
     /** Reindexes only changed document versions, including negative coordinates and layer removal. */
-    sync(next: Layer[]) {
+    sync(next: readonly Pick<Layer, 'id' | 'tiles'>[]) {
       if (next === sourceLayers) return;
       sourceLayers = next;
       for (const id of layers.keys()) if (!next.some((layer) => layer.id === id)) layers.delete(id);
@@ -155,7 +231,7 @@ export function createVirtualPages(
           if (before === after) continue;
           const revision = ++generation;
           const [x, y] = key.split(',').map(Number);
-          for (let level = 0; level <= MAX_LEVEL; level++) {
+          for (let level = 0; level <= maxLevel; level++) {
             const px = Math.floor(x! / 2 ** level),
               py = Math.floor(y! / 2 ** level);
             const node = `${level}/${px},${py}`;
@@ -175,7 +251,7 @@ export function createVirtualPages(
     overview(layerId: string, maxPages: number): VirtualPage[] {
       const counts = layers.get(layerId)?.counts;
       if (!counts) return [];
-      const byLevel = Array.from({ length: MAX_LEVEL + 1 }, () => [] as VirtualPage[]);
+      const byLevel = Array.from({ length: maxLevel + 1 }, () => [] as VirtualPage[]);
       for (const key of counts.keys()) {
         const [levelText, coords] = key.split('/');
         const level = Number(levelText);
@@ -183,12 +259,12 @@ export function createVirtualPages(
         const [x, y] = coords!.split(',').map(Number);
         byLevel[level]!.push({ layerId, level, x: x!, y: y! });
       }
-      for (let level = 4; level <= MAX_LEVEL; level++) {
+      for (let level = 4; level <= maxLevel; level++) {
         const candidates = byLevel[level]!;
         if (candidates.length <= maxPages) return candidates;
       }
       // Extremely scattered drawings may not fit even at the coarsest supported level.
-      return byLevel[MAX_LEVEL]!.slice(0, maxPages);
+      return byLevel[maxLevel]!.slice(0, maxPages);
     },
     /** Selects visible occupied pages without scanning every source tile. */
     visible(layerId: string, camera: Camera, size: ViewSize, scale: number, maxPages = 128): VirtualPage[] {
@@ -210,11 +286,11 @@ export function createVirtualPages(
       };
       const index = layers.get(layerId);
       if (!index) return [];
-      const roots = bounds(MAX_LEVEL);
+      const roots = bounds(maxLevel);
       let result: VirtualPage[] = [];
       // Walk occupied branches instead of budgeting the empty rectangle around the drawing.
       // Stop at budget + 1; a dense view can immediately retry a coarser level.
-      for (; level <= MAX_LEVEL; level++) {
+      for (; level <= maxLevel; level++) {
         result = [];
         const box = bounds(level);
         const visit = (nodeLevel: number, x: number, y: number) => {
@@ -229,11 +305,11 @@ export function createVirtualPages(
           for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) visit(nodeLevel - 1, x * 2 + dx, y * 2 + dy);
         };
         for (let y = roots.y0; y <= roots.y1 && result.length <= maxPages; y++)
-          for (let x = roots.x0; x <= roots.x1 && result.length <= maxPages; x++) visit(MAX_LEVEL, x, y);
+          for (let x = roots.x0; x <= roots.x1 && result.length <= maxPages; x++) visit(maxLevel, x, y);
         if (result.length <= maxPages) break;
       }
       result = result.slice(0, maxPages);
-      const span = TILE_SIZE * 2 ** Math.min(level, MAX_LEVEL);
+      const span = TILE_SIZE * 2 ** Math.min(level, maxLevel);
       return result.sort(
         (a, b) =>
           Math.hypot((a.x + 0.5) * span - camera.x, (a.y + 0.5) * span - camera.y) -
@@ -262,8 +338,27 @@ export function createVirtualPages(
     },
     pagePixels,
     /** Keeps the current coarse roots durable when older derived versions are pruned. */
-    async retain(pages: VirtualPage[]) {
-      storage?.retain?.(await Promise.all(pages.map(contentKey)));
+    async retain(pages: VirtualPage[], prepared?: PreparedOverview) {
+      const keys = storage && (storage.retain || prepared) ? await Promise.all(pages.map(contentKey)) : undefined;
+      if (keys) {
+        storage?.retain?.(keys);
+      }
+
+      if (prepared) {
+        for (const [i, page] of pages.entries()) {
+          if (page.layerId !== prepared.layerId) {
+            continue;
+          }
+
+          const pixels = prepared.interiors.get(address(page));
+          if (pixels) {
+            remember(pixelToken(page), pixels);
+            if (storage && keys) {
+              await storage.write(keys[i]!, await work.run(() => packTile(pixels)));
+            }
+          }
+        }
+      }
     },
     /** One-pixel gutters make bilinear samples cross page boundaries without edge replication seams. */
     async bordered(page: VirtualPage, valid = () => true) {

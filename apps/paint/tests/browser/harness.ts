@@ -31,6 +31,7 @@ import { verifyStrokeFiltering } from '../gpu/strokeFilteringVerification';
 import { verifyPaintSymmetry } from '../gpu/symmetryVerification';
 import { verifyCanvasTargets } from '../gpu/targetVerification';
 import { verifySampledBrush } from '../gpu/sampledBrushVerification';
+import { verifyTransform } from '../gpu/transformVerification';
 import { verifyTipUploads } from '../gpu/tipUploadVerification';
 import { verifyGpu } from '../gpu/verification';
 import { verifyMainThread } from './mainThreadVerification';
@@ -95,6 +96,7 @@ export const verifications = {
   'sampled-brush': (report: Report) => verifySampledBrush(report, loadFixtureTip),
   'canvas-targets': verifyCanvasTargets,
   lasso: verifySelection,
+  transform: verifyTransform,
   symmetry: verifyPaintSymmetry,
   'tip-uploads': verifyTipUploads,
   'pattern-regions': verifyPatternRegions,

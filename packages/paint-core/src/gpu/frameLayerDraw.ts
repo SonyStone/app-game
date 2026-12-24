@@ -132,7 +132,7 @@ export function createFrameLayerDraw(
       }
 
       if (floats) {
-        deps.floating.render(frame.encoder(), view.layerRender, region, camera, size);
+        await deps.floating.render(frame.encoder(), view.layerRender, region, camera, size, bounds, scale);
       }
 
       return true;

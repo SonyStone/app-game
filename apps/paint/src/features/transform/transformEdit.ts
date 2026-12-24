@@ -1,3 +1,4 @@
+import { attempt } from '@app-game/paint-core/asyncResult';
 import { TILE_SIZE } from '@app-game/paint-core/brush';
 import type { Point } from '@app-game/paint-core/camera';
 import {
@@ -5,26 +6,36 @@ import {
   editedLayer,
   type DocumentEditContext
 } from '@app-game/paint-core/composition/documentEdit';
-import type { TileChange } from '@app-game/paint-core/document';
-import { captureSelection } from '@app-game/paint-core/selection';
+import { MAX_DOCUMENT_BYTES, type TileChange } from '@app-game/paint-core/document';
+import { captureSelection, editSelection } from '@app-game/paint-core/selection';
 import {
-  areaCoverage,
+  invertSelection,
   isSelected,
-  selectionBounds,
   tileCoverage,
+  translateSelection,
   type SelectionMask
 } from '@app-game/paint-core/selectionMask';
-import { TILE_BYTES, type TileData } from '@app-game/paint-core/tilePixels';
+import {
+  TILE_BYTES,
+  packTile,
+  packTileCopy,
+  tileCoordinates,
+  tileHasAlpha,
+  unpackTile,
+  type TileData
+} from '@app-game/paint-core/tilePixels';
 import { z } from 'zod';
-import { applyProjective, invertProjective, type Projective } from './projective';
-import { maxWarpCells, warpCells, warpNumbers, warpTriangles, type Warp } from './warp';
+import { invertProjective, type Projective } from './projective';
+import { placeRaster } from './transformPlacement';
+import { tileDecoder, transformRaster, workYield, type TransformRaster } from './transformRaster';
+import { maxWarpCells, warpNumbers, type Warp } from './warp';
 
 /**
  * The engine half of the transform: moves, scales, rotates, flips, distorts in perspective and warps the pixels of the
  * selection, taken in proportion to its coverage, or of the whole active layer without one, as one undo step. The
  * selection moves with its pixels. `begin` captures the pixels, lifts them off the layer as floating pixels that the
- * renderer draws each frame, and replies with their bounds; each `update` only moves the floating pixels, so the
- * document stays unchanged until `end` draws the result into the layer, and `cancel` leaves it untouched. The result
+ * renderer draws each frame, and replies with their bounds. Updates may prepare transformed tiles while the handles
+ * are idle. Only `end` applies them to the document, and `cancel` discards the work. The result
  * is resampled bicubically in premultiplied color, or takes the nearest pixel for pixel art. Runs in the engine's realm.
  *
  * It does not move masks yet: it refuses while a mask is the paint target (see `editedLayer`) and on a layer whose mask
@@ -39,8 +50,8 @@ export const transformEdit = defineDocumentEdit({
     if (command.phase === 'begin') {
       const started = await begin(context);
       context.state.set(started);
-      const { layerId, bounds, pixels } = started;
-      context.floating.show({ layerId, bounds, pixels, matrix: identity, interpolation: started.interpolation });
+      const { layerId, bounds, tiles } = started;
+      context.floating.show({ layerId, bounds, tiles, matrix: identity, interpolation: started.interpolation });
       return { changes: [], reply: { bounds } };
     }
 
@@ -53,26 +64,37 @@ export const transformEdit = defineDocumentEdit({
         throw new Error('The transform is too thin to draw.');
       }
 
+      session.preparation?.cancel();
+      session.preparation = undefined;
       session.matrix = command.matrix;
       session.warp = command.warp;
       session.interpolation = command.interpolation;
-      context.floating.move(command.matrix, command.interpolation, command.warp && warpNumbers(command.warp));
+      const current = context.floating.move(
+        command.matrix,
+        command.interpolation,
+        command.warp && warpNumbers(command.warp)
+      );
+      if (current && !unchanged(session)) {
+        session.preparation = prepareTransform(context, { ...session }, current);
+      }
       return { changes: [] };
     }
 
     context.state.set(undefined);
-    await context.floating.clear();
-    const unchanged = !session.warp && session.matrix.every((value, index) => value === identity[index]);
     if (command.phase === 'cancel') {
+      session.preparation?.cancel();
+      await context.floating.clear();
       return { changes: [] };
     }
 
-    if (unchanged) {
+    await context.floating.clear();
+    if (unchanged(session)) {
       return { changes: [], noopReason: 'The transform did not move any pixels.' };
     }
 
-    const changes = await transformed(context, session);
-    return session.selection ? { changes, selection: transformedSelection(session) } : { changes };
+    const layer = sourceLayer(context, session);
+    const ready = await session.preparation?.take(context.revision);
+    return ready ?? materialize(context, layer, session);
   }
 });
 
@@ -82,16 +104,13 @@ export type TransformCommand = z.infer<typeof transformCommandSchema>;
 /** Bounds of the transformed pixels in document pixels, right and bottom exclusive. */
 export type TransformBounds = { left: number; top: number; right: number; bottom: number };
 
-/** Largest side, in document pixels, of the pixels a transform can move. */
-export const maxTransformSide = 4096;
-
 const point = z.object({ x: z.number().finite(), y: z.number().finite() });
 const transformCommandSchema = z.discriminatedUnion('phase', [
   /** Captures the pixels of the selection, or of the whole active layer without one. */
   z.object({ phase: z.literal('begin') }),
   z.object({
     phase: z.literal('update'),
-    /** `smooth` resamples bilinearly; `pixels` takes the nearest pixel, keeping hard edges for pixel art. */
+    /** `smooth` resamples bicubically; `pixels` takes the nearest pixel, keeping hard edges for pixel art. */
     interpolation: z.enum(['smooth', 'pixels']).default('smooth'),
     /** Where the pixels go, as a projective transform of document points; see `Projective`. */
     matrix: z.tuple([
@@ -119,19 +138,17 @@ const transformCommandSchema = z.discriminatedUnion('phase', [
 const warpLengths = Array.from({ length: maxWarpCells }, (_, index) => (3 * (index + 1) + 1) ** 2);
 
 /** What a transform started from. */
-type TransformSession = {
+type TransformSession = TransformRaster & {
   layerId: string;
   /** The layer's tiles when the transform began; the source of every change's `before`. */
   original: ReadonlyMap<string, TileData>;
-  bounds: TransformBounds;
-  /** The transformed pixels within `bounds`, row by row, premultiplied RGBA8. */
-  pixels: Uint8Array;
   /** The latest transform and resampling, which `end` draws into the layer; a warp replaces the matrix. */
   matrix: Projective;
   warp?: Warp;
   interpolation: 'smooth' | 'pixels';
   /** The selection whose pixels are transformed; the whole layer's without it. */
   selection?: SelectionMask;
+  preparation?: ReturnType<typeof prepareTransform>;
 };
 
 /** Captures the pixels of the selection, or the whole active layer, and their bounds. */
@@ -150,397 +167,393 @@ async function begin(context: DocumentEditContext): Promise<TransformSession> {
   }
 
   const selection = isSelected(context.selection) ? context.selection : undefined;
-  const source = selection
-    ? (await captureSelection(layer, selection, { read: context.readTile, write: async (pixels) => pixels })).tiles
-    : layer.tiles;
+  const source =
+    selection && selection.tiles.size
+      ? (await captureSelection(layer, selection, { read: context.readTile, write: async (pixels) => pixels })).tiles
+      : layer.tiles;
   const tiles = new Map<string, Uint8Array>();
+  const pause = workYield();
   for (const [key, data] of source) {
-    tiles.set(key, await context.readTile(data));
+    tiles.set(key, data instanceof Uint8Array ? data : packTile(await context.readTile(data)));
+    await pause();
   }
 
-  const bounds = contentBounds(tiles);
-  if (!bounds) {
+  const raster = await transformRaster(tiles, 4);
+  if (!raster) {
     throw new Error(selection ? 'The selection contains no pixels on the active layer.' : 'The active layer is empty.');
-  }
-
-  const width = bounds.right - bounds.left,
-    height = bounds.bottom - bounds.top;
-  if (width > maxTransformSide || height > maxTransformSide) {
-    throw new Error(`Select a part of at most ${maxTransformSide} px per side to transform it.`);
-  }
-
-  const pixels = new Uint8Array(width * height * 4);
-  for (const [key, tile] of tiles) {
-    const [tx, ty] = origin(key);
-    for (let y = Math.max(ty, bounds.top); y < Math.min(ty + TILE_SIZE, bounds.bottom); y++) {
-      const from = ((y - ty) * TILE_SIZE + Math.max(tx, bounds.left) - tx) * 4;
-      const to = ((y - bounds.top) * width + Math.max(tx, bounds.left) - bounds.left) * 4;
-      const length = (Math.min(tx + TILE_SIZE, bounds.right) - Math.max(tx, bounds.left)) * 4;
-      pixels.set(tile.subarray(from, from + length), to);
-    }
   }
 
   return {
     layerId: layer.id,
     original: new Map(layer.tiles),
-    bounds,
-    pixels,
+    ...raster,
     matrix: identity,
     interpolation: 'smooth',
     ...(selection ? { selection } : {})
   };
 }
 
-/**
- * Changes that erase the original pixels and draw them through the session's matrix or warp, from the layer as the
- * transform began.
- */
-async function transformed(context: DocumentEditContext, session: TransformSession) {
-  const sampleAt = session.interpolation === 'pixels' ? nearest : bicubic;
+function unchanged(session: TransformSession) {
+  return !session.warp && session.matrix.every((value, index) => value === identity[index]);
+}
+
+function sourceLayer(context: DocumentEditContext, session: TransformSession) {
   const layer = context.layers.find((candidate) => candidate.id === session.layerId);
   if (!layer) {
     throw new Error('The transformed layer was deleted.');
   }
+  return layer;
+}
 
-  const { bounds, pixels } = session;
-  const width = bounds.right - bounds.left,
-    height = bounds.bottom - bounds.top;
-  const source = { pixels, width, height, sampleAt };
-  const placement = session.warp ? warpPlacement(session.warp, bounds) : projectivePlacement(session.matrix, bounds);
-  const keys = new Set([...tileKeys(bounds), ...tileKeys(placement.target)]);
+/** Only a whole-pixel move can bypass the resampling pass without changing the result. */
+function integerOffset({ matrix, warp }: TransformSession): Point | undefined {
+  const [a, b, x, d, e, y, g, h, i] = matrix;
+  if (
+    !warp &&
+    a === 1 &&
+    !b &&
+    !d &&
+    e === 1 &&
+    !g &&
+    !h &&
+    i === 1 &&
+    Number.isSafeInteger(x) &&
+    Number.isSafeInteger(y)
+  ) {
+    return { x, y };
+  }
+}
+
+/**
+ * Re-key immutable versions for a whole layer moved by full tiles. A selected portion uses cut/paste so it
+ * composites feathered edges over the remaining pixels without interpolation.
+ */
+async function translated(
+  context: DocumentEditContext,
+  current: ReturnType<typeof sourceLayer>,
+  session: TransformSession,
+  offset: Point,
+  check?: () => void
+): Promise<TileChange[]> {
+  const { layerId, tiles, original, selection } = session;
+  const { left, top, right, bottom } = session.bounds;
+  if (![left + offset.x, right + offset.x, top + offset.y, bottom + offset.y].every(Number.isSafeInteger)) {
+    throw new Error('The pixels cannot move that far.');
+  }
+
+  if (!selection?.tiles.size && offset.x % TILE_SIZE === 0 && offset.y % TILE_SIZE === 0) {
+    const destination = new Map<string, TileData>();
+    for (const key of tiles.keys()) {
+      const [tx, ty] = tileCoordinates(key);
+      destination.set(`${tx + offset.x / TILE_SIZE},${ty + offset.y / TILE_SIZE}`, original.get(key)!);
+    }
+
+    return Array.from(new Set([...tiles.keys(), ...destination.keys()]), (key) => ({
+      layerId,
+      key,
+      before: original.get(key),
+      after: destination.get(key)
+    }));
+  }
+
+  if (!selection?.tiles.size) {
+    return translateLayer(session, offset, check);
+  }
+
+  const layer = { ...current, tiles: new Map(original) };
+  const retain = resultBudget(session.original);
+  return editSelection({
+    selection: { mask: selection, tiles },
+    source: layer,
+    destination: layer,
+    offset,
+    storage: {
+      read(data) {
+        check?.();
+        return context.readTile(data);
+      },
+      write: async (pixels) => retain(pixels)
+    }
+  });
+}
+
+/** A whole layer has no background left to composite. Move contiguous byte ranges, including overlapping moves. */
+async function translateLayer(session: TransformSession, offset: Point, check?: () => void) {
+  const { tiles, original, layerId } = session;
+  const keys = new Set<string>(tiles.keys());
+  for (const area of session.areas) {
+    for (let y = Math.floor((area.top + offset.y) / TILE_SIZE); y * TILE_SIZE < area.bottom + offset.y; y++) {
+      for (let x = Math.floor((area.left + offset.x) / TILE_SIZE); x * TILE_SIZE < area.right + offset.x; x++) {
+        keys.add(`${x},${y}`);
+      }
+    }
+  }
+
   const changes: TileChange[] = [];
+  const decode = tileDecoder();
+  const retain = resultBudget(session.original);
+  const pause = workYield(check);
+  const result = new Uint8Array(TILE_BYTES);
   for (const key of keys) {
-    const before = session.original.get(key);
-    const result = before ? new Uint8Array(await context.readTile(before)) : new Uint8Array(TILE_BYTES);
-    const [tx, ty] = origin(key);
-    let touched = false;
-    // Erase the pixels that move, as much as the selection took of them.
-    const coverage = session.selection && tileCoverage(session.selection, tx / TILE_SIZE, ty / TILE_SIZE);
-    for (let y = Math.max(ty, bounds.top); y < Math.min(ty + TILE_SIZE, bounds.bottom); y++) {
-      for (let x = Math.max(tx, bounds.left); x < Math.min(tx + TILE_SIZE, bounds.right); x++) {
-        if (!pixels[((y - bounds.top) * width + x - bounds.left) * 4 + 3]) {
+    const [tx, ty] = tileCoordinates(key);
+    const left = tx * TILE_SIZE - offset.x,
+      top = ty * TILE_SIZE - offset.y;
+    result.fill(0);
+    for (let sy = Math.floor(top / TILE_SIZE); sy * TILE_SIZE < top + TILE_SIZE; sy++) {
+      for (let sx = Math.floor(left / TILE_SIZE); sx * TILE_SIZE < left + TILE_SIZE; sx++) {
+        const data = tiles.get(`${sx},${sy}`);
+        if (!data) {
           continue;
         }
 
-        const at = ((y - ty) * TILE_SIZE + x - tx) * 4;
-        const kept = coverage?.kind === 'partial' ? 255 - coverage.coverage[at / 4]! : 0;
-        for (let channel = 0; channel < 4; channel++) {
-          result[at + channel] = Math.round((result[at + channel]! * kept) / 255);
+        const tile = decode(data);
+        const x = Math.max(left, sx * TILE_SIZE);
+        const length = (Math.min(left + TILE_SIZE, (sx + 1) * TILE_SIZE) - x) * 4;
+        const bottom = Math.min(top + TILE_SIZE, (sy + 1) * TILE_SIZE);
+        for (let y = Math.max(top, sy * TILE_SIZE); y < bottom; y++) {
+          const from = ((y - sy * TILE_SIZE) * TILE_SIZE + x - sx * TILE_SIZE) * 4;
+          result.set(tile.subarray(from, from + length), ((y - top) * TILE_SIZE + x - left) * 4);
         }
-
-        touched = true;
       }
     }
 
-    // Draw them where the transform puts them.
-    touched = placement.draw(result, tx, ty, source) || touched;
-    if (touched) {
-      changes.push({ layerId: layer.id, key, before, after: result.some((byte) => byte !== 0) ? result : undefined });
+    const after = tileHasAlpha(result) ? retain(packTileCopy(result)) : undefined;
+    if (tiles.has(key) || after) {
+      changes.push({ layerId, key, before: original.get(key), after });
     }
+
+    await pause();
   }
 
   return changes;
 }
 
 /**
- * The session's selection moved as its pixels were: its coverage within its bounds, or within the pixels' bounds for a
- * warp, for a selection without bounds or for one larger than {@link maxTransformSide}, drawn through the same
- * placement and resampling.
+ * Wait out the stream of handle moves, then compute into private tiles. No edit is published until
+ * end takes the matching result. A new placement can interrupt at a yield or the next GPU readback.
  */
-function transformedSelection(session: TransformSession): SelectionMask {
-  const selected = selectionBounds(session.selection!);
-  const region =
-    !session.warp &&
-    selected &&
-    selected.right - selected.left <= maxTransformSide &&
-    selected.bottom - selected.top <= maxTransformSide
-      ? selected
-      : session.bounds;
-  const width = region.right - region.left,
-    height = region.bottom - region.top;
-  const coverage = areaCoverage(session.selection!, { left: region.left, top: region.top, width, height });
-  const pixels = new Uint8Array(width * height * 4);
-  coverage.forEach((value, index) => pixels.fill(value, index * 4, index * 4 + 4));
-  const source = { pixels, width, height, sampleAt: session.interpolation === 'pixels' ? nearest : bicubic };
-  const placement = session.warp ? warpPlacement(session.warp, region) : projectivePlacement(session.matrix, region);
-  const tiles = new Map<string, Uint8Array>();
-  for (const key of tileKeys(placement.target)) {
-    const [tx, ty] = origin(key);
+function prepareTransform(context: DocumentEditContext, snapshot: TransformSession, current: () => boolean) {
+  let canceled = false;
+  const check = () => {
+    if (canceled || !current()) {
+      throw new Error('Transform preview superseded.');
+    }
+  };
+  const prepare = () => attempt(() => materialize(context, sourceLayer(context, snapshot), snapshot, check));
+  let pending: ReturnType<typeof prepare> | undefined;
+  const timer = setTimeout(() => {
+    if (current()) {
+      pending = prepare();
+    }
+  }, 80);
+
+  return {
+    cancel() {
+      clearTimeout(timer);
+      canceled = true;
+      pending = undefined;
+    },
+    async take(revision: number) {
+      clearTimeout(timer);
+      if (revision !== context.revision || !current()) {
+        canceled = true;
+        return undefined;
+      }
+
+      const result = await pending;
+      // A failed speculative pass must not prevent a regular apply, e.g. after renderer recovery.
+      return result?.ok && current() ? result.value : undefined;
+    }
+  };
+}
+
+/** Materializes pixels and selection together so the runtime can commit a single undo step. */
+async function materialize(
+  context: DocumentEditContext,
+  layer: ReturnType<typeof sourceLayer>,
+  session: TransformSession,
+  check?: () => void
+) {
+  const offset = integerOffset(session);
+  const changes = offset
+    ? await translated(context, layer, session, offset, check)
+    : await transformed(context, session, check);
+  check?.();
+
+  if (session.selection) {
+    const selection = offset
+      ? translateSelection(session.selection, offset)
+      : await transformedSelection(context, session, session.selection, check);
+    return { changes, selection };
+  }
+
+  if (context.floating.prepareOverview && changes.length >= 16) {
+    // A tile-aligned move reuses storage references. Their pixels are still in the lifted raster.
+    const loaded =
+      offset && offset.x % TILE_SIZE === 0 && offset.y % TILE_SIZE === 0
+        ? (key: string) => {
+            const [x, y] = tileCoordinates(key);
+            return session.tiles.get(`${x - offset.x / TILE_SIZE},${y - offset.y / TILE_SIZE}`);
+          }
+        : undefined;
+    const overview = await context.floating.prepareOverview(session.layerId, changes, check, loaded);
+    return { changes, overview };
+  }
+
+  return { changes };
+}
+
+/** Cut the source and resample only affected destination tiles, packing each before the next allocation. */
+async function transformed(context: DocumentEditContext, session: TransformSession, check?: () => void) {
+  const placement = await placeRaster(session, session, check);
+  const retain = resultBudget(session.original);
+  const keys = new Set([...session.tiles.keys(), ...placement.targets.keys()]);
+  const changes: TileChange[] = [];
+
+  // Areas with retained background need a single source-over blend before rounding. Keep these on the CPU.
+  const resample = gpuSampler(context, session, placement.targets.size);
+  if (resample) {
+    const targets = new Map(placement.targets);
+    if (session.selection) {
+      for (const key of targets.keys()) {
+        if (
+          session.original.has(key) &&
+          (!session.tiles.has(key) || tileCoverage(session.selection, ...tileCoordinates(key)).kind !== 'inside')
+        ) {
+          targets.delete(key);
+        }
+      }
+    }
+
+    if (targets.size) {
+      await resample(session, placement.mapping, targets, (key, pixels) => {
+        check?.();
+        keys.delete(key);
+        const after = tileHasAlpha(pixels) ? retain(packTileCopy(pixels)) : undefined;
+        if (after || session.tiles.has(key)) {
+          changes.push({ layerId: session.layerId, key, before: session.original.get(key), after });
+        }
+      });
+    }
+  }
+
+  const pause = workYield(check);
+  for (const key of keys) {
+    const before = session.original.get(key);
+    const lifted = session.tiles.get(key);
     const result = new Uint8Array(TILE_BYTES);
-    if (!placement.draw(result, tx, ty, source)) {
-      continue;
-    }
-
-    const tile = new Uint8Array(TILE_SIZE * TILE_SIZE);
-    tile.forEach((_, index) => (tile[index] = result[index * 4 + 3]!));
-    if (tile.some((value) => value > 0)) {
-      tiles.set(key, tile);
-    }
-  }
-
-  return { outside: 0, tiles };
-}
-
-/** The lifted pixels and how to sample them. */
-type Source = { pixels: Uint8Array; width: number; height: number; sampleAt: typeof bicubic };
-
-/**
- * Draws the source through `matrix`: each pixel center of the target is mapped back into the source and sampled
- * there. `draw` blends into one unpacked tile at `tx`, `ty` and returns whether it drew anything.
- */
-function projectivePlacement(matrix: Projective, bounds: TransformBounds) {
-  const inverse = invertProjective(matrix);
-  if (!inverse) {
-    throw new Error('The transform is too thin to draw.');
-  }
-
-  const corners = [
-    { x: bounds.left, y: bounds.top },
-    { x: bounds.right, y: bounds.top },
-    { x: bounds.left, y: bounds.bottom },
-    { x: bounds.right, y: bounds.bottom }
-  ].map((corner) => applyProjective(matrix, corner));
-  const target = boundsOf(corners);
-  const [ia, ib, ic, id, ie, iff, ig, ih, ii] = inverse;
-  return {
-    target,
-    draw(result: Uint8Array, tx: number, ty: number, source: Source) {
-      const sample = [0, 0, 0, 0];
-      let touched = false;
-      const left = Math.max(tx, target.left);
-      for (let y = Math.max(ty, target.top); y < Math.min(ty + TILE_SIZE, target.bottom); y++) {
-        // The homogeneous source position of the row's first pixel center; along the row it advances by (ia, id, ig).
-        let su = ia * (left + 0.5) + ib * (y + 0.5) + ic;
-        let sv = id * (left + 0.5) + ie * (y + 0.5) + iff;
-        let sw = ig * (left + 0.5) + ih * (y + 0.5) + ii;
-        for (let x = left; x < Math.min(tx + TILE_SIZE, target.right); x++, su += ia, sv += id, sw += ig) {
-          if (sw <= 0) {
-            continue;
-          }
-
-          const u = su / sw - bounds.left - 0.5,
-            v = sv / sw - bounds.top - 0.5;
-          if (source.sampleAt(source.pixels, source.width, source.height, u, v, sample)) {
-            blend(result, ((y - ty) * TILE_SIZE + x - tx) * 4, sample);
-            touched = true;
-          }
-        }
+    if (before && session.selection) {
+      const [tx, ty] = tileCoordinates(key);
+      const coverage = tileCoverage(session.selection, tx, ty);
+      if (!lifted || coverage.kind !== 'inside') {
+        result.set(await context.readTile(before));
       }
 
-      return touched;
-    }
-  };
-}
-
-/**
- * Draws the source through a warp, as the preview does: the patch is cut into triangles of at most about 8 document
- * pixels a side, and each pixel center inside a triangle samples the source where the triangle's corners interpolate
- * to. Triangles draw in mesh order, so where the warp folds over itself the later part covers the earlier one. A pixel
- * on an edge shared by two triangles belongs to one of them.
- */
-function warpPlacement(warp: Warp, bounds: TransformBounds) {
-  const target = boundsOf(warp);
-  const extent = Math.max(target.right - target.left, target.bottom - target.top, 1);
-  const mesh = Math.min(192, Math.max(8 * warpCells(warp), Math.ceil(extent / 8)));
-  const triangles = warpTriangles(warp, mesh);
-  const width = bounds.right - bounds.left,
-    height = bounds.bottom - bounds.top;
-  return {
-    target,
-    draw(result: Uint8Array, tx: number, ty: number, source: Source) {
-      const sample = [0, 0, 0, 0];
-      let touched = false;
-      for (let offset = 0; offset < triangles.length; offset += 12) {
-        const t = triangles.subarray(offset, offset + 12);
-        const area = edge(t[0]!, t[1]!, t[4]!, t[5]!, t[8]!, t[9]!);
-        if (Math.abs(area) < 1e-12) {
-          continue;
-        }
-
-        // Order the vertices so that the triangle's signed area is positive; then all three edge values are positive
-        // inside it.
-        const [a, b, c] = area > 0 ? [0, 4, 8] : [0, 8, 4];
-        const ax = t[a]!,
-          ay = t[a + 1]!,
-          bx = t[b]!,
-          by = t[b + 1]!,
-          cx = t[c]!,
-          cy = t[c + 1]!;
-        const x0 = Math.max(tx, Math.floor(Math.min(ax, bx, cx))),
-          x1 = Math.min(tx + TILE_SIZE, Math.ceil(Math.max(ax, bx, cx)));
-        const y0 = Math.max(ty, Math.floor(Math.min(ay, by, cy))),
-          y1 = Math.min(ty + TILE_SIZE, Math.ceil(Math.max(ay, by, cy)));
-        if (x0 >= x1 || y0 >= y1) {
-          continue;
-        }
-
-        const total = Math.abs(area);
-        for (let y = y0; y < y1; y++) {
-          for (let x = x0; x < x1; x++) {
-            const px = x + 0.5,
-              py = y + 0.5;
-            const wa = edge(bx, by, cx, cy, px, py),
-              wb = edge(cx, cy, ax, ay, px, py),
-              wc = edge(ax, ay, bx, by, px, py);
-            if (!inside(wa, cx - bx, cy - by) || !inside(wb, ax - cx, ay - cy) || !inside(wc, bx - ax, by - ay)) {
-              continue;
-            }
-
-            const u = (wa * t[a + 2]! + wb * t[b + 2]! + wc * t[c + 2]!) / total;
-            const v = (wa * t[a + 3]! + wb * t[b + 3]! + wc * t[c + 3]!) / total;
-            if (
-              source.sampleAt(source.pixels, source.width, source.height, u * width - 0.5, v * height - 0.5, sample)
-            ) {
-              blend(result, ((y - ty) * TILE_SIZE + x - tx) * 4, sample);
-              touched = true;
+      if (lifted && coverage.kind === 'partial') {
+        const pixels = unpackTile(lifted);
+        for (let i = 0; i < result.length; i += 4) {
+          if (pixels[i + 3]) {
+            const kept = 255 - coverage.coverage[i / 4]!;
+            for (let c = 0; c < 4; c++) {
+              result[i + c] = Math.round((result[i + c]! * kept) / 255);
             }
           }
         }
       }
-
-      return touched;
     }
-  };
-}
 
-/** Twice the signed area of the triangle `a`, `b`, `p`; its sign tells the side of `a` → `b` that `p` is on. */
-function edge(ax: number, ay: number, bx: number, by: number, px: number, py: number) {
-  return (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+    if ((await placement.draw(key, result)) || lifted) {
+      changes.push({
+        layerId: session.layerId,
+        key,
+        before,
+        after: tileHasAlpha(result) ? retain(packTile(result)) : undefined
+      });
+    }
+
+    await pause();
+  }
+
+  return changes;
 }
 
 /**
- * Whether a point with edge value `value` is inside that edge, running `dx`, `dy`. A point exactly on it counts for
- * one direction only, so of two triangles sharing the edge, which run it in opposite directions, exactly one draws it.
+ * Resample coverage directly, including selected tiles without paint. For an inverted selection transform
+ * its finite holes so the infinite background stays implicit. Warp coordinates refer to the lifted bounds.
  */
-function inside(value: number, dx: number, dy: number) {
-  return value > 0 || (value === 0 && (dy > 0 || (dy === 0 && dx < 0)));
-}
-
-/** Blends a premultiplied sample over the pixel at `index`. */
-function blend(result: Uint8Array, index: number, sample: number[]) {
-  const keep = 1 - sample[3]! / 255;
-  for (let channel = 0; channel < 4; channel++) {
-    result[index + channel] = Math.round(sample[channel]! + result[index + channel]! * keep);
+async function transformedSelection(
+  context: DocumentEditContext,
+  session: TransformSession,
+  selection: SelectionMask,
+  check?: () => void
+): Promise<SelectionMask> {
+  const finite = selection.outside ? invertSelection(selection) : selection;
+  const raster = await transformRaster(new Map(finite.tiles), 1, check);
+  if (!raster) {
+    return selection;
   }
+
+  if (session.warp) {
+    raster.bounds = session.bounds;
+  }
+
+  const placement = await placeRaster(raster, session, check);
+  const retain = resultBudget(raster.tiles);
+  const tiles = new Map<string, Uint8Array>();
+  const pause = workYield(check);
+  const resample = gpuSampler(context, session, placement.targets.size);
+  const applied =
+    resample &&
+    (await resample(raster, placement.mapping, placement.targets, (key, pixels) => {
+      check?.();
+      const coverage = new Uint8Array(TILE_SIZE * TILE_SIZE);
+      for (let i = 0; i < coverage.length; i++) {
+        coverage[i] = pixels[i * 4]!;
+      }
+      if (coverage.some((value) => value !== 0)) {
+        tiles.set(key, retain(coverage));
+      }
+    }));
+  if (!applied) {
+    for (const key of placement.targets.keys()) {
+      const tile = new Uint8Array(TILE_SIZE * TILE_SIZE);
+      if (await placement.draw(key, tile)) {
+        tiles.set(key, retain(tile));
+      }
+
+      await pause();
+    }
+  }
+
+  const moved = { outside: 0 as const, tiles };
+  return selection.outside ? invertSelection(moved) : moved;
 }
 
-/** Whole document pixels around `points`. */
-function boundsOf(points: readonly Point[]): TransformBounds {
-  return {
-    left: Math.floor(Math.min(...points.map(({ x }) => x))),
-    top: Math.floor(Math.min(...points.map(({ y }) => y))),
-    right: Math.ceil(Math.max(...points.map(({ x }) => x))),
-    bottom: Math.ceil(Math.max(...points.map(({ y }) => y)))
-  };
+/** Small marks are cheaper on the CPU. Larger smooth placements amortize GPU upload and readback. */
+function gpuSampler(context: DocumentEditContext, session: TransformSession, count: number) {
+  return count >= 16 && session.interpolation === 'smooth' ? context.floating.resampleTiles : undefined;
 }
 
 /**
- * Samples premultiplied RGBA at a position in pixel units of a `width` × `height` raster from the 4 × 4 nearest
- * pixels with Catmull-Rom weights, as Photoshop's Bicubic does, sharper than bilinear when enlarging; outside the
- * raster is transparent. Writes `out` and returns whether the sample has any alpha. Overshoot is clamped, alpha to 0–255 and color to the alpha, so edges get no
- * halos.
+ * The runtime commits a single atomic list. Allow one document budget of growth beyond the packed source so a
+ * runaway zoom cannot exhaust memory before the document gets to check its own limits. Paged layers can already
+ * exceed the in-memory document budget, so keep room for their existing size.
  */
-function bicubic(pixels: Uint8Array, width: number, height: number, x: number, y: number, out: number[]) {
-  const x0 = Math.floor(x),
-    y0 = Math.floor(y);
-  if (x0 < -2 || y0 < -2 || x0 > width || y0 > height) {
-    return false;
+function resultBudget(source: ReadonlyMap<string, TileData>) {
+  let available = MAX_DOCUMENT_BYTES;
+  for (const tile of source.values()) {
+    available += tile.byteLength;
   }
 
-  const wx = catmullRom(x - x0),
-    wy = catmullRom(y - y0);
-  out.fill(0);
-  for (let dy = 0; dy < 4; dy++) {
-    const row = y0 + dy - 1;
-    if (row < 0 || row >= height) {
-      continue;
+  return (tile: Uint8Array) => {
+    available -= tile.byteLength;
+    if (available < 0) {
+      throw new Error('The transform needs too much memory. Reduce its scale.');
     }
 
-    for (let dx = 0; dx < 4; dx++) {
-      const column = x0 + dx - 1;
-      if (column < 0 || column >= width) {
-        continue;
-      }
-
-      const weight = wx[dx]! * wy[dy]!;
-      const index = (row * width + column) * 4;
-      for (let channel = 0; channel < 4; channel++) {
-        out[channel]! += pixels[index + channel]! * weight;
-      }
-    }
-  }
-
-  out[3] = Math.min(255, Math.max(0, out[3]!));
-  for (let channel = 0; channel < 3; channel++) {
-    out[channel] = Math.min(out[3], Math.max(0, out[channel]!));
-  }
-
-  return out[3] >= 0.5;
-}
-
-/** Catmull-Rom weights of the four pixels around a position `t` from 0 to 1 past the second one. */
-function catmullRom(t: number): [number, number, number, number] {
-  const t2 = t * t,
-    t3 = t2 * t;
-  return [(-t3 + 2 * t2 - t) / 2, (3 * t3 - 5 * t2 + 2) / 2, (-3 * t3 + 4 * t2 + t) / 2, (t3 - t2) / 2];
-}
-
-/** Takes the pixel nearest to a position, like `bicubic` but without blending, for hard pixel-art edges. */
-function nearest(pixels: Uint8Array, width: number, height: number, x: number, y: number, out: number[]) {
-  const column = Math.round(x),
-    row = Math.round(y);
-  if (column < 0 || row < 0 || column >= width || row >= height) {
-    return false;
-  }
-
-  const index = (row * width + column) * 4;
-  for (let channel = 0; channel < 4; channel++) {
-    out[channel] = pixels[index + channel]!;
-  }
-
-  return out[3]! > 0;
-}
-
-/** Bounds of the non-transparent pixels of unpacked tiles, or `undefined` when all are transparent. */
-function contentBounds(tiles: ReadonlyMap<string, Uint8Array>): TransformBounds | undefined {
-  let left = Infinity,
-    top = Infinity,
-    right = -Infinity,
-    bottom = -Infinity;
-  for (const [key, tile] of tiles) {
-    const [tx, ty] = origin(key);
-    for (let y = 0; y < TILE_SIZE; y++) {
-      for (let x = 0; x < TILE_SIZE; x++) {
-        if (tile[(y * TILE_SIZE + x) * 4 + 3]) {
-          left = Math.min(left, tx + x);
-          right = Math.max(right, tx + x + 1);
-          top = Math.min(top, ty + y);
-          bottom = Math.max(bottom, ty + y + 1);
-        }
-      }
-    }
-  }
-
-  return left < right ? { left, top, right, bottom } : undefined;
+    return tile;
+  };
 }
 
 /** The transform that changes nothing. */
 const identity: Projective = [1, 0, 0, 0, 1, 0, 0, 0, 1];
-
-/** Keys of the tiles overlapping `bounds`. */
-function tileKeys(bounds: TransformBounds): string[] {
-  const keys: string[] = [];
-  for (let ty = Math.floor(bounds.top / TILE_SIZE); ty * TILE_SIZE < bounds.bottom; ty++) {
-    for (let tx = Math.floor(bounds.left / TILE_SIZE); tx * TILE_SIZE < bounds.right; tx++) {
-      keys.push(`${tx},${ty}`);
-    }
-  }
-
-  return keys;
-}
-
-/** Document pixel of a tile's top-left corner. */
-function origin(key: string): [number, number] {
-  const [x, y] = key.split(',').map(Number) as [number, number];
-  return [x * TILE_SIZE, y * TILE_SIZE];
-}

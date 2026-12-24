@@ -259,8 +259,10 @@ export function warpTriangles(warp: Warp, mesh: number): Float64Array {
   let write = 0;
   const vertex = (column: number, row: number) => {
     const point = grid[row * (mesh + 1) + column]!;
-    triangles.set([point.x, point.y, column / mesh, row / mesh], write);
-    write += 4;
+    triangles[write++] = point.x;
+    triangles[write++] = point.y;
+    triangles[write++] = column / mesh;
+    triangles[write++] = row / mesh;
   };
   for (let row = 0; row < mesh; row++) {
     for (let column = 0; column < mesh; column++) {

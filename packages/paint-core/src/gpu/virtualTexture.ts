@@ -1,7 +1,7 @@
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import type { Layer } from '../document';
 import type { Camera, ViewSize } from '../camera';
-import { createVirtualPages, PAGE_SIDE, MAX_LEVEL, viewLod, type VirtualPage, type OverviewStorage } from '../virtualPages';
+import { createVirtualPages, PAGE_SIDE, MAX_LEVEL, viewLod, type VirtualPage, type OverviewStorage, type PreparedOverview } from '../virtualPages';
 import { type TileData } from '../tilePixels';
 import { pageCrop, pageFallback } from './pageFallback';
 import { createPageWork, ObsoletePageError } from '../pageWork';
@@ -423,12 +423,12 @@ export function createVirtualTexture(
     /** Refreshes the last frame's detail and coarse coverage before another stroke can expose the edit.
      * Unchanged page tokens skip all work; refreshed resident pages reuse their existing atlas slots.
      */
-    prepare(layers: Layer[]) {
+    prepare(layers: Layer[], prepared?: PreparedOverview) {
       // Stroke completion awaits this coverage before accepting the next contact.
       // Keep bounded cooperative chunks, but don't throttle them as background streaming.
       return work.blocking(async () => {
         sync(layers);
-        await pages.retain(coverage);
+        await pages.retain(coverage, prepared);
         const refresh = new Map(
           [...views]
             .flatMap((view) => [...view.displayed])

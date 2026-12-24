@@ -1,3 +1,4 @@
+import { prepareLayerOverview } from '../virtualPages';
 import type { MutationPolicy } from './mutationPolicy';
 import { attempt } from '../asyncResult';
 import type { PaintRenderer } from '../composition/contracts';
@@ -338,6 +339,8 @@ async function runEdit(runtime: EditRuntime, command: Command<'edit'>, op: EditT
         selection: previousSelection,
         state: { get: () => editState, set: (value) => { editState = value; } },
         floating: {
+          resampleTiles: runtime.frame.renderer.resampleTiles,
+          prepareOverview: prepareLayerOverview,
           show(pixels) {
             edits.floating = { ...pixels };
             runtime.frame.renderer?.setFloating(edits.floating);
@@ -347,9 +350,12 @@ async function runEdit(runtime: EditRuntime, command: Command<'edit'>, op: EditT
             if (!edits.floating) {
               return;
             }
-            edits.floating = { ...edits.floating, matrix, interpolation, warp };
-            runtime.frame.renderer?.moveFloating(matrix, interpolation, warp);
+            const renderer = runtime.frame.renderer;
+            const placement = { ...edits.floating, matrix, interpolation, warp };
+            edits.floating = placement;
+            renderer?.moveFloating(matrix, interpolation, warp);
             runtime.emit({ frameDirty: true });
+            return () => edits.floating === placement && runtime.frame.renderer === renderer && !runtime.frame.lost;
           },
           async clear() {
             // The frame kept on screen until the result has loaded shows the latest move.
@@ -448,6 +454,12 @@ async function runEdit(runtime: EditRuntime, command: Command<'edit'>, op: EditT
   }
 
   try {
+    // Publication replaces arrays with storage references. Validate the exact committed layer first.
+    const prepared = result.overview;
+    const layer = prepared && document.layers.find((layer) => layer.id === prepared.layerId);
+    const overview = prepared && layer && layer.tiles.size === prepared.tiles.size &&
+      [...prepared.tiles].every(([key, pixels]) => layer.tiles.get(key) === pixels) ? prepared : undefined;
+
     if (committed) {
       publishCommit(runtime);
     }
@@ -457,7 +469,7 @@ async function runEdit(runtime: EditRuntime, command: Command<'edit'>, op: EditT
     }
 
     if (committed) {
-      await runtime.frame.renderer.prepareOverview(document.layers);
+      await runtime.frame.renderer.prepareOverview(document.layers, overview);
     } else if (previewed.length) {
       runtime.emit({ frameDirty: true });
     }

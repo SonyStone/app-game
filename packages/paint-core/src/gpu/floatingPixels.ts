@@ -1,6 +1,8 @@
 import { d, std, tgpu, type TgpuRoot } from 'typegpu';
 import { TILE_SIZE } from '../brush';
 import type { Camera, ViewSize } from '../camera';
+import { PAGE_SIDE, type VirtualPage } from '../virtualPages';
+import { createFloatingPages, type FloatingView } from './floatingPages';
 import { transmittanceBlend } from './tileTextures';
 
 /**
@@ -13,8 +15,6 @@ export type FloatingPixels = {
   layerId: string;
   /** Where the pixels were lifted from, in document pixels; right and bottom are exclusive. */
   bounds: { left: number; top: number; right: number; bottom: number };
-  /** Premultiplied RGBA8 pixels of `bounds`, row by row. Pixels with any alpha are cut out of the layer. */
-  pixels: Uint8Array;
   /**
    * Projective transform `[a, b, c, d, e, f, g, h, i]` of document points, row by row, mapping `(x, y)` to
    * `((a x + b y + c) / w, (d x + e y + f) / w)` with `w = g x + h y + i`, from where the pixels were lifted to where
@@ -28,23 +28,32 @@ export type FloatingPixels = {
    * bounds leave the pixels in place. The preview draws it as a fine mesh; see `warpMesh`.
    */
   warp?: readonly number[];
-  /** `smooth` filters the pixels (with mipmaps when minified); `pixels` takes the nearest pixel. */
+  /** `smooth` filters the pixels using downsampled pages when minified; `pixels` takes the nearest pixel. */
   interpolation: 'smooth' | 'pixels';
-};
+} & (
+  | {
+      /** Immutable raw or packed premultiplied RGBA8 tiles keyed by column,row. Missing tiles are transparent. */
+      tiles: Map<string, Uint8Array>;
+      pixels?: never;
+    }
+  | {
+      /** Contiguous premultiplied RGBA8 pixels of the bounds, row by row. */
+      pixels: Uint8Array;
+      tiles?: never;
+    }
+);
 
-/**
- * GPU state of the shown floating pixels: one texture with mipmaps, sized to the lifted pixels, and the passes that
- * cut them out of their layer and draw them moved. Changes report the document tiles whose screen area must be
- * redrawn through `damage`.
- */
+/** Cuts and places the lifted pixels with two instanced draws sharing one bounded atlas of visible pages. */
 export function createFloatingPixels(root: TgpuRoot, damage: (keys: readonly string[] | 'all') => void) {
   const cut = root.createRenderPipeline({
+    attribs: pageLayout.attrib,
     vertex: floatingVertex,
     fragment: floatingCut,
     // Keeps the destination where the lifted pixels were transparent and clears it where they were not.
     targets: { format: 'rgba8unorm', blend: transmittanceBlend }
   });
   const draw = root.createRenderPipeline({
+    attribs: pageLayout.attrib,
     vertex: floatingVertex,
     fragment: floatingDraw,
     targets: {
@@ -55,22 +64,28 @@ export function createFloatingPixels(root: TgpuRoot, damage: (keys: readonly str
       }
     }
   });
+  // A page's grid changes with the warp mode or level of detail, not the position of its handles.
+  const indices = root.device.createBuffer({
+    size: 6 * (16 * maxWarpCells) ** 2 * Uint16Array.BYTES_PER_ELEMENT,
+    usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST
+  });
+  let indexedGrid = 0;
   const samplers = {
-    smooth: root.createSampler({ minFilter: 'linear', magFilter: 'linear', mipmapFilter: 'linear' }),
-    pixels: root.createSampler({ minFilter: 'nearest', magFilter: 'nearest', mipmapFilter: 'nearest' })
+    smooth: root.createSampler({ minFilter: 'linear', magFilter: 'linear' }),
+    pixels: root.createSampler({ minFilter: 'nearest', magFilter: 'nearest' })
   };
   // The cut and the draw pass of one frame need their own uniforms, since both are submitted together.
   const uniforms = {
     cut: root.createBuffer(floatingUniform).$usage('uniform'),
     draw: root.createBuffer(floatingUniform).$usage('uniform')
   };
-  let shown: (FloatingPixels & { resources: ReturnType<typeof upload> }) | undefined;
+  let shown: (FloatingPixels & { resources: ReturnType<typeof createAtlas> }) | undefined;
 
   return {
     /** Layer whose pixels float, if any. */
     layerId: () => shown?.layerId,
 
-    /** Shows `floating`, replacing any shown before, or hides floating pixels for `undefined`. Uploads the pixels. */
+    /** Shows `floating`, replacing any shown before, or hides floating pixels for `undefined`. Uploads pages on demand. */
     set(floating: FloatingPixels | undefined) {
       if (shown) {
         damage(area(shown));
@@ -79,12 +94,12 @@ export function createFloatingPixels(root: TgpuRoot, damage: (keys: readonly str
       }
 
       if (floating) {
-        shown = { ...floating, resources: upload(floating) };
+        shown = { ...floating, resources: createAtlas(floating) };
         damage(area(shown));
       }
     },
 
-    /** Moves the shown pixels without uploading them again; a `warp` replaces the matrix until a move without one. */
+    /** Reuses resident pages when moving pixels; a `warp` replaces the matrix until a move without one. */
     move(
       matrix: FloatingPixels['matrix'],
       interpolation: FloatingPixels['interpolation'],
@@ -105,29 +120,74 @@ export function createFloatingPixels(root: TgpuRoot, damage: (keys: readonly str
      * Encodes the cut and the draw into `target`, the 8-bit premultiplied pixels of the floating layer, within
      * `region` of a `width` × `height` view showing `camera`.
      */
-    render(
+    async render(
       encoder: GPUCommandEncoder,
       target: GPUTextureView,
       region: { x: number; y: number; width: number; height: number },
       camera: Camera,
-      size: ViewSize
+      size: ViewSize,
+      view: FloatingView,
+      scale: number
     ) {
       if (!shown) {
         return;
       }
 
-      const { bounds, matrix, warp, resources } = shown;
-      const width = bounds.right - bounds.left,
-        height = bounds.bottom - bounds.top;
-      uniforms.cut.write(uniform([1, 0, 0, 0, 1, 0, 0, 0, 1], undefined, bounds, width, height, camera, size));
-      uniforms.draw.write(uniform(matrix, warp, bounds, width, height, camera, size));
+      const current = shown;
+      const { bounds, matrix, warp, resources } = current;
+      const {
+        cut: removed,
+        draw: placed,
+        slots
+      } = await resources.pages.prepare(current, view, scale * camera.zoom, resources.upload);
+      if (shown !== current || (!removed.length && !placed.length)) {
+        return;
+      }
+
+      const width = bounds.right - bounds.left;
+      const height = bounds.bottom - bounds.top;
+      const grid =
+        warp && placed.length
+          ? Math.max(
+              1,
+              Math.ceil(warpMesh(warp) * Math.min(1, (TILE_SIZE * 2 ** placed[0]!.level) / Math.min(width, height)))
+            )
+          : 1;
+      if (indexedGrid !== grid) {
+        root.device.queue.writeBuffer(indices, 0, meshIndices(grid));
+        indexedGrid = grid;
+      }
+      uniforms.cut.write(uniform(identity, undefined, camera, size, 1));
+      uniforms.draw.write(uniform(matrix, warp, camera, size, grid));
+      let offset = 0;
+      for (const page of removed) {
+        writePage(resources.data, offset, page, slots.get(page)!, bounds, identity, camera);
+        offset += pageFloats;
+      }
+      for (const page of placed) {
+        writePage(resources.data, offset, page, slots.get(page)!, bounds, matrix, camera);
+        offset += pageFloats;
+      }
+      root.device.queue.writeBuffer(root.unwrap(resources.instances), 0, resources.data, 0, offset);
+
       const pass = encoder.beginRenderPass({ colorAttachments: [{ view: target, loadOp: 'load', storeOp: 'store' }] });
       pass.setScissorRect(region.x, region.y, region.width, region.height);
-      cut.with(pass).with(resources.cut).draw(6);
-      draw
-        .with(pass)
-        .with(resources[shown.interpolation])
-        .draw(warp ? 6 * warpMesh(warp) ** 2 : 6);
+      if (removed.length) {
+        cut
+          .with(pass)
+          .with(resources.cut)
+          .with(pageLayout, resources.instances)
+          .withIndexBuffer(indices, 'uint16')
+          .drawIndexed(6, removed.length);
+      }
+      if (placed.length) {
+        draw
+          .with(pass)
+          .with(resources[current.interpolation])
+          .with(pageLayout, resources.instances)
+          .withIndexBuffer(indices, 'uint16')
+          .drawIndexed(6 * grid ** 2, placed.length, 0, 0, removed.length);
+      }
       pass.end();
     },
 
@@ -137,38 +197,111 @@ export function createFloatingPixels(root: TgpuRoot, damage: (keys: readonly str
     destroy() {
       shown?.resources.destroy();
       shown = undefined;
+      indices.destroy();
       uniforms.cut.destroy();
       uniforms.draw.destroy();
     }
   };
 
-  /** Uploads the pixels with a full mip chain and binds them to both passes. */
-  function upload(floating: FloatingPixels) {
-    const width = floating.bounds.right - floating.bounds.left,
-      height = floating.bounds.bottom - floating.bounds.top;
-    const mipLevelCount = Math.floor(Math.log2(Math.max(width, height))) + 1;
+  function createAtlas(floating: FloatingPixels) {
+    const pages = createFloatingPages(floating, Math.min(root.device.limits.maxTextureArrayLayers, 256));
     const texture = root
-      .createTexture({ size: [width, height], format: 'rgba8unorm', mipLevelCount })
-      .$usage('sampled', 'render');
-    root.device.queue.writeTexture(
-      { texture: root.unwrap(texture) },
-      floating.pixels as Uint8Array<ArrayBuffer>,
-      { bytesPerRow: width * 4 },
-      [width, height]
-    );
-    texture.generateMipmaps();
+      .createTexture({ size: [PAGE_SIDE, PAGE_SIDE, pages.capacity], format: 'rgba8unorm' })
+      .$usage('sampled');
+    const image = texture.createView(d.texture2dArray());
+    const instances = root.createBuffer(d.arrayOf(pageInstance, pages.capacity)).$usage('vertex');
     const group = (sampler: keyof typeof samplers, buffer: keyof typeof uniforms) =>
-      root.createBindGroup(floatingLayout, { transform: uniforms[buffer], image: texture, sampler: samplers[sampler] });
+      root.createBindGroup(floatingLayout, { transform: uniforms[buffer], image, sampler: samplers[sampler] });
 
     return {
+      pages,
+      instances,
+      data: new Float32Array(pageFloats * pages.capacity),
       cut: group('pixels', 'cut'),
       smooth: group('smooth', 'draw'),
       pixels: group('pixels', 'draw'),
-      // A full mip chain adds a third.
-      bytes: Math.round((width * height * 4 * 4) / 3),
-      destroy: () => texture.destroy()
+      upload(slot: number, pixels: Uint8Array<ArrayBuffer>) {
+        root.device.queue.writeTexture(
+          { texture: root.unwrap(texture), origin: [0, 0, slot] },
+          pixels,
+          { bytesPerRow: PAGE_SIDE * 4 },
+          [PAGE_SIDE, PAGE_SIDE]
+        );
+      },
+      bytes: pages.capacity * (PAGE_SIDE ** 2 * 4 + pageFloats * 4),
+      destroy() {
+        pages.destroy();
+        texture.destroy();
+        instances.destroy();
+      }
     };
   }
+}
+
+/**
+ * Pack grid coordinates directly into each index. Adjacent cells reuse transformed vertices, and
+ * decoding never divides the vertex number by a non-power-of-two grid size on mobile GPUs.
+ * The first six indices also describe the unit quad used to cut the lifted pixels.
+ */
+function meshIndices(grid: number) {
+  const indices = new Uint16Array(6 * grid ** 2);
+  let offset = 0;
+  for (let y = 0; y < grid; y++) {
+    for (let x = 0; x < grid; x++) {
+      const a = y * vertexStride + x;
+      const b = a + vertexStride;
+      indices.set([a, a + 1, b, b, a + 1, b + 1], offset);
+      offset += 6;
+    }
+  }
+  return indices;
+}
+
+const vertexStride = 128;
+
+const identity = [1, 0, 0, 0, 1, 0, 0, 0, 1] as const;
+
+/** Project the page origin in double precision so two marks far apart retain single-pixel positioning. */
+function writePage(
+  data: Float32Array,
+  at: number,
+  page: VirtualPage,
+  slot: number,
+  bounds: FloatingPixels['bounds'],
+  matrix: FloatingPixels['matrix'],
+  camera: Camera
+) {
+  const step = 2 ** page.level;
+  const span = TILE_SIZE * step;
+  const x = page.x * span,
+    y = page.y * span;
+  const left = Math.max(x, bounds.left),
+    top = Math.max(y, bounds.top);
+  const right = Math.min(x + span, bounds.right),
+    bottom = Math.min(y + span, bounds.bottom);
+  const width = bounds.right - bounds.left,
+    height = bounds.bottom - bounds.top;
+  const [a, b, c, d, e, f, g, h, i] = matrix;
+  const w = g * left + h * top + i;
+  data.set(
+    [
+      a * left + b * top + c - camera.x * w,
+      d * left + e * top + f - camera.y * w,
+      w,
+      slot,
+      (left - bounds.left) / width,
+      (top - bounds.top) / height,
+      (right - bounds.left) / width,
+      (bottom - bounds.top) / height,
+      (left - x) / step + 1,
+      (top - y) / step + 1,
+      (right - left) / step,
+      (bottom - top) / step,
+      right - left,
+      bottom - top
+    ],
+    at
+  );
 }
 
 /** The renderer's floating pixels. */
@@ -244,27 +377,15 @@ function warpCells(warp: readonly number[]) {
   return Math.round((Math.sqrt(warp.length / 2) - 1) / 3);
 }
 
-/**
- * Uniforms of one pass: the rows of a projective transform from texture coordinates (0–1) to homogeneous document
- * positions relative to the camera, which keeps precision far from the origin, or the warp's control points relative
- * to the camera; the rest describes the camera like the tile shader's.
- */
+/** Projective increments and warp control points relative to the camera. */
 function uniform(
   matrix: FloatingPixels['matrix'],
   warp: FloatingPixels['warp'],
-  bounds: FloatingPixels['bounds'],
-  width: number,
-  height: number,
   camera: Camera,
-  size: ViewSize
+  size: ViewSize,
+  grid: number
 ) {
-  const [a, b, c, d2, e, f, g, h, i] = matrix;
-  // The pixels span `width` × `height` from the bounds' corner, go through `matrix`, then move by the camera:
-  // the rows of translate(-camera) · matrix · (scale(width, height), then translate to the bounds' corner).
-  const row = (x: number, y: number, z: number) => [x * width, y * height, x * bounds.left + y * bounds.top + z];
-  const [rowX, rowY, rowW] = [row(a, b, c), row(d2, e, f), row(g, h, i)] as [number[], number[], number[]];
-  const relative = (values: number[], shift: number) =>
-    d.vec4f(...(values.map((value, k) => value - shift * rowW[k]!) as [number, number, number]), 0);
+  const [a, b, , d2, e, , g, h] = matrix;
   const points = Array.from({ length: maxWarpPairs }, (_, index) => {
     const at = (k: number) => (warp?.[index * 4 + k] ?? 0) - (k % 2 ? camera.y : camera.x);
     return d.vec4f(at(0), at(1), at(2), at(3));
@@ -272,15 +393,14 @@ function uniform(
   const cells = warp ? warpCells(warp) : 1;
   return {
     points,
-    grid: warp ? warpMesh(warp) : 1,
+    grid,
     warped: warp ? 1 : 0,
     cells,
     side: 3 * cells + 1,
-    rowX: relative(rowX, camera.x),
-    rowY: relative(rowY, camera.y),
-    rowW: d.vec4f(rowW[0]!, rowW[1]!, rowW[2]!, 0),
+    rowX: d.vec2f(a - camera.x * g, b - camera.x * h),
+    rowY: d.vec2f(d2 - camera.y * g, e - camera.y * h),
+    rowW: d.vec2f(g, h),
     size: d.vec2f(size.width, size.height),
-    texels: d.vec2f(width, height),
     zoom: camera.zoom,
     angle: camera.angle,
     mirror: camera.mirrored ? -1 : 1,
@@ -301,11 +421,10 @@ const floatingUniform = d.struct({
   /** The warp's patches per side and control points per side. */
   cells: d.f32,
   side: d.f32,
-  rowX: d.vec4f,
-  rowY: d.vec4f,
-  rowW: d.vec4f,
+  rowX: d.vec2f,
+  rowY: d.vec2f,
+  rowW: d.vec2f,
   size: d.vec2f,
-  texels: d.vec2f,
   zoom: d.f32,
   angle: d.f32,
   mirror: d.f32,
@@ -314,7 +433,7 @@ const floatingUniform = d.struct({
 
 const floatingLayout = tgpu.bindGroupLayout({
   transform: { uniform: floatingUniform },
-  image: { texture: d.texture2d() },
+  image: { texture: d.texture2dArray() },
   sampler: { sampler: 'filtering' }
 });
 
@@ -376,58 +495,57 @@ const bernstein = tgpu.fn(
   return d.vec4f(s * s * s, 3 * t * s * s, 3 * t * t * s, t * t * t);
 });
 
-/**
- * The floating pixels in their document position, projected like the tile shader's tiles: one quad through the
- * projective rows, whose homogeneous coordinate goes into the clip position so texture coordinates are interpolated
- * with perspective, or a `grid` × `grid` mesh of a warp's Bézier patch.
- */
+const pageInstance = d.struct({ origin: d.vec4f, crop: d.vec4f, texels: d.vec4f, extent: d.vec2f, padding: d.vec2f });
+const pageFloats = d.sizeOf(pageInstance) / 4;
+const pageLayout = tgpu.vertexLayout(d.arrayOf(pageInstance), 'instance');
+const varyings = { texel: d.vec2f, slot: d.interpolate('flat', d.u32) };
+
+/** Project each clipped page or evaluate its subregion of the shared Bézier surface. */
 const floatingVertex = tgpu.vertexFn({
-  in: { index: d.builtin.vertexIndex },
-  out: { position: d.builtin.position, uv: d.vec2f }
+  in: { index: d.builtin.vertexIndex, ...pageInstance.propTypes },
+  out: { position: d.builtin.position, ...varyings }
 })((input) => {
   'use gpu';
-  const corners = d.arrayOf(
-    d.vec2f,
-    6
-  )([d.vec2f(0, 0), d.vec2f(1, 0), d.vec2f(0, 1), d.vec2f(0, 1), d.vec2f(1, 0), d.vec2f(1, 1)]);
   const transform = floatingLayout.$.transform;
-  const cell = d.u32(input.index / 6);
-  const grid = d.u32(transform.grid);
   const uv = std.div(
-    std.add(d.vec2f(d.f32(cell % grid), d.f32(d.u32(cell / grid))), corners[input.index % 6]!),
+    d.vec2f(d.f32(input.index & (vertexStride - 1)), std.floor(d.f32(input.index) / vertexStride)),
     transform.grid
   );
-  const projective = transform.rowW.x * uv.x + transform.rowW.y * uv.y + transform.rowW.z;
-  const w = std.select(projective, 1, transform.warped > 0);
-  const p = std.select(
-    d.vec2f(
-      (transform.rowX.x * uv.x + transform.rowX.y * uv.y + transform.rowX.z) / w,
-      (transform.rowY.x * uv.x + transform.rowY.y * uv.y + transform.rowY.z) / w
-    ),
-    bezierPatch(uv),
-    transform.warped > 0
-  );
+  const delta = std.mul(uv, input.extent);
+  let w = d.f32(1);
+  let p = d.vec2f();
+  if (transform.warped > 0) {
+    p = bezierPatch(std.mix(input.crop.xy, input.crop.zw, uv));
+  } else {
+    w = input.origin.z + std.dot(transform.rowW, delta);
+    p = std.div(std.add(input.origin.xy, d.vec2f(std.dot(transform.rowX, delta), std.dot(transform.rowY, delta))), w);
+  }
   const x = p.x * transform.mirror;
   const c = std.cos(transform.angle);
   const s = std.sin(transform.angle);
   const screen = std.mul(d.vec2f(x * c - p.y * s, x * s + p.y * c), transform.zoom);
   return {
     position: d.vec4f(((screen.x * 2) / transform.size.x) * w, ((-screen.y * 2) / transform.size.y) * w, 0, w),
-    uv
+    texel: std.add(input.texels.xy, std.mul(uv, input.texels.zw)),
+    slot: d.u32(input.origin.w)
   };
 });
 
-/** Outputs full alpha over every lifted pixel with any alpha, so the cut pass clears it from the layer. */
-const floatingCut = tgpu.fragmentFn({ in: { uv: d.vec2f }, out: d.vec4f })((input) => {
+/** Clear only lifted pixels, before drawing any moved pages. */
+const floatingCut = tgpu.fragmentFn({ in: varyings, out: d.vec4f })((input) => {
   'use gpu';
-  const texels = floatingLayout.$.transform.texels;
-  const texel = d.vec2i(std.clamp(std.floor(std.mul(input.uv, texels)), d.vec2f(0), std.sub(texels, d.vec2f(1))));
-  const alpha = std.textureLoad(floatingLayout.$.image, texel, 0).w;
+  const alpha = std.textureLoad(floatingLayout.$.image, d.vec2i(input.texel), d.i32(input.slot), 0).w;
   return std.select(d.vec4f(0), d.vec4f(1), alpha > 0);
 });
 
-/** Samples the premultiplied floating pixels for source-over blending. */
-const floatingDraw = tgpu.fragmentFn({ in: { uv: d.vec2f }, out: d.vec4f })((input) => {
+/** Samples the page including its one-pixel gutter, so filtering crosses tile boundaries. */
+const floatingDraw = tgpu.fragmentFn({ in: varyings, out: d.vec4f })((input) => {
   'use gpu';
-  return std.textureSample(floatingLayout.$.image, floatingLayout.$.sampler, input.uv);
+  return std.textureSampleLevel(
+    floatingLayout.$.image,
+    floatingLayout.$.sampler,
+    std.div(input.texel, PAGE_SIDE),
+    d.i32(input.slot),
+    0
+  );
 });
