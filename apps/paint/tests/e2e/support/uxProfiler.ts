@@ -142,8 +142,11 @@ export class UxScenarioTracer {
     return box;
   }
 
-  /** Presses a keyboard shortcut with the free hand: a step without travel, while the pen stays where it is. */
-  async key(label: string, shortcut: string): Promise<void> {
+  /**
+   * Presses a keyboard shortcut with the free hand: a step without travel, while the pen stays where it is. Without a
+   * `shortcut` only the step is counted.
+   */
+  async key(label: string, shortcut?: string): Promise<void> {
     this.#steps.push({
       label,
       kind: 'key',
@@ -156,7 +159,24 @@ export class UxScenarioTracer {
       effectiveWidthPx: Infinity,
       fittsId: 0
     });
-    await this.page.keyboard.press(shortcut);
+    if (shortcut) {
+      await this.page.keyboard.press(shortcut);
+    }
+  }
+
+  /**
+   * Calls the pen menu to the work point with the pen's side button, or puts the open one away: a step of the pen hand
+   * without travel, the palm staying down.
+   */
+  async callPenMenu(): Promise<void> {
+    const { x, y } = this.meta.origin;
+    this.#canvasReturnDistance += Math.hypot(x - this.#cursor.x, y - this.#cursor.y);
+    this.#bimanualPenDistance += Math.hypot(x - this.#penCursor.x, y - this.#penCursor.y);
+    this.#penOnCanvas = true;
+    this.#cursor = { x, y };
+    this.#penCursor = { x, y };
+    await this.key('Pen side button');
+    await this.page.mouse.click(x, y, { button: 'right' });
   }
 
   /** Clicks an explicit relative point inside `locator` (for example on a color wheel). */
@@ -376,17 +396,25 @@ export async function writeUxAuditArtifacts(
   return { jsonPath, htmlPath };
 }
 
+/** How the poster marks each workspace, by its id in the results. */
+const workspaceTags: Record<string, { short: string; style: string }> = {
+  photoshop: { short: 'PS', style: 'ws-ps' },
+  procreate: { short: 'PC', style: 'ws-pc' },
+  zen: { short: 'Zen', style: 'ws-zen' }
+};
+
 /** Formats a concise ASCII summary table for terminal output including bimanual metrics. */
 export function formatUxSummaryTable(report: UxAuditReport): string {
   const ids = [...new Set(report.results.map((r) => r.id))];
   const lines = [
-    'Scenario                         | Par | Photoshop (st / penPx / lift / pp) | Procreate (st / penPx / lift / pp)',
-    '---------------------------------+-----+------------------------------------+-----------------------------------'
+    'Scenario                         | Par | Photoshop (st / penPx / lift / pp) | Procreate (st / penPx / lift / pp) | Zen, pen menu (st / penPx / lift / pp)',
+    '---------------------------------+-----+------------------------------------+------------------------------------+-----------------------------------'
   ];
 
   for (const id of ids) {
     const ps = report.results.find((r) => r.id === id && r.workspace === 'photoshop');
     const pc = report.results.find((r) => r.id === id && r.workspace === 'procreate');
+    const zen = report.results.find((r) => r.id === id && r.workspace === 'zen');
     const title = (ps?.title ?? pc?.title ?? id).slice(0, 32).padEnd(32, ' ');
     const par = String(ps?.par ?? pc?.par ?? 0).padStart(3, ' ');
     const cell = (r: UxScenarioResult | undefined) => {
@@ -397,7 +425,7 @@ export function formatUxSummaryTable(report: UxAuditReport): string {
       const delta = r.overPar > 0 ? `+${r.overPar}` : 'ok';
       return `${r.totalSteps}(${delta}) / ${r.bimanualPenPx}px / L${r.palmLifts} / P${r.sideSwitches}`.padEnd(34, ' ');
     };
-    lines.push(`${title} | ${par} | ${cell(ps)} | ${cell(pc)}`);
+    lines.push(`${title} | ${par} | ${cell(ps)} | ${cell(pc)} | ${cell(zen)}`);
   }
 
   return lines.join('\n');
@@ -415,6 +443,7 @@ export function renderUxAuditHtml(report: UxAuditReport): string {
 
   const psAll = byWorkspace('photoshop');
   const pcAll = byWorkspace('procreate');
+  const zenAll = byWorkspace('zen');
   const totalPalmLifts = report.results.reduce((s, r) => s + r.palmLifts, 0);
   const totalPingPong = report.results.reduce((s, r) => s + r.sideSwitches, 0);
   const uniqueGaps = [...new Set(report.results.flatMap((r) => r.missingCapabilities))];
@@ -426,6 +455,8 @@ export function renderUxAuditHtml(report: UxAuditReport): string {
     .map(([id, info]) => {
       const ps = psAll.find((r) => r.id === id);
       const pc = pcAll.find((r) => r.id === id);
+      const zen = zenAll.find((r) => r.id === id);
+      const zenPct = zen ? Math.round((zen.bimanualPenPx / maxPenPx) * 100) : 0;
       const psPct = ps ? Math.round((ps.bimanualPenPx / maxPenPx) * 100) : 0;
       const pcPct = pc ? Math.round((pc.bimanualPenPx / maxPenPx) * 100) : 0;
       const group = isWorkflow(info.category) ? 'workflow' : 'core';
@@ -447,6 +478,11 @@ export function renderUxAuditHtml(report: UxAuditReport): string {
               <span class="ws-tag ws-pc">PC</span>
               <div class="track"><div class="fill fill-pc" style="width:${pcPct}%"></div></div>
               <span class="metric">${pc ? `${pc.bimanualPenPx}px pen · ${pc.totalSteps}st · L${pc.palmLifts} · PP${pc.sideSwitches}` : '—'}</span>
+            </div>
+            <div class="bar-line">
+              <span class="ws-tag ws-zen">Zen</span>
+              <div class="track"><div class="fill fill-zen" style="width:${zenPct}%"></div></div>
+              <span class="metric">${zen ? `${zen.bimanualPenPx}px pen · ${zen.totalSteps}st · L${zen.palmLifts} · PP${zen.sideSwitches}` : '—'}</span>
             </div>
           </div>
         </div>`;
@@ -539,7 +575,7 @@ export function renderUxAuditHtml(report: UxAuditReport): string {
     return `
       <tr data-scenario="${escapeHtml(r.id)}" data-group="${isWorkflow(r.category) ? 'workflow' : 'core'}">
         <td><strong>${escapeHtml(r.title)}</strong><div class="step-chain">${escapeHtml(chain)}</div></td>
-        <td><span class="ws-tag ${r.workspace === 'photoshop' ? 'ws-ps' : 'ws-pc'}">${r.workspace === 'photoshop' ? 'PS' : 'PC'}</span></td>
+        <td><span class="ws-tag ${workspaceTags[r.workspace]?.style ?? ''}">${workspaceTags[r.workspace]?.short ?? escapeHtml(r.workspace)}</span></td>
         <td>${r.totalSteps}/${r.par} <span class="badge ${parClass}">${parLabel}</span></td>
         <td><strong>${r.bimanualPenPx}px</strong><div class="step-chain">1H: ${r.roundTripPx}px</div></td>
         <td><strong>L${r.palmLifts}</strong> / PP${r.sideSwitches}</td>
@@ -615,10 +651,12 @@ export function renderUxAuditHtml(report: UxAuditReport): string {
   .fill { height: 100%; border-radius: 99px; }
   .fill-ps { background: var(--ps); }
   .fill-pc { background: var(--pc); }
+  .fill-zen { background: #22c55e; }
   .metric { font-family: var(--mono); font-size: 10.5px; color: var(--fg-muted); white-space: nowrap; }
   .ws-tag { display: inline-block; font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 4px; text-align: center; }
   .ws-ps { background: color-mix(in srgb, var(--ps) 22%, transparent); color: var(--ps); }
   .ws-pc { background: color-mix(in srgb, var(--pc) 22%, transparent); color: var(--pc); }
+  .ws-zen { background: rgb(34 197 94 / 0.22); color: #22c55e; }
   .posters { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 10px; }
   .poster-card { border: 1px solid var(--line); border-radius: var(--rad); overflow: hidden; }
   .poster-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: 11.5px; }

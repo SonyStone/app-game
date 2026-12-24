@@ -3,6 +3,7 @@ import type { Browser, Page } from '@playwright/test';
 import { PNG } from 'pngjs';
 import { expect, test, type PaintPage } from './support/fixtures';
 import { runKitbashScenarios } from './support/kitbashScenarios';
+import { runZenScenarios, zenScenarioCount } from './support/zenScenarios';
 import {
   defaultOffhandZone,
   formatUxSummaryTable,
@@ -48,12 +49,27 @@ test('profiles core artist UX scenarios across Photoshop and Procreate workspace
     });
   }
 
+  // The same work with the whole canvas in view: the board hidden, everything called to the pen.
+  await withWorkspace(browser, 'procreate', async (page) => {
+    await page.keyboard.press('Tab');
+    await expect(page.locator('[data-panel]')).toHaveCount(0);
+    await page.mouse.click(origin.x, origin.y, { button: 'right' });
+    const screenshot = await page.screenshot({ type: 'png' });
+    await page.keyboard.press('Escape');
+    report.workspaces.push({
+      id: 'zen',
+      label: 'Zen mode',
+      screenshotDataUrl: `data:image/png;base64,${screenshot.toString('base64')}`
+    });
+    report.results.push(...(await runZenScenarios(page, origin, { copyPng, clipboardImageWidth, createSampleImagePng })));
+  });
+
   const outDir = resolve(process.cwd(), 'test-results/ux-scenarios');
   const { jsonPath, htmlPath } = await writeUxAuditArtifacts(outDir, report);
   console.log('\n' + formatUxSummaryTable(report));
   console.log(`\nUX audit artifacts:\n- JSON: ${jsonPath}\n- Poster: ${htmlPath}\n`);
 
-  expect(report.results.length).toBe(workspaces.length * 25);
+  expect(report.results.length).toBe(workspaces.length * 25 + zenScenarioCount);
   for (const r of report.results) {
     expect(r.bimanualPenPx, `${r.workspace}:${r.id} bimanual <= single-hand`).toBeLessThanOrEqual(r.roundTripPx + 2);
   }
@@ -591,15 +607,8 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
       origin,
       missingCapabilities: ['No open-as-canvas-size']
     });
-    const dialog = page.getByRole('dialog', { name: 'Parts and Options' });
-    const openFile = async () => {
-      await t.click('Options', 'mode', part('menu').getByRole('button'));
-      await t.click(
-        'File section',
-        'menu',
-        dialog.getByRole('navigation', { name: 'Parts and options' }).getByRole('button', { name: 'File', exact: true })
-      );
-    };
+    const openFile = () => t.click('File', 'menu', part('file').getByRole('button'));
+    const command = (name: RegExp) => page.getByRole('menuitem', { name });
 
     if (workspace === 'photoshop') {
       // At a desk the screenshot is already on the clipboard.
@@ -609,7 +618,7 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
       await openFile();
       const [chooser] = await Promise.all([
         page.waitForEvent('filechooser', { timeout: 8000 }),
-        t.click('Place image', 'tap', dialog.getByRole('menuitem', { name: /Place image/ }))
+        t.click('Place image', 'tap', command(/Place image/))
       ]);
       await chooser.setFiles({ name: 'screenshot.png', mimeType: 'image/png', buffer: samplePng });
     }
@@ -635,7 +644,7 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
       await t.key('Copy picture', 'ControlOrMeta+c');
     } else {
       await openFile();
-      await t.click('Copy picture', 'tap', dialog.getByRole('menuitem', { name: /Copy picture/ }));
+      await t.click('Copy picture', 'tap', command(/Copy picture/));
     }
 
     await expect.poll(() => clipboardImageWidth(page)).toBeGreaterThan(1);
@@ -654,16 +663,23 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
       par: 6,
       origin
     });
-    await t.click('Options', 'mode', part('menu').getByRole('button'));
-    const dialog = page.getByRole('dialog', { name: 'Parts and Options' });
-    await t.click(
-      'File section',
-      'menu',
-      dialog.getByRole('navigation', { name: 'Parts and options' }).getByRole('button', { name: 'File', exact: true })
-    );
+    if (workspace === 'procreate') {
+      await t.click('File', 'menu', part('file').getByRole('button'));
+    } else {
+      await t.click('Options', 'mode', part('menu').getByRole('button'));
+      await t.click(
+        'File section',
+        'menu',
+        page
+          .getByRole('dialog', { name: 'Parts and Options' })
+          .getByRole('navigation', { name: 'Parts and options' })
+          .getByRole('button', { name: 'File', exact: true })
+      );
+    }
+
     const [chooser] = await Promise.all([
       page.waitForEvent('filechooser', { timeout: 8000 }),
-      t.click('Place image', 'tap', dialog.getByRole('menuitem', { name: /Place image/ }))
+      t.click('Place image', 'tap', page.getByRole('menuitem', { name: /Place image/ }))
     ]);
     await chooser.setFiles({ name: 'collage-source.png', mimeType: 'image/png', buffer: samplePng });
     await expect.poll(() => page.evaluate(() => window.__paintDebug!.getState().layers.length)).toBe(layersBefore + 1);
