@@ -1,6 +1,8 @@
 import { resolve } from 'node:path';
+import type { Browser, Page } from '@playwright/test';
 import { PNG } from 'pngjs';
 import { expect, test, type PaintPage } from './support/fixtures';
+import { runKitbashScenarios } from './support/kitbashScenarios';
 import {
   defaultOffhandZone,
   formatUxSummaryTable,
@@ -22,7 +24,7 @@ type WorkspaceId = (typeof workspaces)[number]['id'];
 test('profiles core artist UX scenarios across Photoshop and Procreate workspaces and builds Flight-Path Posters', async ({
   browser
 }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(240_000);
   const report: UxAuditReport = {
     generatedAt: new Date().toISOString(),
     viewport,
@@ -32,34 +34,18 @@ test('profiles core artist UX scenarios across Photoshop and Procreate workspace
   };
 
   for (const ws of workspaces) {
-    const context = await browser.newContext({ viewport });
-    const page = await context.newPage();
-
-    try {
-      await page.addInitScript((active: string) => {
-        if (!localStorage.getItem('paint:workspace.choice')) {
-          localStorage.setItem('paint:workspace.choice', JSON.stringify({ version: 1, active }));
-        }
-      }, ws.id);
-
-      await page.goto('/?engine=worker');
-      await page.waitForFunction(() => Boolean(window.__paintDebug?.getState().ready), undefined, { timeout: 25_000 });
-      await page.evaluate(() => window.__paintDebug!.waitSettled());
-
-      // Seed one visible stroke at the canvas work point so undo, selection and masks operate on real pixels.
-      await paintSeedStroke(page);
+    await withWorkspace(browser, ws.id, async (page) => {
       const screenshot = await page.screenshot({ type: 'png' });
       report.workspaces.push({
         id: ws.id,
         label: ws.label,
         screenshotDataUrl: `data:image/png;base64,${screenshot.toString('base64')}`
       });
-
-      const results = await runWorkspaceScenarios(page, ws.id);
-      report.results.push(...results);
-    } finally {
-      await context.close();
-    }
+      report.results.push(...(await runWorkspaceScenarios(page, ws.id)));
+    });
+    await withWorkspace(browser, ws.id, async (page) => {
+      report.results.push(...(await runKitbashScenarios(page, ws.id, origin)));
+    });
   }
 
   const outDir = resolve(process.cwd(), 'test-results/ux-scenarios');
@@ -67,11 +53,31 @@ test('profiles core artist UX scenarios across Photoshop and Procreate workspace
   console.log('\n' + formatUxSummaryTable(report));
   console.log(`\nUX audit artifacts:\n- JSON: ${jsonPath}\n- Poster: ${htmlPath}\n`);
 
-  expect(report.results.length).toBe(workspaces.length * 19);
+  expect(report.results.length).toBe(workspaces.length * 25);
   for (const r of report.results) {
     expect(r.bimanualPenPx, `${r.workspace}:${r.id} bimanual <= single-hand`).toBeLessThanOrEqual(r.roundTripPx + 2);
   }
 });
+
+/** Opens `workspace` in fresh storage with one stroke at the canvas work point, so commands act on real pixels. */
+async function withWorkspace(browser: Browser, workspace: WorkspaceId, run: (page: Page) => Promise<void>) {
+  const context = await browser.newContext({ viewport });
+  try {
+    const page = await context.newPage();
+    await page.addInitScript((active: string) => {
+      if (!localStorage.getItem('paint:workspace.choice')) {
+        localStorage.setItem('paint:workspace.choice', JSON.stringify({ version: 1, active }));
+      }
+    }, workspace);
+    await page.goto('/?engine=worker');
+    await page.waitForFunction(() => Boolean(window.__paintDebug?.getState().ready), undefined, { timeout: 25_000 });
+    await page.evaluate(() => window.__paintDebug!.waitSettled());
+    await paintSeedStroke(page);
+    await run(page);
+  } finally {
+    await context.close();
+  }
+}
 
 async function runWorkspaceScenarios(page: PaintPage['page'], workspace: WorkspaceId): Promise<UxScenarioResult[]> {
   const results: UxScenarioResult[] = [];

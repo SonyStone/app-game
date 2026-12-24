@@ -43,7 +43,8 @@ export type UxStep = {
 export type UxScenarioResult = {
   id: string;
   title: string;
-  category: 'core' | 'layers' | 'selection' | 'workspace' | 'workflow';
+  /** `workflow` and `process` scenarios chain several commands; a `process` loop comes from an artist's own workflow. */
+  category: 'core' | 'layers' | 'selection' | 'workspace' | 'workflow' | 'process';
   workspace: string;
   par: number;
   origin: UxPoint;
@@ -401,7 +402,7 @@ export function renderUxAuditHtml(report: UxAuditReport): string {
   const totalPingPong = report.results.reduce((s, r) => s + r.sideSwitches, 0);
   const uniqueGaps = [...new Set(report.results.flatMap((r) => r.missingCapabilities))];
   const maxPenPx = Math.max(1, ...report.results.map((r) => r.bimanualPenPx));
-  const workflowCount = scenarios.filter(([, s]) => s.category === 'workflow').length;
+  const workflowCount = scenarios.filter(([, s]) => isWorkflow(s.category)).length;
   const coreCount = scenarios.length - workflowCount;
 
   const comparisonRows = scenarios
@@ -410,7 +411,7 @@ export function renderUxAuditHtml(report: UxAuditReport): string {
       const pc = pcAll.find((r) => r.id === id);
       const psPct = ps ? Math.round((ps.bimanualPenPx / maxPenPx) * 100) : 0;
       const pcPct = pc ? Math.round((pc.bimanualPenPx / maxPenPx) * 100) : 0;
-      const group = info.category === 'workflow' ? 'workflow' : 'core';
+      const group = isWorkflow(info.category) ? 'workflow' : 'core';
       const gapCount = (ps?.missingCapabilities.length ?? pc?.missingCapabilities.length ?? 0);
 
       return `
@@ -448,7 +449,7 @@ export function renderUxAuditHtml(report: UxAuditReport): string {
         .map((res) => {
           const color = scenarioColor(res);
           const isTop = topPainIds.has(res.id);
-          const group = res.category === 'workflow' ? 'workflow' : 'core';
+          const group = isWorkflow(res.category) ? 'workflow' : 'core';
           const segments = res.steps
             .map((step, index) => {
               const strokeW = step.hand === 'offhand' ? 2.2 : Math.min(6, Math.max(2, step.fittsId * 0.65));
@@ -519,7 +520,7 @@ export function renderUxAuditHtml(report: UxAuditReport): string {
         : `${r.steps.slice(0, 3).map((s) => s.label).join(' → ')} → … (${r.steps.length} steps) → ${r.steps[r.steps.length - 1]!.label}`;
 
     return `
-      <tr data-scenario="${escapeHtml(r.id)}" data-group="${r.category === 'workflow' ? 'workflow' : 'core'}">
+      <tr data-scenario="${escapeHtml(r.id)}" data-group="${isWorkflow(r.category) ? 'workflow' : 'core'}">
         <td><strong>${escapeHtml(r.title)}</strong><div class="step-chain">${escapeHtml(chain)}</div></td>
         <td><span class="ws-tag ${r.workspace === 'photoshop' ? 'ws-ps' : 'ws-pc'}">${r.workspace === 'photoshop' ? 'PS' : 'PC'}</span></td>
         <td>${r.totalSteps}/${r.par} <span class="badge ${parClass}">${parLabel}</span></td>
@@ -537,7 +538,7 @@ export function renderUxAuditHtml(report: UxAuditReport): string {
     `<button type="button" class="pill" data-poster="workflow">Workflows (${workflowCount})</button>`,
     `<button type="button" class="pill" data-poster="core">Core (${coreCount})</button>`,
     ...scenarios
-      .filter(([, s]) => s.category === 'workflow')
+      .filter(([, s]) => isWorkflow(s.category))
       .map(
         ([id, s]) =>
           `<button type="button" class="pill" data-poster="${escapeHtml(id)}">${escapeHtml(s.title)}</button>`
@@ -828,4 +829,9 @@ function escapeHtml(value: string): string {
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;');
+}
+
+/** Whether scenarios of `category` chain several commands, which the poster groups together. */
+function isWorkflow(category: UxScenarioResult['category']) {
+  return category === 'workflow' || category === 'process';
 }
