@@ -3,8 +3,10 @@ import { describe, expect, it } from 'vitest';
 import {
   decoratePsdLayers,
   psdAdjustmentTable,
+  psdSettingsTable,
   readPsdLayers,
   writePsd,
+  type PsdAdjustmentSettings,
   type PsdLayer,
   type PsdLayerDecoration,
   type PsdLayeredDocument,
@@ -95,6 +97,33 @@ describe('layered documents', () => {
   });
 });
 
+describe('adjustment settings', () => {
+  const line = (): [number, number][] => [[0, 0], [255, 255]];
+  const curves: PsdAdjustmentSettings = { kind: 'curves', curves: [[[0, 10], [128, 160], [255, 240]], line(), line(), [[0, 0], [90, 60], [255, 255]]] };
+
+  it('samples settings as it samples the layer they were read from', async () => {
+    const document = await readPsdLayers(files.find(({ name }) => name === 'adjustment-stack.psd')!.bytes);
+    const editable = document.nodes.filter(({ settings }) => settings);
+    expect(editable.map(({ label }) => label)).toEqual(['Curves', 'Hue/Saturation']);
+    for (const { settings, record } of editable) {
+      expect(await psdSettingsTable(settings!)).toEqual(await psdAdjustmentTable(document.source!, record!));
+    }
+  });
+
+  it('writes edited settings over the source and new ones without it', async () => {
+    const document = await readPsdLayers(files.find(({ name }) => name === 'adjustment-stack.psd')!.bytes);
+    const nodes = document.nodes.map((node) => (node.settings?.kind === 'curves' ? { ...node, settings: curves } : node));
+    const again = await readPsdLayers(await save({ ...document, nodes }));
+    expect(again.nodes.map(facts)).toEqual(nodes.map(facts));
+    const fresh = await readPsdLayers(await save({ ...document, source: undefined, nodes: nodes.map((node) => ({ ...node, record: undefined })) }));
+    expect(fresh.nodes.find(({ label }) => label === 'Curves')).toMatchObject({ content: 'adjustment', settings: curves });
+  });
+
+  it('refuses settings out of range', async () => {
+    await expect(psdSettingsTable({ ...curves, curves: [[[0, 0]], line(), line(), line()] })).rejects.toThrow('curve points');
+  });
+});
+
 /** Saves `document` as a painting program does: flat records, then `decoratePsdLayers`. */
 async function save(document: PsdLayeredDocument): Promise<Uint8Array> {
   const { width, height, nodes, source } = document;
@@ -107,7 +136,7 @@ async function save(document: PsdLayeredDocument): Promise<Uint8Array> {
         continue;
       }
 
-      const { name, opacity, fill, visible, clipping, transparencyLocked, clipsApart, alphaFills, mask, record } = node;
+      const { name, opacity, fill, visible, clipping, transparencyLocked, clipsApart, alphaFills, mask, record, settings } = node;
       if (node.group) {
         layers.push({ ...empty, name: '', opacity: 1, visible: true, blend: 'normal', clipping: false, transparencyLocked: false });
         decorations.push({ section: 'folderEnd' });
@@ -120,7 +149,7 @@ async function save(document: PsdLayeredDocument): Promise<Uint8Array> {
       layers.push({ name, opacity, fill, visible, clipping, transparencyLocked, blend, left, top, width: node.width, height: node.height, pixels });
       decorations.push({
         ...(node.group ? { section: node.open ? 'openFolder' : 'closedFolder', passThrough } : {}),
-        clipsApart, alphaFills, mask, record
+        clipsApart, alphaFills, mask, record, settings
       });
     }
   };

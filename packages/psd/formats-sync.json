@@ -1,8 +1,8 @@
 {
   "note": "Synced copy of photoshop-formats; edit it there and run `pnpm sync:formats` (scripts/sync-formats.mjs).",
   "repository": "photoshop-formats",
-  "commit": "2868406430a56f83d75ee7a34da8cfc7a8e3371b",
-  "tree": "df7ec8f19929e88d205c726b82a106e1708457c9",
+  "commit": "996e5933b91098619dc0b3c9d551555d4bf91df6",
+  "tree": "ca89aa226c62d1259db9825e95d0145cd35ce209",
   "files": {
     "README.md": "732749ff2851d7705f2686a51776fbc352941e88a2c3d0a9a0766a555aa07262",
     "package.json": "e348ad9b20a0c0e107db714e420f4f12fd862e8b4faa48908dab5dfccdce86d4",
@@ -18,8 +18,8 @@
     "src/gpu.ts": "5f2940b794c0a402e38ac8c81954a7ccba7d39c563f62177ab86b7f752f35002",
     "src/gpuAdjustments.ts": "19031494abc9a8e74616a9cb9295cdab86132913eb4e1bdd2c416e9ccf9d967c",
     "src/index.ts": "24b5249d4e226d89b07e62e4bbccc0ba64b2505a184816d75c8191a46ce29056",
-    "src/layered.test.ts": "897b6b0f4ed486a7c781d1847bd69444acbfd0c37a7a79b2a9b332df4d12521a",
-    "src/layered.ts": "57649ad83f311d9dce80e30f713215b4c66dc04fad0f6660985d0be79bad9d86",
+    "src/layered.test.ts": "dc88ef7fbb5d19ace405f9cf6c2f18166de951406dc3e8545feaf161ccbee430",
+    "src/layered.ts": "d617abcd06a2d01776414c572833c975b74c92f6ce591bfc3f059f1196859ab1",
     "src/native-audit.test.ts": "5d67cade5147da877ef7bdb69b391b242a6c7634550878c8e5f245b0ecf450df",
     "src/native-view.test.ts": "eca604151d122bc1ca3a8631098245338112bafa8f1d9174ed388bd6d7f20dd5",
     "src/newDocument.test.ts": "50df9f9ed9de87292abb40ea71701af0d37660260f04b49a2739b5ce5d4e393c",
@@ -62,10 +62,10 @@
     "wasm-viewer/psd_viewer_wasm.js": "5ef7371b2a36f05dc5a3c6eda9b72974367b970c7a63c79c2089dbd17a07c252",
     "wasm-viewer/psd_viewer_wasm_bg.wasm": "ef3a29ce85edfc3b4905adbb0bce4efeed4fc73fa75835a2d36dfe9bb07c75e6",
     "wasm-viewer/psd_viewer_wasm_bg.wasm.d.ts": "cb94eb22abaa5eda609e6a88392998e0731583e49d8dd9aac23aaa31733f5bfd",
-    "wasm/manifest.sha256": "7e62db7c9a2485f3601d1cd08ac0fdb6d13f700c97cab112d053f15d71ee8bf0",
-    "wasm/psd_codec_wasm.d.ts": "26355def034c1d77f1bbb75f312b9b66ffd87ded986db8d8a59e316dc0f76496",
-    "wasm/psd_codec_wasm.js": "2995092f6875fffd017b1d5120c46a97c71c135a1f1d2d0964b43b5ada872f86",
-    "wasm/psd_codec_wasm_bg.wasm": "03dd193174ccf3264b5eb6bd15418bb12db13fe700cc028f411edab99bace865",
-    "wasm/psd_codec_wasm_bg.wasm.d.ts": "add8c97178e63bfdd5d00cf01a6ff9031be3204c541021dda147f614b9b909ae"
+    "wasm/manifest.sha256": "4d78511d19c3ebc211222a1ad90b3b0d04e7bef24d868f762211f21b8e0afc90",
+    "wasm/psd_codec_wasm.d.ts": "87c99b3dcea1b2bfb9fd28338fd08876ef4fcd3fd66747a7b8f61fa8ca35504b",
+    "wasm/psd_codec_wasm.js": "5bda1672ddd227e22d6d3e351f037a9eb485c021349716b6f4656d540bf07598",
+    "wasm/psd_codec_wasm_bg.wasm": "7312fbd98ac292e803eafe532b42f4fa3f6f5a347867488da47e0d30d8d887a4",
+    "wasm/psd_codec_wasm_bg.wasm.d.ts": "71f8059e843328768474f67112e255378a6aa527c2e87fd4bc0382b910886cc2"
   }
 }

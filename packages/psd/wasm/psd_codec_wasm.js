@@ -562,6 +562,19 @@ export function readPsdSource(bytes) {
 }
 
 /**
+ * Samples an adjustment with `settings`. Throws for settings out of their ranges.
+ * @param {PsdAdjustmentSettings} settings
+ * @returns {PsdAdjustmentTable | undefined}
+ */
+export function psdSettingsTable(settings) {
+    const ret = wasm.psdSettingsTable(settings);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
  * Reads the layers and folders of a PSD or PSB, with what is needed to save them again without loss.
  * @param {Uint8Array} bytes
  * @returns {PsdLayeredDocument}

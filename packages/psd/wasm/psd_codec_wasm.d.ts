@@ -116,6 +116,10 @@ export function generatePhotoshop26Thumbnail(width: number, height: number, reso
  */
 export function readPsdSource(bytes: Uint8Array): PsdSourceSnapshot;
 /**
+ * Samples an adjustment with `settings`. Throws for settings out of their ranges.
+ */
+export function psdSettingsTable(settings: PsdAdjustmentSettings): PsdAdjustmentTable | undefined;
+/**
  * Reads the layers and folders of a PSD or PSB, with what is needed to save them again without loss.
  */
 export function readPsdLayers(bytes: Uint8Array): PsdLayeredDocument;
@@ -1716,11 +1720,34 @@ export type PsdLayerNode = {
   content: 'pixels' | 'text' | 'smartObject' | 'shape' | 'fill' | 'adjustment';
   /** The name of an adjustment. */
   label?: string;
+  /** The settings of an adjustment that can be edited; undefined for others and for curves drawn by hand. */
+  settings?: PsdAdjustmentSettings;
   /** Names of the enabled layer effects, which `pixels` do not show. */
   effects: string[];
   /** Other settings the fields above do not express. */
   hidden: ('blendIf' | 'knockout' | 'channels' | 'artboard' | 'clippedFolder' | 'blendMode')[];
 };
+
+/** The settings of an adjustment that `writePsd` programs can edit. */
+export type PsdAdjustmentSettings =
+  | {
+      kind: 'curves';
+      /** The composite, red, green and blue curves: 2 to 19 points of input and output, 0 to 255, by rising input. */
+      curves: [PsdCurve, PsdCurve, PsdCurve, PsdCurve];
+    }
+  | {
+      kind: 'hueSaturation';
+      /** Colorize with `colorized` instead of shifting colors by `master` and `ranges`. */
+      colorize: boolean;
+      /** Hue 0 to 360, saturation 0 to 100, lightness -100 to 100. */
+      colorized: [number, number, number];
+      /** Hue -180 to 180, saturation and lightness -100 to 100. */
+      master: [number, number, number];
+      /** Reds, yellows, greens, cyans, blues and magentas: the four angles of the range and its own shift. */
+      ranges: { angles: [number, number, number, number]; shift: [number, number, number] }[];
+    };
+
+export type PsdCurve = [input: number, output: number][];
 
 /** One channel of coverage, a byte per pixel. */
 export type PsdNodeMask = {
@@ -1746,6 +1773,8 @@ export type PsdLayerDecoration = {
   mask?: PsdNodeMask;
   /** The record of the source that the node came from. */
   record?: number;
+  /** Makes the record an adjustment; the source's own block stays when it says the same. */
+  settings?: PsdAdjustmentSettings;
 };
 
 /** What an adjustment layer makes of colors at full opacity in Normal mode. */
@@ -2265,6 +2294,7 @@ export interface InitOutput {
   readonly projectTypeEngineSave26: (a: number, b: number, c: any) => [number, number, number, number];
   readonly projectTypeEngineSelection26: (a: number, b: number, c: any) => [number, number, number, number];
   readonly psdAdjustmentTable: (a: number, b: number, c: number) => [number, number, number];
+  readonly psdSettingsTable: (a: any) => [number, number, number];
   readonly psdallocationcontext_new: (a: any) => [number, number, number];
   readonly psdallocationcontext_retainedBytes: (a: number) => bigint;
   readonly psdeditorsession_addTextFont: (a: number, b: number, c: number, d: number) => [number, number];

@@ -1,8 +1,10 @@
-import type { PsdLayerDecoration, PsdLayeredDocument } from '../wasm/psd_codec_wasm.js';
+import type { PsdAdjustmentSettings, PsdLayerDecoration, PsdLayeredDocument } from '../wasm/psd_codec_wasm.js';
 import { loadPsd } from './index';
 
 export type {
+  PsdAdjustmentSettings,
   PsdAdjustmentTable,
+  PsdCurve,
   PsdLayerDecoration,
   PsdLayeredDocument,
   PsdLayerNode,
@@ -42,4 +44,10 @@ export async function decoratePsdLayers(
 export async function psdAdjustmentTable(source: Uint8Array, record: number) {
   const codec = await loadPsd();
   return codec.psdAdjustmentTable(source, record);
+}
+
+/** Samples what an adjustment with `settings` makes of colors. Throws for settings out of their ranges. */
+export async function psdSettingsTable(settings: PsdAdjustmentSettings) {
+  const codec = await loadPsd();
+  return codec.psdSettingsTable(settings);
 }
