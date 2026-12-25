@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, onCleanup, onSettled, Show, untrack } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show, untrack } from 'solid-js';
 import { SketchIcon } from '../../../shared/ui/SketchIcon';
 import { createPressFollower } from './createPressFollower';
 import { LayerPropertiesPopover } from './LayerPropertiesPopover';
@@ -55,6 +55,7 @@ export function LayersStripPart(props: {
   const [backDropHover, setBackDropHover] = createSignal(false);
   const [pinchRange, setPinchRange] = createSignal<ReadonlySet<string>>(new Set());
 
+  let list: HTMLDivElement | undefined;
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
   let eyeLongTimer: ReturnType<typeof setTimeout> | undefined;
   let eyeHeld = false;
@@ -100,6 +101,18 @@ export function LayersStripPart(props: {
     const open = popover();
     return open ? findNode(props.model.layers(), open.id) : undefined;
   });
+
+  // A long list opens at the active layer and follows it when it was chosen elsewhere, as by its paint; otherwise it
+  // stays where the user scrolled it.
+  createEffect(
+    () => props.model.activeId(),
+    (id) => {
+      const tile = id && list?.querySelector(`[data-layer-tile="${CSS.escape(id)}"]`);
+      if (tile) {
+        revealIn(list!, tile);
+      }
+    }
+  );
 
   const clearHoverTimers = () => {
     clearTimeout(hoverGroupTimer);
@@ -800,7 +813,7 @@ export function LayersStripPart(props: {
       </Show>
 
       {/* Scrollable layer tiles (strip or wide indented tree) */}
-      <div class={styles.scroll} role="list" aria-label="Layers">
+      <div ref={list} class={styles.scroll} role="list" aria-label="Layers">
         <Show
           when={props.wide}
           fallback={
@@ -1177,3 +1190,14 @@ const touchArmDelay = 220;
 
 /** Still hold milliseconds on a tile before opening Layer Properties directly. */
 const longPressPropertiesDelay = 480;
+
+/** Scrolls `list` just enough to show `tile`. Unlike `scrollIntoView` it leaves the board around the list alone. */
+function revealIn(list: Element, tile: Element) {
+  const shown = list.getBoundingClientRect();
+  const { top, bottom } = tile.getBoundingClientRect();
+  if (top < shown.top) {
+    list.scrollTop -= shown.top - top;
+  } else if (bottom > shown.bottom) {
+    list.scrollTop += Math.min(bottom - shown.bottom, top - shown.top);
+  }
+}
