@@ -224,6 +224,10 @@ export function createDocumentLayers(options: {
       add(id) {
         if (find(id) && !find(id)!.mask) {
           send({ type: 'add-mask', id });
+          // A new mask shows the whole layer, so the first strokes on it can only hide.
+          if (document.maskView().paint !== 'hide') {
+            view({ type: 'mask-paint', paint: 'hide' });
+          }
         }
       },
       toggleEnabled: (id) => withMask(id, (mask) => ({ type: 'update-mask', id, patch: { enabled: !mask.enabled } })),

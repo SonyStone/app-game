@@ -688,6 +688,8 @@ describe('masks on the drawing', () => {
     expect(ink.mask).toEqual({ thumb: `blob:${maskId}`, enabled: true, linked: true, inverted: false });
     expect(model.activeId()).toBe(ids.ink);
     expect(model.masks!.target()).toBe('mask');
+    // It shows the whole layer yet, so the brush starts by hiding.
+    expect(model.masks!.brush()).toBe('hide');
     expect(model.masks!.overlay()).toBe(true);
     // A node that has a mask gets no second one.
     vi.mocked(layers.action).mockClear();
