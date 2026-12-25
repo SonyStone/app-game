@@ -60,17 +60,31 @@ export async function runKitbashScenarios(
     await t.click('Layer properties', 'menu', page.getByRole('button', { name: `Layer properties for ${name}`, exact: true }));
     return page.getByRole('dialog', { name: `Layer properties: ${name}` });
   };
-  /** The parts over the layers: the active layer's blend mode and opacity. */
-  const layerPart = (id: 'blend' | 'opacity') =>
-    part({ photoshop: { blend: 'blend', opacity: 'layer-opacity' }, procreate: undefined, zen: undefined }[workspace]?.[id] ?? `layers-${id}`);
+  /** The active layer's blend mode and opacity: over the layers, or in Zen mode in the pen menu itself. */
+  const layerPart = async (t: UxScenarioTracer, id: 'blend' | 'layer-opacity') => {
+    if (workspace === 'procreate') {
+      await openLayers(t);
+      return part(id === 'blend' ? 'layers-blend' : 'layers-opacity');
+    }
+
+    if (workspace === 'zen' && (await part(id).count()) === 0) {
+      await t.callPenMenu();
+    }
+
+    return part(id);
+  };
   const fade = async (t: UxScenarioTracer) => {
-    await openLayers(t);
-    await t.dragBy('Layer opacity', 'drag', layerPart('opacity'), -30, 0);
+    await t.dragBy('Layer opacity', 'drag', await layerPart(t, 'layer-opacity'), -30, 0);
   };
   const chooseBlend = async (t: UxScenarioTracer, mode: string) => {
-    await openLayers(t);
-    await t.click('Blend modes', 'menu', layerPart('blend').getByRole('button').first());
+    await t.click('Blend modes', 'menu', (await layerPart(t, 'blend')).getByRole('button').first());
     await t.click(mode, 'tap', page.getByRole('option', { name: mode }));
+  };
+  /** Adds a layer where the button is at hand: over the layers, or in the pen menu. */
+  const newLayer = async (t: UxScenarioTracer) => {
+    const inMenu = part('new-layer');
+    const button = (await inMenu.count()) ? inMenu.getByRole('button') : page.getByRole('button', { name: 'New layer', exact: true });
+    await t.click('New layer', 'tap', button);
   };
   const settled = () => page.evaluate(() => window.__paintDebug!.waitSettled());
   const stroke = (y: number) => [
@@ -93,7 +107,7 @@ export async function runKitbashScenarios(
     const t = scenario('sketch-underlay', 'Fade the sketch, paint above it', 3);
     await fade(t);
     await expect.poll(async () => (await activeLayer()).opacity).toBeLessThan(1);
-    await t.click('New layer', 'tap', page.getByRole('button', { name: 'New layer', exact: true }));
+    await newLayer(t);
     await expect.poll(async () => (await layers()).nodes.length).toBe(2);
     await paint(t, origin.y);
     results.push(t.finish());
@@ -151,7 +165,7 @@ export async function runKitbashScenarios(
     await openLayers(t);
     await t.click('Plane below', 'tap', page.getByRole('button', { name: `Select layer ${below.name}`, exact: true }));
     await expect.poll(async () => (await layers()).activeId).toBe(below.id);
-    await t.click('New layer', 'tap', page.getByRole('button', { name: 'New layer', exact: true }));
+    await newLayer(t);
     await expect.poll(async () => (await layers()).nodes.length).toBe(nodes.length + 1);
     await paint(t, origin.y - 6);
     await fade(t);
@@ -170,6 +184,20 @@ export async function runKitbashScenarios(
     await t.click('Warp', 'tap', bar.getByRole('button', { name: 'Warp', exact: true }));
     await placeTransform(page, t, origin);
     await settled();
+    results.push(t.finish());
+    await rest();
+  }
+
+  // Fit an element into the scene's light.
+  {
+    const t = scenario('recolor-element', 'Recolor an element, undoably', 3);
+    await openProperties(t);
+    const properties = page.getByRole('dialog', { name: /^Layer properties/ });
+    await t.click('Adjust', 'menu', properties.getByRole('button', { name: 'Adjust', exact: true }));
+    await t.click('Hue/Saturation', 'tap', properties.getByRole('button', { name: 'Hue/Saturation' }));
+    await t.dragBy('Hue', 'drag', properties.getByRole('slider', { name: 'Hue' }), 40, 0);
+    await settled();
+    await expect.poll(async () => (await activeLayer()).name).toBe('Hue/Saturation');
     results.push(t.finish());
     await rest();
   }

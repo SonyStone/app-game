@@ -8,8 +8,8 @@ import { swatchPanelParts } from './swatchPanelParts';
  * the pen's side button, the right mouse button or a key calls it to where the pen is. Every workspace has the same
  * one, kept apart from their boards: the hand learns one menu.
  *
- * As made here it holds what a drawing with nothing else on the screen needs: a row of small commands, eight tiles
- * around a gap where the pen stands, and the brush's sliders under them.
+ * As made here it holds what a drawing with nothing else on the screen needs: the active layer's blend mode and opacity
+ * and a row of small commands, eight tiles around a gap where the pen stands, and the brush's sliders under them.
  */
 export const penMenuPanels: readonly Panel[] = [
   {
@@ -18,23 +18,25 @@ export const penMenuPanels: readonly Panel[] = [
     floating: true,
     pen: true,
     parts: [
-      part('file', 'action:file', 0, 0),
-      part('brush-settings', 'action:brush-editor', 1, 0),
-      part('fill', 'action:fill', 2, 0),
-      part('clear', 'color:clear', 3, 0),
-      part('new-layer', 'layer:add', 4, 0),
-      part('zen', 'action:zen', 5, 0),
-      part('undo', 'action:undo', 0, 1, 2, 2),
-      part('brushes', 'action:brushes', 2, 1, 2, 2),
-      part('color', 'color:swatch', 4, 1, 2, 2),
-      part('eraser', 'action:eraser', 0, 3, 2, 2),
-      part('layers', 'layers:opener', 4, 3, 2, 2),
-      part('lasso', 'action:lasso', 0, 5, 2, 2),
-      part('transform', 'action:transform', 2, 5, 2, 2),
-      part('redo', 'action:redo', 4, 5, 2, 2),
-      part('size', 'value:size', 0, 7, 6),
-      part('opacity', 'value:opacity', 0, 8, 6),
-      part('smoothing', 'value:brush:smoothing', 0, 9, 6)
+      part('blend', 'layers:blend', 0, 0, 3),
+      part('layer-opacity', 'value:layer-opacity', 3, 0, 3),
+      part('file', 'action:file', 0, 1),
+      part('brush-settings', 'action:brush-editor', 1, 1),
+      part('fill', 'action:fill', 2, 1),
+      part('clear', 'color:clear', 3, 1),
+      part('new-layer', 'layer:add', 4, 1),
+      part('zen', 'action:zen', 5, 1),
+      part('undo', 'action:undo', 0, 2, 2, 2),
+      part('brushes', 'action:brushes', 2, 2, 2, 2),
+      part('color', 'color:swatch', 4, 2, 2, 2),
+      part('eraser', 'action:eraser', 0, 4, 2, 2),
+      part('layers', 'layers:opener', 4, 4, 2, 2),
+      part('lasso', 'action:lasso', 0, 6, 2, 2),
+      part('transform', 'action:transform', 2, 6, 2, 2),
+      part('redo', 'action:redo', 4, 6, 2, 2),
+      part('size', 'value:size', 0, 8, 6),
+      part('opacity', 'value:opacity', 0, 9, 6),
+      part('smoothing', 'value:brush:smoothing', 0, 10, 6)
     ]
   },
   {

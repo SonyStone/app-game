@@ -480,7 +480,12 @@ it('moves the selected part with the selection, fading across a feathered edge, 
 
 it('stamps the pixels where they are and goes on with a copy for a layer of its own', async () => {
   const blue = [0, 0, 255, 255];
-  const { run, floating } = setup(square(10, 20, 4, 6, blue), emptySelection, { blend: 'multiply', opacity: 0.5 });
+  const effects: NonNullable<Layer['effects']> = [];
+  const { run, floating } = setup(square(10, 20, 4, 6, blue), emptySelection, {
+    blend: 'multiply',
+    opacity: 0.5,
+    effects
+  });
   await run({ phase: 'begin' });
 
   // Stamped in place, the layer keeps its pixels and nothing is committed.
@@ -489,7 +494,7 @@ it('stamps the pixels where they are and goes on with a copy for a layer of its 
 
   await run({ phase: 'update', interpolation: 'smooth', matrix: [1, 0, 100, 0, 1, 0, 0, 0, 1] });
   const first = await run({ phase: 'stamp' });
-  expect(first.layer).toEqual({ id: 'copy-1', name: 'Layer copy', visible: true, opacity: 0.5, blend: 'multiply' });
+  expect(first.layer).toEqual({ id: 'copy-1', name: 'Layer copy', visible: true, opacity: 0.5, blend: 'multiply', effects });
   expect(first.changes).toEqual([{ layerId: 'copy-1', key: '0,0', before: undefined, after: expect.any(Uint8Array) }]);
   expect(pixel(first, 110, 20)).toEqual(blue);
   expect(pixel(first, 10, 20)[3]).toBe(0);

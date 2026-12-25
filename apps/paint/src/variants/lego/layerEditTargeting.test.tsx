@@ -75,17 +75,22 @@ it('keeps showing the slid opacity of the layer it began on while the selection 
   expect(slider.getAttribute('aria-valuetext')).toBe('100%');
 });
 
-it('ignores a scrub on a folder and writes nothing', () => {
+it('scrubs the opacity of a folder as of a layer', () => {
   const { input, doc, spies, sync } = mountOpacity();
   doc.changeLayer({ type: 'add-group' });
   sync();
-  expect(doc.state().nodes.find((node) => node.id === doc.state().activeId)?.kind).toBe('group');
+  const { activeId, nodes } = doc.state();
+  expect(nodes.find((node) => node.id === activeId)?.kind).toBe('group');
   spies.layerAction.mockClear();
 
   pointer(input, 'pointerdown', 120);
   pointer(input, 'pointermove', 60);
   pointer(input, 'pointerup', 60);
-  expect(spies.layerAction).not.toHaveBeenCalled();
+  expect(spies.layerAction).toHaveBeenCalledExactlyOnceWith({
+    type: 'update',
+    id: activeId,
+    patch: { opacity: expect.any(Number) }
+  });
 });
 
 it('writes a typed opacity to the layer active when it is committed', () => {
@@ -263,6 +268,28 @@ it('applies a picked blend mode to the layer active at the pick', () => {
   expect(spies.layerAction).toHaveBeenCalledExactlyOnceWith({
     type: 'update',
     id: second,
+    patch: { blend: 'multiply' }
+  });
+});
+
+it('offers a folder Pass Through first and blends it as a whole', () => {
+  const { host, doc, spies, select } = mountPart('layers:blend', { columns: 3, rows: 1 });
+  doc.changeLayer({ type: 'add-group' });
+  const { activeId } = doc.state();
+  select(activeId);
+  spies.layerAction.mockClear();
+
+  const trigger = host.querySelector<HTMLButtonElement>('[aria-label="Layer blend mode"]')!;
+  expect(trigger.title).toContain('Pass Through');
+  trigger.click();
+  flush();
+  const options = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')];
+  expect(options[0]!.dataset.item).toBe('pass-through');
+  options.find((option) => option.dataset.item === 'multiply')!.click();
+  flush();
+  expect(spies.layerAction).toHaveBeenCalledExactlyOnceWith({
+    type: 'update',
+    id: activeId,
     patch: { blend: 'multiply' }
   });
 });

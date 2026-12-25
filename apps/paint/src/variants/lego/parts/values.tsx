@@ -5,11 +5,8 @@ import { luminance, type Hsv, type WheelColor } from '../../../features/color';
 import { dispatchPropertyWrite } from '../../../features/operators';
 import {
   colorChannel,
-  describePropertyFacts,
-  layerPropertyDefinitions,
   paintPropertyDefinitions,
   path,
-  propertyDisplay,
   type BoundPropertyPath,
   type PropertyPath,
   type PropertyUiHints,
@@ -36,7 +33,7 @@ export type NumericPropertyPath = PropertyPath<
 
 /**
  * What a numeric value part edits: a typed property path, or a symbolic target the binder resolves again whenever
- * the selection moves, such as the active raster layer's opacity.
+ * the selection moves, such as the active layer's or folder's opacity.
  */
 export type NumericPartTarget = NumericPropertyPath | { readonly layer: 'active'; readonly field: 'opacity' };
 
@@ -52,11 +49,6 @@ export type NumericPartProjection = {
   readonly short?: string;
   /** True when the fill fraction measures from 0 while the slider floor is positive (e.g. brush opacity 1..100%). */
   readonly zeroOrigin?: boolean;
-  /**
-   * The canonical value a symbolic target shows, with its field's static hints, while it resolves to nothing (a folder
-   * on Layer opacity); without one the part is inactive then.
-   */
-  readonly fallback?: number;
 };
 
 /** Pure data entry for a color-channel value part projected over `path.color.value` via `colorChannel`. */
@@ -132,8 +124,7 @@ const plainNumericProjections: readonly NumericPartProjection[] = [
     group: 'layer-props',
     section: 'Layers',
     label: 'Layer opacity',
-    short: 'Layer',
-    fallback: 1
+    short: 'Layer'
   },
   {
     id: 'size',
@@ -479,7 +470,7 @@ function bindNumericProperty(services: LegoServices, spec: NumericPartProjection
 }
 
 /**
- * The source a numeric part reads. A symbolic layer target binds the active raster layer's field anew whenever the
+ * The source a numeric part reads. A symbolic layer target binds the active layer's or folder's field anew whenever the
  * selection moves; an open edit holds its own session, which reads the owners directly (see `PropertyEdit.read`).
  */
 function numericSource(services: LegoServices, spec: NumericPartProjection): () => NumericSource | undefined {
@@ -489,19 +480,11 @@ function numericSource(services: LegoServices, spec: NumericPartProjection): () 
     return () => bound;
   }
 
-  const definition = layerPropertyDefinitions[target.field];
-  const facts = describePropertyFacts(definition).ui;
-  const fallback: NumericSource | undefined = spec.fallback === undefined ? undefined : {
-    read: () => spec.fallback!,
-    available: () => true,
-    ui: () => facts,
-    display: propertyDisplay(definition)
-  };
   // Any document change re-reads the active id; only a new id binds a new handle.
-  const id = createMemo(() => activeRasterId(services));
+  const id = createMemo(() => services.document.state().activeId || undefined);
   return createMemo(() => {
     const current = id();
-    return current ? services.properties.bind(path.layer(current)[target.field]) : fallback;
+    return current ? services.properties.bind(path.layer(current)[target.field]) : undefined;
   });
 }
 
@@ -1035,11 +1018,6 @@ function sameHints(a: PropertyUiHints | undefined, b: PropertyUiHints | undefine
 function snap(value: number, hints: PropertyUiHints | undefined) {
   return hints?.levels?.reduce((best, level) => (Math.abs(level.value - value) < Math.abs(best.value - value) ? level : best))
     .value ?? value;
-}
-
-/** The active raster layer's ID; undefined while a folder is active. */
-function activeRasterId(s: LegoServices) {
-  return s.document.state().layers.find((layer) => layer.id === s.document.state().activeId)?.id;
 }
 
 /** The least length in CSS pixels along which a value shows as a slider. */

@@ -9,7 +9,7 @@ import type { LookSpec } from '../looks';
 
 /**
  * The property a part edits, as data for tools such as `paint:introspect`: a concrete address, or a symbolic target
- * its binder resolves, as `{ layer: 'active', field }` names the field of the active raster layer.
+ * its binder resolves, as `{ layer: 'active', field }` names the field of the active layer or folder.
  */
 export type PartProperty = ConcretePropertyAddress | { readonly layer: 'active'; readonly field: LayerPropertyField };
 

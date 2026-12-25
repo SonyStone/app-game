@@ -1,9 +1,9 @@
 import { TILE_SIZE } from '@app-game/paint-core/brush';
-import type { BlendMode } from '@app-game/paint-core/document';
+import type { GroupBlendMode } from '@app-game/paint-core/document';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createEffect, createSignal, For, Show } from 'solid-js';
 import { SettingsRow, SettingsRows } from '../../shared/ui/SettingsList';
-import { blendModeCatalog } from './blendModeCatalog';
+import { blendModeCatalog, passThroughMode } from './blendModeCatalog';
 import { blendPreview } from './blendPreview';
 import styles from './LayerControls.module.css';
 
@@ -13,27 +13,29 @@ import styles from './LayerControls.module.css';
  * canvas, so that a mode can be chosen by its look rather than its name. The list is a plain Settings list
  * (`SettingsRows`): one row per mode with its circles on the row's tile, the current mode on a pill with its tile
  * ringed in the pill's ink; a host colors it through the list's `--settings-list-*` properties on `blendList`. It
- * closes on a choice, Escape or a press outside, window resize or ancestor scroll; the arrow keys, Home and End move
+ * For a folder it offers Pass Through first. It closes on a choice, Escape or a press outside, window resize or ancestor scroll; the arrow keys, Home and End move
  * through it.
  */
 export function BlendModePicker(props: {
   /** Host classes theme the trigger and top-layer menu without copying their behavior. */
   classes?: Record<string, string>;
   compact?: boolean;
-  mode: BlendMode;
+  mode: GroupBlendMode;
+  /** The mode is a folder's, which can also let its layers through as they are. */
+  folder?: boolean;
   /** Whether the document blends in linear light, which the previews show. */
   linear: boolean;
-  onChange: (mode: BlendMode) => void;
+  onChange: (mode: GroupBlendMode) => void;
 }) {
   const [open, setOpen] = createSignal(false);
   let menu!: HTMLDivElement;
   let trigger!: HTMLButtonElement;
   /** Whether the menu lists every mode rather than the common ones and the current one. */
   const [everything, setEverything] = createSignal(false);
-  const current = () => blendModeCatalog.find((mode) => mode.id === props.mode) ?? blendModeCatalog[0]!;
-  const offered = () =>
-    everything() ? blendModeCatalog : blendModeCatalog.filter((mode) => mode.common || mode.id === props.mode);
-  const choose = (mode: BlendMode) => {
+  const modes = () => (props.folder ? [passThroughMode, ...blendModeCatalog] : blendModeCatalog);
+  const current = () => modes().find((mode) => mode.id === props.mode) ?? blendModeCatalog[0]!;
+  const offered = () => (everything() ? modes() : modes().filter((mode) => mode.common || mode.id === props.mode));
+  const choose = (mode: GroupBlendMode) => {
     setOpen(false);
     trigger.focus();
     if (mode !== props.mode) {
@@ -135,7 +137,7 @@ export function BlendModePicker(props: {
           </SettingsRows>
           <Show when={!everything()}>
             <button type="button" class={styles.blendMore} onClick={() => setEverything(true)}>
-              All {blendModeCatalog.length} modes
+              All {modes().length} modes
             </button>
           </Show>
         </div>
@@ -144,11 +146,11 @@ export function BlendModePicker(props: {
   );
 }
 
-/** One mode's preview, drawn into a canvas again when the document's blending changes. */
-function Preview(props: { mode: BlendMode; linear: boolean }) {
+/** One mode's preview, drawn into a canvas again when the document's blending changes; Pass Through's is Normal's. */
+function Preview(props: { mode: GroupBlendMode; linear: boolean }) {
   let canvas!: HTMLCanvasElement;
   createEffect(
-    () => blendPreview(props.mode, props.linear),
+    () => blendPreview(props.mode === 'pass-through' ? 'normal' : props.mode, props.linear),
     (pixels) => {
       const context = canvas.getContext('2d');
 
@@ -164,6 +166,6 @@ function Preview(props: { mode: BlendMode; linear: boolean }) {
 }
 
 /** The name the picker's button shows for `mode`. */
-export function blendModeLabel(mode: BlendMode) {
-  return blendModeCatalog.find((candidate) => candidate.id === mode)?.label ?? mode;
+export function blendModeLabel(mode: GroupBlendMode) {
+  return [passThroughMode, ...blendModeCatalog].find((candidate) => candidate.id === mode)?.label ?? mode;
 }

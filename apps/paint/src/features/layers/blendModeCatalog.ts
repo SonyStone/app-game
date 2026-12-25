@@ -14,6 +14,16 @@ export type BlendModeEntry = {
   description: string;
 };
 
+/** A folder's own mode, in which it shows its layers as they are; menus offer it before the rest. */
+export const passThroughMode = {
+  id: 'pass-through',
+  label: 'Pass Through',
+  short: 'PT',
+  group: 'Normal',
+  common: true,
+  description: 'Pass Through: the folder shows its layers as they are'
+} as const;
+
 /** Every blend mode in Photoshop's menu order. */
 export const blendModeCatalog: readonly BlendModeEntry[] = [
   {

@@ -184,6 +184,10 @@ type TransformSession = TransformRaster & {
 /** Captures the pixels of the selection, or the whole active layer, and their bounds. */
 async function begin(context: DocumentEditContext): Promise<TransformSession> {
   const layer = editedLayer(context);
+  if (layer.adjustment) {
+    throw new Error('An adjustment has no pixels to move. Choose the layer it recolors.');
+  }
+
   if (!layer.visible) {
     throw new Error('Show the active layer before transforming it.');
   }
@@ -221,7 +225,10 @@ async function begin(context: DocumentEditContext): Promise<TransformSession> {
       opacity: layer.opacity,
       blend: layer.blend,
       ...(layer.fill !== undefined && { fill: layer.fill }),
-      ...(layer.clipping && { clipping: true })
+      ...(layer.clipping && { clipping: true }),
+      ...(layer.clipsApart && { clipsApart: true }),
+      ...(layer.alphaFills && { alphaFills: true }),
+      ...(layer.effects && { effects: layer.effects })
     },
     original: new Map(layer.tiles),
     ...raster,

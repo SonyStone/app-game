@@ -489,7 +489,7 @@ export function createBoardInteraction(options: BoardInteractionOptions) {
     { capture: true }
   );
   // The pen menu goes when the pen that was over it leaves it, as over the drawing it covers what is drawn next. A
-  // pressed pen, as one that drags a slider past its end, and a popup opened from the menu keep it.
+  // pressed pen, as one that drags a slider past its end, and a list or popup opened from the menu keep it.
   let entered = false;
   createEffect(
     () => options.penMenu?.(),
@@ -507,7 +507,7 @@ export function createBoardInteraction(options: BoardInteractionOptions) {
 
       const point = local(e);
       const away = Math.min(...laidOut().filter((entry) => entry.called).map(({ frame }) => distanceTo(point, frame.rect)));
-      const over = e.target instanceof Element && e.target.closest('[data-keeps-panel]');
+      const over = e.target instanceof Element && e.target.closest('[data-keeps-panel], [data-pen-menu]');
       entered ||= away === 0;
 
       if (entered && !over && away > leaveDistance) {

@@ -192,15 +192,16 @@ export const layerParts = [
     icon: 'gradient',
     defaultSpan: { columns: 3, rows: 1 },
     needs: (s, f) => {
-      // A folder shows its layers as they are: it shows Normal here and takes no blend mode.
-      const active = createMemo(() =>
-        s.document.state().layers.find((layer) => layer.id === s.document.state().activeId)
-      );
+      const active = createMemo(() => s.document.state().nodes.find((node) => node.id === s.document.state().activeId));
       const mode = createMemo(() => active()?.blend ?? 'normal');
+      const folder = createMemo(() => active()?.kind === 'group');
       const linear = createMemo(() => s.document.state().linearBlending);
       return {
         get mode() {
           return mode();
+        },
+        get folder() {
+          return folder();
         },
         get linear() {
           return linear();

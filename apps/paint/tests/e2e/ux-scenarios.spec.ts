@@ -75,7 +75,7 @@ test('profiles core artist UX scenarios across Photoshop and Procreate workspace
   console.log('\n' + formatUxSummaryTable(report));
   console.log(`\nUX audit artifacts:\n- JSON: ${jsonPath}\n- Poster: ${htmlPath}\n`);
 
-  expect(report.results.length).toBe(workspaces.length * 25 + zenScenarioCount + 6);
+  expect(report.results.length).toBe(workspaces.length * 26 + zenScenarioCount + 7);
   for (const r of report.results) {
     expect(r.bimanualPenPx, `${r.workspace}:${r.id} bimanual <= single-hand`).toBeLessThanOrEqual(r.roundTripPx + 2);
   }

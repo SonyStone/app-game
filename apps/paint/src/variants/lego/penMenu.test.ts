@@ -20,7 +20,7 @@ it('offers known parts that do not overlap, all but the sliders around the pen',
 });
 
 it('stands the pen in the gap nearest the middle, and in the middle without one', () => {
-  expect(penStand(penMenuBoard.panels[0]!.parts)).toEqual({ x: 3, y: 4 });
+  expect(penStand(penMenuBoard.panels[0]!.parts)).toEqual({ x: 3, y: 5 });
   expect(penStand([part('a', 0, 0, 4, 2)])).toEqual({ x: 2, y: 1 });
   // A notch in the edge is a gap too.
   expect(penStand([part('a', 0, 0, 2, 1), part('b', 0, 1, 1, 1)])).toEqual({ x: 1.5, y: 1.5 });
@@ -30,7 +30,7 @@ it('shows the menu only where it is called, with its gap at the pen and no grip'
   expect(shown(undefined).map(({ panel }) => panel.id)).toEqual(['bar']);
 
   const { frame } = shown({ x: 640, y: 360 }).at(-1)!;
-  expect({ x: frame.origin.x + 3 * pitch, y: frame.origin.y + 4 * pitch }).toEqual({ x: 640, y: 360 });
+  expect({ x: frame.origin.x + 3 * pitch, y: frame.origin.y + 5 * pitch }).toEqual({ x: 640, y: 360 });
   expect(frame.grip).toBeUndefined();
 
   const corner = shown({ x: 1279, y: 719 }).at(-1)!.frame.rect;

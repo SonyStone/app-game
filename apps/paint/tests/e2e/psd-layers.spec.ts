@@ -130,6 +130,36 @@ test('layer effects show as Photoshop draws them, follow a new stroke, and stay 
   await paint.assertNoUnexpectedErrors();
 });
 
+test('a copy stamped while transforming has the effects of the layer it came from', async ({ paint }, testInfo) => {
+  const { page } = paint;
+  const file = await styledDocument();
+  await paint.goto('worker');
+  await open(paint, { name: 'styled.psd', mimeType: 'image/vnd.adobe.photoshop', buffer: Buffer.from(file) });
+  await page.locator('[data-layer-tile]').filter({ hasText: 'Styled' }).first().click();
+  await page.keyboard.press('ControlOrMeta+t');
+  const box = page.getByLabel('Transform box');
+  await expect(box).toBeVisible();
+  const bar = page.getByRole('toolbar', { name: 'Transform actions' });
+  await bar.getByRole('button', { name: 'Stamp a copy' }).click();
+  const body = (await box.locator('polygon').boundingBox())!;
+  const from = { x: body.x + body.width / 2, y: body.y + body.height / 2 };
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + body.width, from.y, { steps: 8 });
+  await page.mouse.up();
+  await bar.getByRole('button', { name: 'Done', exact: true }).click();
+  await paint.waitSettled();
+  await page.screenshot({ path: testInfo.outputPath('stamped.png') });
+
+  const stamped = await exportPsd(paint);
+  const { nodes } = await readPsdLayers(stamped);
+  expect(nodes.map(({ name }) => name)).toEqual(['Paper', 'Styled', 'Styled copy']);
+  expect(nodes[2]!.drawnEffects).toEqual(nodes[1]!.drawnEffects);
+  expect(nodes[2]!.drawnEffects).toHaveLength(2);
+  expect(share(await layersOf(stamped), await pictureOf(stamped))).toBeLessThan(0.01);
+  await paint.assertNoUnexpectedErrors();
+});
+
 /** A white canvas with a round layer that has a shadow and an outline, on tile borders. */
 async function styledDocument() {
   const width = 600;

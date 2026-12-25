@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { BlendMode } from '@app-game/paint-core/document';
+import type { GroupBlendMode } from '@app-game/paint-core/document';
 import { render } from '@solidjs/web';
 import { createSignal, flush } from 'solid-js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -22,7 +22,7 @@ afterEach(() => {
 });
 
 it('lists the modes as Settings rows, the current one selected, and chooses one by pen, keys and a press', () => {
-  const [mode, setMode] = createSignal<BlendMode>('multiply');
+  const [mode, setMode] = createSignal<GroupBlendMode>('multiply');
   const change = vi.fn(setMode);
   const host = document.createElement('div');
   document.body.append(host);
