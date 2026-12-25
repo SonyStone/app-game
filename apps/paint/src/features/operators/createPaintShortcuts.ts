@@ -162,18 +162,7 @@ export const paintKeymap: readonly ShortcutBinding[] = [
   { match: ({ plain, event, key }) => plain && !event.repeat && key === 'c', operator: 'color.setClear', lends: true },
   { match: ({ event }) => event.key === 'Escape', operator: 'session.cancel' },
   { match: ({ plain, key }) => plain && key === '[', operator: 'brush.scaleSize', params: { factor: 0.8 } },
-  { match: ({ plain, key }) => plain && key === ']', operator: 'brush.scaleSize', params: { factor: 1.25 } },
-  // As in Photoshop: the brushes before and after, and the lock of transparent pixels.
-  { match: ({ plain, key }) => plain && key === ',', operator: 'brush.step', params: { by: -1 } },
-  { match: ({ plain, key }) => plain && key === '.', operator: 'brush.step', params: { by: 1 } },
-  {
-    match: ({ plain, event, key }) => plain && !event.repeat && key === '/',
-    operator: 'layer.toggleAlphaLock',
-    preventDefault: true,
-    requireEnabled: true
-  },
-  // As in Krita.
-  { match: ({ plain, event, key }) => plain && !event.repeat && key === 'm', operator: 'camera.toggleMirror' }
+  { match: ({ plain, key }) => plain && key === ']', operator: 'brush.scaleSize', params: { factor: 1.25 } }
 ];
 
 /**

@@ -5,7 +5,7 @@ import { brushError, engineError, type PaintError } from '../../shared/errors';
 import type { createBrushTools, PaintTool } from '../brush';
 import {
   createOperatorDispatcher, createOperatorRegistry, createPaintOperators, createPaintShortcuts,
-  type PaintOperatorSession
+  paintKeymap, type PaintOperatorSession, type ShortcutBinding
 } from '../operators';
 import { createPaintProperties } from '../properties';
 import { createToolLoan } from '../tool-loan';
@@ -64,8 +64,15 @@ export function createSessionCommands({ context, stage, guards, setError }: {
     redo: () => operators.dispatch(documentOperations.redo.id, undefined, { source: 'session' })
   };
 
-  /** Installs shortcuts and handles browser and native Back for the calling variant. */
-  function createShortcuts(variant: { closePanel: () => boolean; openMenu?: () => void }) {
+  /**
+   * Installs shortcuts and handles browser and native Back for the calling variant. Its own `keys` come after the shared
+   * ones.
+   */
+  function createShortcuts(variant: {
+    closePanel: () => boolean;
+    openMenu?: () => void;
+    keys?: readonly ShortcutBinding[];
+  }) {
     const back = () => {
       if (variant.closePanel()) {
         return true;
@@ -76,7 +83,7 @@ export function createSessionCommands({ context, stage, guards, setError }: {
     };
     guards.nativeShell.onBack(back);
     guards.setPageBack(back);
-    createPaintShortcuts({ closePanel: variant.closePanel, operators, borrowTool: loan.borrow });
+    createPaintShortcuts({ closePanel: variant.closePanel, operators, borrowTool: loan.borrow, keymap: [...paintKeymap, ...(variant.keys ?? [])] });
   }
 }
 

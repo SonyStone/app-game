@@ -39,6 +39,7 @@ import {
   type SemanticTree
 } from './debug/semanticTree';
 import { FileApplicationControls, type FileCommandSet } from './FileMenu';
+import { legoKeymap } from './legoKeymap';
 import { createFaceBoard, FaceBoardContext } from './GpuFace';
 import { cellGap, createGrid, GridContext, plateRadius, referenceCell } from './grid';
 import { createKits } from './kits';
@@ -355,7 +356,8 @@ export function LegoStudio(
     // A Back with nothing to close brings the board back from Zen mode, and else opens Parts & Options, which leads to
     // Edit layout: the way in on an empty board.
     openMenu: () => send(latestUi().zen ? { type: 'toggleZen' } : { type: 'openCatalog', target: 'interface' }),
-    closePanel
+    closePanel,
+    keys: legoKeymap
   });
 
   // A press anywhere but in the popup or on the control that opened it closes the popup; the press goes on to draw or to
