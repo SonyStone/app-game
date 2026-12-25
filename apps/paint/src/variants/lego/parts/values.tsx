@@ -15,6 +15,7 @@ import {
 import { geometricFraction, geometricValue } from '../../../shared/sliderScale';
 import { pressHandlers, type Press } from '../../../shared/ui/pressHandlers';
 import { ScrubNumber } from '../../../shared/ui/ScrubNumber';
+import { offerStrokeValue, type StrokeValue } from '../../../shared/ui/strokeValues';
 import { useGrid, type createGrid } from '../grid';
 import type { LegoServices } from '../LegoServices';
 import styles from '../LegoStudio.module.css';
@@ -569,6 +570,9 @@ function bindColorChannel(services: LegoServices, spec: ColorChannelProjection):
   };
 }
 
+/** The CSS pixels a stroke takes at least from one end of a value to the other, however short its part is. */
+const shortestStroke = 160;
+
 /** The LEGO look translates cells into the controlled input's orientation and captions. */
 function ValuePart(props: ValueBinding) {
   const grid = useGrid();
@@ -602,9 +606,45 @@ function ValuePart(props: ValueBinding) {
       : undefined
   );
   const tag = createNameTag();
+  /** The value under a stroke of the pen menu, which slides it from where it is by the part's own length. */
+  const strokeValue: StrokeValue = (() => {
+    let start: number | undefined;
+    const settle = (how: () => void) => {
+      if (start !== undefined) {
+        start = undefined;
+        how();
+      }
+    };
+    // The menu may go while the button is still held; an open edit must not outlive the part.
+    onSettled(() => () => settle(props.onCancel));
+
+    return {
+      vertical,
+      begin() {
+        if (!props.active) {
+          return false;
+        }
+
+        start = props.fraction;
+        props.onStart();
+        return true;
+      },
+      move({ x, y }) {
+        if (start !== undefined) {
+          const along = vertical() ? -y / Math.max(1, height()) : x / Math.max(shortestStroke, width());
+          props.onInput(Math.max(0, Math.min(1, start + along)));
+        }
+      },
+      end: () => settle(props.onCommit),
+      cancel: () => settle(props.onCancel)
+    };
+  })();
   return (
     <div
-      ref={setElement}
+      ref={(part) => {
+        setElement(part);
+        offerStrokeValue(part, strokeValue);
+      }}
       class={styles.valueState}
       aria-disabled={props.active ? 'false' : 'true'}
       data-inactive={!props.active ? '' : undefined}

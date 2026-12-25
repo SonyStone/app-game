@@ -60,6 +60,72 @@ test('a drag with the right button chooses in one stroke', async ({ paint }) => 
   await expect.poll(() => page.evaluate(() => window.__paintDebug!.getState().tool)).toBe('eraser');
 });
 
+test('a drag with the right button slides a value, and gives it back when it goes elsewhere', async ({ paint }) => {
+  await paint.goto();
+  const { page } = paint;
+  const menu = page.locator('[data-pen-menu]');
+  const state = () => page.evaluate(() => window.__paintDebug!.getState());
+  const call = async () => {
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down({ button: 'right' });
+    await expect(menu).toBeVisible();
+  };
+  const middle = async (part: string) => {
+    const box = (await menu.locator(`[data-part="pen-${part}"]`).boundingBox())!;
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  };
+  const { size, opacity } = (await state()).brush;
+
+  await call();
+  const track = await middle('size');
+  await page.mouse.move(track.x, track.y, { steps: 6 });
+  await page.mouse.move(track.x + 50, track.y + 4, { steps: 5 });
+  await expect.poll(async () => (await state()).brush.size).toBeGreaterThan(size);
+  await page.mouse.up({ button: 'right' });
+  await expect(menu).toHaveCount(0);
+  const chosen = (await state()).brush.size;
+  expect(chosen).toBeGreaterThan(size);
+
+  // Across the sliders to the last one: only that one moves, and leaving it for a tile puts it back.
+  await call();
+  const smoothing = await middle('smoothing');
+  await page.mouse.move(smoothing.x - 30, smoothing.y, { steps: 12 });
+  await page.mouse.move(smoothing.x + 20, smoothing.y, { steps: 5 });
+  const eraser = await middle('eraser');
+  await page.mouse.move(eraser.x, eraser.y, { steps: 10 });
+  await page.mouse.up({ button: 'right' });
+  await expect.poll(async () => (await state()).tool).toBe('eraser');
+  await page.keyboard.press('b');
+  await expect.poll(async () => (await state()).brush.size).toBe(chosen);
+  expect((await state()).brush.opacity).toBe(opacity);
+
+  // Escape puts the menu away with the value as it was, although the button is still held.
+  await call();
+  await page.mouse.move(track.x, track.y, { steps: 6 });
+  await page.mouse.move(track.x - 50, track.y, { steps: 5 });
+  await expect.poll(async () => (await state()).brush.size).toBeLessThan(chosen);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await page.mouse.up({ button: 'right' });
+  await expect.poll(async () => (await state()).brush.size).toBe(chosen);
+
+  // The layer's opacity is an edit of the drawing: one stroke, one step of undo.
+  await page.mouse.move(400, 300);
+  await page.mouse.down();
+  await page.mouse.move(460, 320, { steps: 4 });
+  await page.mouse.up();
+  await call();
+  const layer = await middle('layer-opacity');
+  await page.mouse.move(layer.x + 20, layer.y, { steps: 6 });
+  await page.mouse.move(layer.x - 40, layer.y, { steps: 6 });
+  await page.mouse.up({ button: 'right' });
+  const layerOpacity = async () => (await state()).layers[0]!.opacity;
+  await expect.poll(layerOpacity).toBeLessThan(1);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(layerOpacity).toBe(1);
+});
+
 test('Zen mode hides the board, works from the pen menu, and gives the board back', async ({ paint }) => {
   await paint.goto();
   const { page } = paint;
