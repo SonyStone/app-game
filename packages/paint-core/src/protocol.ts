@@ -377,7 +377,8 @@ export type PaintEvent =
   | ObserverEvent
   | { type: 'checkpointed'; tools?: RendererToolState; historySource?: HistorySource }
   /** The selection changed, or a selection command finished; `selection` summarizes it, see `SelectionSummary`. */
-  | { type: 'selection'; selection: SelectionSummary; hasClipboard: boolean }
+  /** `source` is the layer whose pixels were last copied into a layer of their own, the sheet the pieces come from. */
+  | { type: 'selection'; selection: SelectionSummary; hasClipboard: boolean; source?: string }
   | { type: 'disposed' }
   /**
    * The drawing's storage belongs to another engine, such as Paint in another tab: `busy` when this engine could not

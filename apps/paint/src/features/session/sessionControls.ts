@@ -203,7 +203,7 @@ export function canvasControls(
       navigate: (next: Parameters<typeof camera.navigate>[0]) =>
         operators.dispatch('camera.navigate', next, { source: 'session' })
     },
-    selection: sessionView(selection, 'summary', 'selected', 'busy', 'isBusy', 'drawing', 'hasClipboard', 'tool', 'mode', 'wand'),
+    selection: sessionView(selection, 'summary', 'selected', 'busy', 'isBusy', 'drawing', 'hasClipboard', 'source', 'tool', 'mode', 'wand'),
     selectionGuard: sessionView(selectionGuard, 'notice', 'dismiss'),
     transform: sessionView(transform, 'active', 'bounds', 'box', 'settings'),
     /** The local undo tool's settings and session; see `createLocalUndo`. */

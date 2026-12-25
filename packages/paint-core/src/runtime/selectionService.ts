@@ -59,7 +59,8 @@ export function changeSelection(runtime: Pick<RuntimeState, 'emit' | 'frame' | '
   const selectionState = runtime.selection;
   selectionState.selection = next;
   runtime.frame.renderer?.setSelection(selectionState.selection, selectionState.selectionAnimate);
-  post({ type: 'selection', selection: summarizeSelection(selectionState.selection), hasClipboard: !!selectionState.clipboard });
+  post({ type: 'selection', selection: summarizeSelection(selectionState.selection), hasClipboard: !!selectionState.clipboard,
+    ...(selectionState.copiedFrom === undefined ? {} : { source: selectionState.copiedFrom }) });
   runtime.emit({ frameDirty: true });
 }
 
@@ -143,6 +144,11 @@ async function editPixels(runtime: SelectionEditRuntime, command: Command<'selec
     if (command.action === 'cut') {
       selectionState.clipboard = selected;
     }
+
+    if (command.action === 'copy-layer' && changes.length) {
+      selectionState.copiedFrom = target.id;
+    }
+
     next =
       command.action === 'cut' || command.action === 'delete'
         ? emptySelection

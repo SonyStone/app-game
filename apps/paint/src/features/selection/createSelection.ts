@@ -50,6 +50,7 @@ export function createSelection(options: {
     summary: SelectionSummary;
     pending: 'outline' | 'pixels' | undefined;
     hasClipboard: boolean;
+    source: string | undefined;
     tool: SelectionTool;
     mode: SelectionMode;
     wand: WandSettings;
@@ -59,6 +60,7 @@ export function createSelection(options: {
     summary: emptySummary,
     pending: undefined,
     hasClipboard: false,
+    source: undefined,
     tool: 'lasso',
     mode: 'replace',
     wand: { tolerance: 32, contiguous: true, source: 'layer', antialias: true },
@@ -88,6 +90,8 @@ export function createSelection(options: {
     drawing: () => view.read((s) => s.drawing),
     /** The engine holds copied pixels that Paste can insert. */
     hasClipboard: () => view.read((s) => s.hasClipboard),
+    /** Id of the layer pieces were last copied from into layers of their own; it may be gone by now. */
+    source: () => view.read((s) => s.source),
     /** The tool that the next press uses. */
     tool: () => view.read((s) => s.tool),
     setTool(next: SelectionTool) {
@@ -260,6 +264,7 @@ export function createSelection(options: {
       view.transact((s) => {
         s.summary = event.selection;
         s.hasClipboard = event.hasClipboard;
+        s.source = event.source;
         if (s.pending !== 'pixels') {
           s.pending = undefined;
         }

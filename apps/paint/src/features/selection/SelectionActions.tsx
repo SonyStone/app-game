@@ -18,7 +18,8 @@ import { maxFeatherRadius } from './selectionEdit';
  * selection tool (lasso, polygon, rectangle, ellipse, magic wand) and how a new selection combines (new, add, subtract,
  * intersect), each showing the current choice; Edit (copy, cut, paste, move to a new layer, fill with the color) and
  * Modify (invert, feather by a dragged radius, select all). The fill and gradient tools, which work only inside a
- * selection, transform, copy to a new layer, delete and deselect stay directly on the bar. Without a selection, a hint at the top of the
+ * selection, transform, copy to a new layer, delete and deselect stay directly on the bar. Once pieces were copied into
+ * layers of their own, the bar can also delete the layer they came from. Without a selection, a hint at the top of the
  * canvas with the tool and mode menus, Select All and Paste. The magic wand's settings show in a row below. Keyboard
  * shortcuts run the same commands.
  */
@@ -35,6 +36,8 @@ export function SelectionActions(props: {
   busy: boolean;
   /** Copied pixels are available to paste. */
   hasClipboard: boolean;
+  /** The layer pieces were copied from into layers of their own, while it is there: the sheet a collage is cut from. */
+  source?: { name: string; onDelete: () => void };
   onAction: (action: SelectionAction) => void;
   onTransform: () => void;
   onDeselect: () => void;
@@ -75,6 +78,20 @@ export function SelectionActions(props: {
     >
       <SketchIcon name="paste" size={20} />
     </button>
+  );
+  const dropSource = () => (
+    <Show when={props.source}>
+      {(source) => (
+        <button
+          aria-label="Delete source layer"
+          title={`Delete “${source().name}”, the layer the pieces came from`}
+          disabled={unavailable()}
+          onClick={() => source().onDelete()}
+        >
+          <SketchIcon name="dropLayer" size={20} />
+        </button>
+      )}
+    </Show>
   );
   // How the next selection is drawn and how it combines, chosen from their menus.
   const choices = () => (
@@ -163,6 +180,7 @@ export function SelectionActions(props: {
               {toolOptions()}
             </Show>
             <Show when={props.hasClipboard}>{paste()}</Show>
+            <Show when={props.tool === 'lasso'}>{dropSource()}</Show>
           </FloatingBar>
         }
       >
@@ -205,6 +223,7 @@ export function SelectionActions(props: {
           >
             <SketchIcon name="newLayer" size={20} />
           </button>
+          {dropSource()}
           <button
             aria-label="Delete"
             title="Delete selected pixels · Del"

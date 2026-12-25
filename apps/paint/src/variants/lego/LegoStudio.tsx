@@ -292,6 +292,14 @@ export function LegoStudio(
       keepPopup: () => send({ type: 'keepPopup' })
     }
   );
+  /** The layer pieces were copied from, for the selection bar, while deleting it leaves something. */
+  const cutoutSource = createMemo(() => {
+    const id = session.canvas.selection.source();
+    const layer = session.document.engine.state().layers.find((layer) => layer.id === id);
+    return layer && services.operators.canRun('layer.delete', { id })
+      ? { name: layer.name, onDelete: () => void services.operators.dispatch('layer.delete', { id }, { source: 'session' }) }
+      : undefined;
+  });
   /** The pen menu on the side button, the right mouse button, Q and Zen mode's own button. */
   const sideButton = createSideButtonMenu({
     surface: session.host.stage,
@@ -502,6 +510,7 @@ export function LegoStudio(
                   disabled={!session.document.ready() || session.canvas.selection.drawing()}
                   busy={session.canvas.selection.busy()}
                   hasClipboard={session.canvas.selection.hasClipboard()}
+                  source={cutoutSource()}
                   onAction={(action) =>
                     void session.commands.operators.dispatch(
                       documentOperations.selectionPixels.id,

@@ -102,6 +102,7 @@ const paths = {
   cut: 'M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm0 12a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM8.5 7.5 20 19M8.5 16.5 20 5',
   paste: 'M9 3h6v3H9ZM7 4.5H5V21h14V4.5h-2M9 12h6M9 16h4',
   newLayer: 'm12 3 10 5-10 5L2 8Zm-10 9 10 5 4-2M19 15v6M16 18h6',
+  dropLayer: 'm12 3 10 5-10 5L2 8Zm-10 9 10 5 4-2M16 18h6',
   flipVertical: 'M2 12h20M5 3v6l7-6H5Zm0 18v-6l7 6H5Zm14-18v6l-7-6h7Zm0 18v-6l-7 6h7Z',
   proportions: 'M4 9V4h5M20 15v5h-5M4 4l6 6M20 20l-6-6M14 4h6v6M10 20H4v-6',
   pixels: 'M4 4h6v6H4ZM14 4h6v6h-6ZM4 14h6v6H4ZM14 14h6v6h-6Z',

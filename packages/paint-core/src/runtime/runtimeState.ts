@@ -140,6 +140,8 @@ export type SelectionState = {
   clipboard?: SelectionPixels;
   editingSelection: boolean;
   selection: SelectionMask;
+  /** The layer whose pixels `copy-layer` last took. */
+  copiedFrom?: string;
   selectionPreview?: SelectionPreview;
   selectionAnimate: boolean;
   selectionTimer?: Timer;
