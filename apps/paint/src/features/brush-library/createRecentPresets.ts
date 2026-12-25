@@ -1,4 +1,4 @@
-import { createEffect, createSignal, type Accessor } from 'solid-js';
+import { createEffect, createMemo, type Accessor } from 'solid-js';
 import { jsonSetting, settingsKeys, settingsStore } from '../../shared/settings/settingsStore';
 
 /**
@@ -12,16 +12,20 @@ export function createRecentPresets(options: {
   /** Whether a preset still exists; deleted presets are skipped. */
   exists: (id: string) => boolean;
 }) {
-  const [ids, setIds] = createSignal(settingsStore.read(entry));
-
-  createEffect(options.current, (id) => {
-    if (id === undefined) {
-      return;
-    }
-
-    const next = setIds((previous) => [id, ...previous.filter((candidate) => candidate !== id)].slice(0, limit));
-    settingsStore.write(entry, next);
+  // Derived rather than set by an effect, so that a new preset and its place in the list show in the same frame.
+  const ids = createMemo<string[]>((previous = settingsStore.read(entry)) => {
+    const id = options.current();
+    return id === undefined || id === previous[0]
+      ? previous
+      : [id, ...previous.filter((candidate) => candidate !== id)].slice(0, limit);
   });
+  createEffect(
+    ids,
+    (next) => {
+      settingsStore.write(entry, next);
+    },
+    { defer: true }
+  );
 
   return {
     /** Up to `count` existing presets other than the current one, most recently used first. */
