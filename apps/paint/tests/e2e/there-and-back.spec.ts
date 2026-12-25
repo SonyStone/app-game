@@ -85,6 +85,82 @@ test('a tap beside the box applies the transform; one by a handle or a drag does
   expect(await page.evaluate(() => window.__paintDebug!.getDocumentHash())).not.toBe(before);
 });
 
+test('fingers, handles and bent boxes do not apply a transform by accident', async ({ paint }) => {
+  await paint.goto();
+  const { page } = paint;
+  const bar = page.getByRole('toolbar', { name: 'Transform actions' });
+  const done = bar.getByRole('button', { name: 'Done', exact: true });
+  const zoom = () => page.evaluate(() => window.__paintDebug!.getState().camera.zoom);
+  await drag(page, { x: 500, y: 340 }, { x: 620, y: 380 });
+  await paint.waitSettled({ persisted: false });
+  await page.keyboard.press('ControlOrMeta+t');
+  await expect(done).toBeVisible();
+
+  // Two fingers on the box move the view and leave the box as it was; a finger beside it only touches.
+  const box = () => page.evaluate(() => document.querySelector('[aria-label="Transform box"] polygon')!.getAttribute('points'));
+  const before = await box();
+  await twist(page, { degrees: 0, scale: 1.4 });
+  await expect.poll(zoom).toBeGreaterThan(1.2);
+  await expect(done).toBeVisible();
+  const client = await page.context().newCDPSession(page);
+  await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 330, y: 560 }] });
+  await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(done).toBeVisible();
+  await page.evaluate(() => window.__paintDebug!.dispatch('camera.reset'));
+  await expect.poll(box).toBe(before);
+
+  // A corner dragged far out is let go beside where the box was, and so is a bent box.
+  const corner = (await page.getByLabel('Scale handle').first().boundingBox())!;
+  await drag(page, { x: corner.x + 7, y: corner.y + 7 }, { x: corner.x - 90, y: corner.y - 60 });
+  await expect(done).toBeVisible();
+  for (const name of ['Distort', 'Warp']) {
+    await bar.getByRole('button', { name, exact: true }).click();
+    const handles = page.getByLabel(name === 'Warp' ? 'Warp point' : 'Scale handle');
+    const point = (await handles.last().boundingBox())!;
+    await drag(page, { x: point.x + point.width / 2, y: point.y + point.height / 2 }, { x: point.x + 50, y: point.y + 40 });
+    // Beside a handle, where a press has just missed it.
+    const moved = (await handles.last().boundingBox())!;
+    await page.mouse.click(moved.x + moved.width + 12, moved.y + moved.height + 12);
+    await expect(done).toBeVisible();
+  }
+
+  await page.mouse.click(120, 620);
+  await expect(done).toBeHidden();
+  await paint.waitSettled({ persisted: false });
+  await paint.assertNoUnexpectedErrors();
+});
+
+test('a deleted brush is not one to go back to', async ({ paint }) => {
+  await paint.goto();
+  const { page } = paint;
+  const brush = () => page.evaluate(() => window.__paintDebug!.getState().brush.id);
+  const dispatch = (id: string, params?: unknown) =>
+    page.evaluate(([id, params]) => window.__paintDebug!.dispatch(id as string, params), [id, params] as const);
+  await dispatch('brush.usePreset', { id: 'builtin:airbrush' });
+  await dispatch('brush.usePreset', { id: 'builtin:hard-ink' });
+  await dispatch('brush.managePreset', { action: 'save-as', name: 'Mine' });
+  await expect.poll(brush).not.toMatch(/^builtin:/);
+  const own = await brush();
+  await dispatch('brush.usePreset', { id: 'builtin:soft-round' });
+  await dispatch('brush.managePreset', { action: 'delete', id: own });
+  await page.keyboard.press('Backquote');
+  await expect.poll(brush).toBe('builtin:hard-ink');
+  await page.keyboard.press('Shift+Backquote');
+  await expect.poll(brush).toBe('builtin:airbrush');
+
+  await page.mouse.click(at.x, at.y, { button: 'right' });
+  await expect(page.locator('[data-part="pen-last-brush"]').getByRole('button')).toHaveAccessibleName(/Hard ink/);
+  // Nothing painted yet: there is no color to go back to, and the key says so instead of failing.
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => localStorage.removeItem('paint:prefs.recentColors'));
+  await page.reload();
+  await paint.waitSettled({ persisted: false });
+  const color = await page.evaluate(() => window.__paintDebug!.getState().brush.color);
+  await page.keyboard.press('Shift+X');
+  expect(await page.evaluate(() => window.__paintDebug!.getState().brush.color)).toBe(color);
+  await paint.assertNoUnexpectedErrors();
+});
+
 test('a long list of layers opens at the active one and follows a layer chosen by its paint', async ({ paint }) => {
   await paint.goto();
   const { page } = paint;

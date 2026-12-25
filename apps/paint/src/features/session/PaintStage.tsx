@@ -165,6 +165,7 @@ export function StageOverlays(props: {
             onReset={() => dispatch('transform.reset')}
             onCancel={() => dispatch('transform.cancel')}
             onDone={() => dispatch('transform.confirm')}
+            onFingers={(presses) => presses.forEach((press) => pressDrawing(session.host.canvas(), press))}
           />
         )}
       </Show>
@@ -260,5 +261,15 @@ export function StageHint(props: { role?: 'status'; children: JSX.Element }) {
     <div class={styles.hint} role={props.role}>
       <p>{props.children}</p>
     </div>
+  );
+}
+
+/** Gives the drawing a finger's press that landed on something over it; the finger's events then go to the drawing. */
+function pressDrawing(canvas: HTMLCanvasElement | undefined, press: PointerEvent) {
+  const { clientX, clientY, pointerId, pointerType, isPrimary, pressure } = press;
+  canvas?.dispatchEvent(
+    new PointerEvent('pointerdown', {
+      clientX, clientY, pointerId, pointerType, isPrimary, pressure, button: 0, buttons: 1, bubbles: true, cancelable: true
+    })
   );
 }

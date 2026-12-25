@@ -27,8 +27,8 @@ import { locateOnWarp, warpCells, warpOutline, warpSide } from './warp';
  * own instead, and its edge handles the two corners of their edge. A warped box shows its 16 control points over a
  * grid of the bent surface instead: drag a point to bend it, a corner to move it with its edges, inside to move it. With the exact values open, a
  * crosshair shows the pivot that turns and sizes go about; dragging it moves the pivot, not the pixels. Without them the
- * middle of the box moves the pixels, as the rest of it does. Pen, mouse and touch all drag; touches
- * elsewhere keep navigating the canvas. A drag follows the pointer over the whole window until it is released. While
+ * middle of the box moves the pixels, as the rest of it does. Pen, mouse and touch all drag; two
+ * fingers, and touches elsewhere, navigate the canvas. A drag follows the pointer over the whole window until it is released. While
  * Alt with a drag inside leaves the pixels where they are and moves a copy of them. While
  * the box is moved, only the pixels show; while any part is dragged, the actions are hidden.
  */
@@ -57,6 +57,11 @@ export function TransformOverlay(props: {
   onReset: () => void;
   onCancel: () => void;
   onDone: () => void;
+  /**
+   * Two fingers came down with the first on the box: they move the view, as anywhere on the drawing. Receives the
+   * presses the drawing has not had, the first finger's from where it is by now.
+   */
+  onFingers?: (presses: readonly PointerEvent[]) => void;
 }) {
   let svg!: SVGSVGElement;
   /** Removes the window listeners of the drag in progress. */
@@ -157,6 +162,7 @@ export function TransformOverlay(props: {
     event.preventDefault();
     event.stopPropagation();
     const id = event.pointerId;
+    let latest = event;
     const start = { box: props.box, at: local(event) };
     if (kind === 'move' && event.altKey) {
       props.onStamp();
@@ -167,6 +173,7 @@ export function TransformOverlay(props: {
         return;
       }
 
+      latest = moved;
       const pointer = local(moved);
       if (kind === 'move') {
         props.onChange(moveBox(start.box, start.at, pointer));
@@ -194,11 +201,29 @@ export function TransformOverlay(props: {
         release?.();
       }
     };
+    const second = (pressed: PointerEvent) => {
+      if (event.pointerType !== 'touch' || pressed.pointerType !== 'touch' || !props.onFingers) {
+        return;
+      }
+
+      release?.();
+      props.onChange(start.box);
+      // A press on the box or its handles would not reach the drawing under them.
+      const covered = pressed.target instanceof Node && svg.contains(pressed.target);
+      if (covered) {
+        pressed.stopPropagation();
+        pressed.preventDefault();
+      }
+
+      props.onFingers(covered ? [latest, pressed] : [latest]);
+    };
+    window.addEventListener('pointerdown', second, { capture: true });
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', end);
     window.addEventListener('pointercancel', end);
     setDragging(kind);
     release = () => {
+      window.removeEventListener('pointerdown', second, { capture: true });
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', end);
       window.removeEventListener('pointercancel', end);
