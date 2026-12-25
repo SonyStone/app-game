@@ -17,6 +17,8 @@ import {
 
 const viewport = { width: 1280, height: 720 };
 const origin = { x: 540, y: 360 };
+/** A place on the drawing beside a transformed box, where a tap applies the transform. */
+const besideBox = { x: 390, y: 340 };
 const workspaces = [
   { id: 'photoshop', label: 'Photoshop-like' },
   { id: 'procreate', label: 'Procreate-like' }
@@ -24,10 +26,12 @@ const workspaces = [
 
 type WorkspaceId = (typeof workspaces)[number]['id'];
 
+// Declared here rather than in the test, so that the runner's own deadline allows for it as well.
+test.describe.configure({ timeout: 360_000 });
+
 test('profiles core artist UX scenarios across Photoshop and Procreate workspaces and builds Flight-Path Posters', async ({
   browser
 }) => {
-  test.setTimeout(360_000);
   const report: UxAuditReport = {
     generatedAt: new Date().toISOString(),
     viewport,
@@ -405,7 +409,8 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
     await t.click('Transform selection', 'tap', page.getByRole('button', { name: 'Transform selection' }));
     await expect(page.getByRole('button', { name: 'Done', exact: true })).toBeVisible();
     await t.canvasGesture([origin, { x: origin.x + 30, y: origin.y - 20 }]);
-    await t.click('Apply transform', 'tap', page.getByRole('button', { name: 'Done', exact: true }));
+    await t.canvasGesture([besideBox, besideBox]);
+    await expect(page.getByRole('button', { name: 'Done', exact: true })).toBeHidden();
     await waitSettled(page);
     results.push(t.finish());
     await page.keyboard.press('Escape');
@@ -672,20 +677,7 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
       par: 6,
       origin
     });
-    if (workspace === 'procreate') {
-      await t.click('File', 'menu', part('file').getByRole('button'));
-    } else {
-      await t.click('Options', 'mode', part('menu').getByRole('button'));
-      await t.click(
-        'File section',
-        'menu',
-        page
-          .getByRole('dialog', { name: 'Parts and Options' })
-          .getByRole('navigation', { name: 'Parts and options' })
-          .getByRole('button', { name: 'File', exact: true })
-      );
-    }
-
+    await t.click('File', 'menu', part('file').getByRole('button'));
     const [chooser] = await Promise.all([
       page.waitForEvent('filechooser', { timeout: 8000 }),
       t.click('Place image', 'tap', page.getByRole('menuitem', { name: /Place image/ }))
@@ -711,25 +703,12 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
     await waitSettled(page);
     await expect.poll(() => page.evaluate(() => window.__paintDebug!.getState().layers.length)).toBe(layersBefore + 3);
 
-    // Delete original source image layer from the layers header
-    if (workspace === 'procreate') {
-      await t.click('Layers (delete source)', 'menu', part('layers').getByRole('button'));
-    }
-    await t.click(
-      'Select source to delete',
-      'tap',
-      page.getByRole('button', { name: `Select layer ${sourceLayerName}`, exact: true })
-    );
-    await t.click('Delete source layer', 'tap', page.getByRole('button', { name: 'Delete layer', exact: true }));
+    // The bar at the pieces knows the picture they came from.
+    await t.click('Delete source layer', 'tap', page.getByRole('button', { name: 'Delete source layer', exact: true }));
     await waitSettled(page);
     await expect
       .poll(() => page.evaluate((name) => window.__paintDebug!.getState().layers.some((l) => l.name === name), sourceLayerName))
       .toBe(false);
-
-    if (workspace === 'procreate') {
-      await page.keyboard.press('Escape');
-    }
-
     results.push(t.finish());
   }
 

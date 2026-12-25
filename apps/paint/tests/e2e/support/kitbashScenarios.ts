@@ -21,11 +21,12 @@ export async function runKitbashScenarios(
     new UxScenarioTracer(page, { id, title, category: 'process', workspace, par, origin, missingCapabilities });
   /** Presses a part of the board, or of the pen menu, which it calls unless it is open. */
   const press = async (t: UxScenarioTracer, label: string, kind: 'tap' | 'menu', id: string) => {
+    const button = part(id).getByRole('button').first();
     if (workspace === 'zen' && (await part(id).count()) === 0) {
-      await t.callPenMenu();
+      await t.strokePenMenu(label, kind === 'menu' ? 'menu' : 'drag', button);
+    } else {
+      await t.click(label, kind, button);
     }
-
-    await t.click(label, kind, part(id).getByRole('button').first());
   };
   const transform = (t: UxScenarioTracer) => press(t, 'Transform', 'tap', workspace === 'photoshop' ? 'move' : 'transform');
   /** Paints from the work point, where Zen mode's menu may still lie: the pen leaves it first. */
@@ -71,14 +72,22 @@ export async function runKitbashScenarios(
     await t.dragBy('Layer opacity', 'drag', await layerPart(t, 'layer-opacity'), -30, 0);
   };
   const chooseBlend = async (t: UxScenarioTracer, mode: string) => {
-    await t.click('Blend modes', 'menu', (await layerPart(t, 'blend')).getByRole('button').first());
+    if (workspace === 'zen') {
+      await press(t, 'Blend modes', 'menu', 'blend');
+    } else {
+      await t.click('Blend modes', 'menu', (await layerPart(t, 'blend')).getByRole('button').first());
+    }
+
+
     await t.click(mode, 'tap', page.getByRole('option', { name: mode }));
   };
   /** Adds a layer where the button is at hand: over the layers, or in the pen menu. */
   const newLayer = async (t: UxScenarioTracer) => {
-    const inMenu = part('new-layer');
-    const button = (await inMenu.count()) ? inMenu.getByRole('button') : page.getByRole('button', { name: 'New layer', exact: true });
-    await t.click('New layer', 'tap', button);
+    if (workspace === 'zen') {
+      await press(t, 'New layer', 'tap', 'new-layer');
+    } else {
+      await t.click('New layer', 'tap', page.getByRole('button', { name: 'New layer', exact: true }));
+    }
   };
   const settled = () => page.evaluate(() => window.__paintDebug!.waitSettled());
   const stroke = (y: number) => [
@@ -164,8 +173,8 @@ export async function runKitbashScenarios(
     const t = scenario('haze-between', 'Paint haze between two planes', 4);
     if (workspace === 'zen') {
       // Over the end of the plane's own stroke, which nothing above it covers.
-      await t.callPenMenu({ x: origin.x + 62, y: origin.y + 26 });
-      await t.click('Layer here', 'tap', page.getByRole('button', { name: `Layer here: ${below.name}`, exact: true }));
+      const plane = { x: origin.x + 62, y: origin.y + 26 };
+      await t.strokePenMenu('Layer here', 'drag', part('layer-here').getByRole('button'), plane);
     } else {
       await openLayers(t);
       await t.click('Plane below', 'tap', page.getByRole('button', { name: `Select layer ${below.name}`, exact: true }));
@@ -198,7 +207,12 @@ export async function runKitbashScenarios(
   // Fit an element into the scene's light.
   {
     const t = scenario('recolor-element', 'Recolor an element, undoably', 3);
-    await t.click('Adjust layer', 'menu', (await layerPart(t, 'adjust')).getByRole('button'));
+    if (workspace === 'zen') {
+      await press(t, 'Adjust layer', 'menu', 'adjust');
+    } else {
+      await t.click('Adjust layer', 'menu', (await layerPart(t, 'adjust')).getByRole('button'));
+    }
+
     const popup = page.getByRole('group', { name: 'Adjust layer' });
     await t.click('Hue/Saturation', 'tap', popup.getByRole('button', { name: 'Hue/Saturation' }));
     await t.dragBy('Hue', 'drag', popup.getByRole('slider', { name: 'Hue' }), 40, 0);
@@ -211,12 +225,13 @@ export async function runKitbashScenarios(
   return results;
 }
 
-/** Drags the open transform a little and applies it. */
+/** Drags the open transform a little and applies it by a tap beside the box. */
 async function placeTransform(page: Page, t: UxScenarioTracer, origin: { x: number; y: number }) {
   const done = page.getByRole('toolbar', { name: 'Transform actions' }).getByRole('button', { name: 'Done', exact: true });
   await expect(done).toBeVisible();
   await t.canvasGesture([origin, { x: origin.x + 30, y: origin.y - 20 }]);
-  await t.click('Apply transform', 'tap', done);
+  const beside = { x: origin.x - 160, y: origin.y - 20 };
+  await t.canvasGesture([beside, beside]);
   await expect(done).toBeHidden();
 }
 

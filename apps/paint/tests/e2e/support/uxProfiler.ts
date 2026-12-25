@@ -198,6 +198,83 @@ export class UxScenarioTracer {
   }
 
   /**
+   * Chooses `part` of the pen menu in one stroke, as a practised hand does: the side button calls the menu to the work
+   * point, or another place of the drawing, and is let go over the part. One step with its travel.
+   */
+  async strokePenMenu(label: string, kind: 'drag' | 'menu', part: Locator, at: UxPoint = this.meta.origin): Promise<void> {
+    this.#canvasReturnDistance += Math.hypot(at.x - this.#cursor.x, at.y - this.#cursor.y);
+    this.#bimanualPenDistance += Math.hypot(at.x - this.#penCursor.x, at.y - this.#penCursor.y);
+    this.#penOnCanvas = true;
+    this.#cursor = { ...at };
+    this.#penCursor = { ...at };
+    await this.page.mouse.move(at.x, at.y);
+    await this.page.mouse.down({ button: 'right' });
+    await part.waitFor();
+    // What the menu shows of the place it was called to may take a moment.
+    await this.page.waitForFunction((button) => !(button as HTMLButtonElement).disabled, await part.elementHandle());
+    const box = await requireBox(part, label);
+    const to = centerOf(box);
+    this.record(label, kind, to, box);
+    await this.page.mouse.move(to.x, to.y, { steps: 5 });
+    await this.page.mouse.up({ button: 'right' });
+  }
+
+  /**
+   * Twists the view under two fingers of the free hand by `degrees` around `at`: a step without travel of the pen.
+   */
+  async twist(label: string, degrees: number, at: UxPoint): Promise<void> {
+    await this.key(label);
+    const client = await this.page.context().newCDPSession(this.page);
+    const fingers = (angle: number) =>
+      [0, Math.PI].map((side, id) => ({
+        id,
+        x: at.x + twistRadiusPx * Math.cos(side + (angle * Math.PI) / 180),
+        y: at.y + twistRadiusPx * Math.sin(side + (angle * Math.PI) / 180)
+      }));
+    await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: fingers(0) });
+    for (let step = 1; step <= 8; step += 1) {
+      await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: fingers((degrees * step) / 8) });
+    }
+
+    await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await client.detach();
+  }
+
+  /** Scrolls the list at `locator` until `row` shows in it, a step for every flick of most of its height. */
+  async scrollTo(label: string, locator: Locator, row: Locator): Promise<void> {
+    const list = await requireBox(locator, label);
+    const away = async () => {
+      const box = await requireBox(row, label);
+      return box.y < list.y ? box.y - list.y : Math.max(0, box.y + box.height - list.y - list.height);
+    };
+    for (let distance = await away(), flicks = 0; Math.abs(distance) > 1; distance = await away(), flicks += 1) {
+      if (flicks === 10) {
+        throw new Error(`${label}: the row does not come into the list.`);
+      }
+
+      const flick = Math.sign(distance) * Math.min(Math.abs(distance) + 4, list.height * 0.8);
+      this.record(label, 'drag', centerOf(list), list, Math.abs(flick));
+      await this.page.mouse.move(centerOf(list).x, centerOf(list).y);
+      await this.page.mouse.wheel(0, flick);
+      const { y } = await requireBox(row, label);
+      const element = await row.elementHandle();
+      // The page scrolls after the wheel; the wheel at an end of the list moves nothing, which the count ends.
+      await this.page.evaluate(
+        ([element, before]) =>
+          new Promise<void>((resolve) => {
+            const until = performance.now() + 500;
+            const look = () =>
+              (element as Element).getBoundingClientRect().y !== before || performance.now() > until
+                ? resolve()
+                : requestAnimationFrame(look);
+            look();
+          }),
+        [element, y] as const
+      );
+    }
+  }
+
+  /**
    * Moves the pen off the open menu at `menu`, which puts it away, and back to the work point: travel without a step.
    */
   async leavePenMenu(menu: Locator): Promise<void> {
@@ -420,6 +497,9 @@ export class UxScenarioTracer {
     return step;
   }
 }
+
+/** Half the distance between the two fingers that twist the view. */
+const twistRadiusPx = 90;
 
 /** How far from its edge the pen has left the menu, in CSS pixels; see `leaveDistance` in LEGO's board interaction. */
 const leaveMenuPx = 44;

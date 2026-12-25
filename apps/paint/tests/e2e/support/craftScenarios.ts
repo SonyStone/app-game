@@ -33,21 +33,26 @@ export async function runCraftScenarios(
   };
   /** Presses a part of the board, or of the pen menu, which it calls unless it is open. */
   const press = async (t: UxScenarioTracer, label: string, kind: 'tap' | 'menu', id: string) => {
+    const button = part(id).getByRole('button').first();
     if (workspace === 'zen' && (await part(id).count()) === 0) {
-      await t.callPenMenu();
+      await t.strokePenMenu(label, kind === 'menu' ? 'menu' : 'drag', button);
+    } else {
+      await t.click(label, kind, button);
     }
-
-    await t.click(label, kind, part(id).getByRole('button').first());
   };
   /** Presses a part of the pen menu, which every workspace has under the side button. */
   const pressMenu = async (t: UxScenarioTracer, label: string, id: string) => {
     const button = menu.locator(`[data-part="pen-${id}"]`).getByRole('button').first();
-    // From a folder of the menu the same press goes back to it.
-    if ((await button.count()) === 0) {
-      await t.callPenMenu();
-    }
+    if ((await menu.count()) > 0) {
+      // From a folder of the menu the same press goes back to it.
+      if ((await button.count()) === 0) {
+        await t.callPenMenu();
+      }
 
-    await t.click(label, 'tap', button);
+      await t.click(label, 'tap', button);
+    } else {
+      await t.strokePenMenu(label, 'drag', button);
+    }
   };
   /** Draws with the pen, which leaves an open menu first. */
   const draw = async (t: UxScenarioTracer, points: UxPoint[]) => {
@@ -57,6 +62,17 @@ export async function runCraftScenarios(
     }
 
     await t.canvasGesture(points);
+    await settled();
+  };
+  /** A stroke that is not part of the scenario measured. */
+  const stroke = async (points: UxPoint[]) => {
+    await page.mouse.move(points[0]!.x, points[0]!.y);
+    await page.mouse.down();
+    for (const { x, y } of points.slice(1)) {
+      await page.mouse.move(x, y, { steps: 4 });
+    }
+
+    await page.mouse.up();
     await settled();
   };
   const line = (y: number) => [
@@ -251,8 +267,68 @@ export async function runCraftScenarios(
     expect(opacity).toBeLessThan(1);
   });
 
+  // What any painting does all day: two colors in turn, the view turned under a stroke, a layer deep in the stack.
+  // The folder of the last loop takes no paint.
+  await dispatch('layer.add');
+  await settled();
+  await scenario(['two-colors', 'Paint with two colors in turn', 'process', 3], async (t) => {
+    const colors = ['#c04030', '#3060b0'];
+    for (const [index, color] of colors.entries()) {
+      await dispatch('color.set', { color });
+      await stroke(line(origin.y - 180 - index * 20));
+    }
+
+    for (const [index, color] of [colors[0]!, colors[1]!, colors[0]!].entries()) {
+      if (workspace === 'photoshop') {
+        await t.key('Last color', 'Shift+X');
+      } else {
+        await pressMenu(t, 'Last color', 'last-color');
+      }
+
+      await expect.poll(async () => (await state()).brush.color).toBe(color);
+      await draw(t, line(origin.y - 140 - index * 10));
+    }
+  });
+
+  await scenario(['turn-view', 'Turn the view for a stroke, and back', 'process', 2], async (t) => {
+    const beside = { x: origin.x, y: origin.y + 120 };
+    const { angle } = (await state()).camera;
+    expect(angle).toBe(0);
+    await t.twist('Turn the view', 32, beside);
+    await settled();
+    expect((await state()).camera.angle).toBeGreaterThan(0.4);
+    await draw(t, line(origin.y - 160));
+    // A hand brings it back about where it was, not exactly.
+    await t.twist('Turn it back', -30, beside);
+    await settled();
+    expect((await state()).camera.angle).toBe(0);
+    await dispatch('camera.reset');
+  });
+
+  await scenario(['deep-layer', 'Find a layer in a stack of 18, and back', 'layers', 4], async (t) => {
+    while ((await state()).layers.length < 18) {
+      await dispatch('layer.add');
+    }
+
+    await settled();
+    const { layers } = await state();
+    const names = layers.map(({ name }) => name);
+    const top = names.at(-1)!;
+    const deep = names[1]!;
+    await dispatch('layer.select', { id: layers.at(-1)!.id });
+    for (const name of [deep, top]) {
+      await openLayers(t);
+      const tile = page.locator('[data-layer-tile]').filter({ has: page.getByRole('button', { name: `Select layer ${name}`, exact: true }) });
+      await t.scrollTo('Scroll the layers', page.getByRole('list', { name: 'Layers' }).last(), tile);
+      await t.click(name, 'tap', tile.getByRole('button', { name: `Select layer ${name}`, exact: true }));
+      await expect.poll(async () => (await activeLayer()).name).toBe(name);
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Escape');
+    }
+  });
+
   return results;
 }
 
 /** How many scenarios {@link runCraftScenarios} measures in each workspace. */
-export const craftScenarioCount = { photoshop: 7, procreate: 7, zen: 7 } as const;
+export const craftScenarioCount = { photoshop: 10, procreate: 10, zen: 10 } as const;

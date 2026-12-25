@@ -43,14 +43,12 @@ export async function runZenScenarios(
   ];
 
   await scenario(['undo', 'Undo last stroke', 'core', 1], async (t) => {
-    await t.callPenMenu();
-    await t.click('Undo', 'tap', button('undo'));
+    await t.strokePenMenu('Undo', 'drag', button('undo'));
     await expect.poll(async () => (await state()).canRedo).toBe(true);
     await page.keyboard.press('ControlOrMeta+Shift+z');
   });
   await scenario(['eraser', 'Switch to Eraser', 'core', 1], async (t) => {
-    await t.callPenMenu();
-    await t.click('Eraser', 'tap', button('eraser'));
+    await t.strokePenMenu('Eraser', 'drag', button('eraser'));
     await expect.poll(async () => (await state()).tool).toBe('eraser');
     await expect(menu).toHaveCount(0);
   });
@@ -68,51 +66,46 @@ export async function runZenScenarios(
   });
   await scenario(['pick-color', 'Pick a new color', 'core', 1], async (t) => {
     const { color } = (await state()).brush;
-    await t.callPenMenu();
-    await t.click('Color', 'menu', button('color'));
+    await t.strokePenMenu('Color', 'menu', button('color'));
     await t.clickAt('Color wheel', 'tap', part('color-disc'), { x: 0.78, y: 0.32 });
     await expect.poll(async () => (await state()).brush.color).not.toBe(color);
   });
   await scenario(['switch-brush', 'Switch brush preset', 'core', 2], async (t) => {
     const { id } = (await state()).brush;
-    await t.callPenMenu();
-    await t.click('Brushes', 'menu', button('brushes'));
+    await t.strokePenMenu('Brushes', 'menu', button('brushes'));
     await t.click('Choose preset', 'tap', page.locator('[role="listbox"] [role="option"][aria-selected="false"]').first());
     await expect.poll(async () => (await state()).brush.id).not.toBe(id);
   });
   await scenario(['brush-settings', 'Open Brush Studio', 'core', 1], async (t) => {
-    await t.callPenMenu();
-    await t.click('Brush settings', 'menu', button('brush-settings'));
+    await t.strokePenMenu('Brush settings', 'menu', button('brush-settings'));
     await expect(page.getByRole('dialog', { name: 'Brush studio' })).toBeVisible();
   });
   await scenario(['new-layer', 'Create a new layer', 'layers', 1], async (t) => {
     const before = (await state()).layers.length;
-    await t.callPenMenu();
-    await t.click('New layer', 'tap', button('new-layer'));
+    await t.strokePenMenu('New layer', 'drag', button('new-layer'));
     await expect.poll(async () => (await state()).layers.length).toBe(before + 1);
     await page.keyboard.press('ControlOrMeta+z');
   });
   await scenario(['add-mask', 'Add a layer mask', 'layers', 2], async (t) => {
-    await t.callPenMenu();
-    await t.click('Add mask', 'tap', button('mask'));
+    await t.strokePenMenu('Add mask', 'drag', button('mask'));
     await expect.poll(async () => (await state()).activeTarget).toBe('mask');
     await page.keyboard.press('ControlOrMeta+z');
   });
   await scenario(['delete-selection', 'Select area & delete pixels', 'selection', 2], async (t) => {
-    await t.callPenMenu();
-    await t.click('Lasso', 'tap', button('lasso'));
+    await t.strokePenMenu('Lasso', 'drag', button('lasso'));
     await t.canvasGesture(square(origin, 40));
     await t.click('Delete', 'tap', page.getByRole('toolbar', { name: 'Selection actions' }).getByRole('button', { name: /^(Delete|Clear)/ }).first());
     await settled();
     await page.keyboard.press('ControlOrMeta+z');
   });
   await scenario(['transform-selection', 'Select area & transform', 'selection', 2], async (t) => {
-    await t.callPenMenu();
-    await t.click('Lasso', 'tap', button('lasso'));
+    await t.strokePenMenu('Lasso', 'drag', button('lasso'));
     await t.canvasGesture(square(origin, 40));
     await t.click('Transform selection', 'tap', page.getByRole('button', { name: 'Transform selection' }));
     await t.canvasGesture([origin, { x: origin.x + 30, y: origin.y - 20 }]);
-    await t.click('Apply transform', 'tap', page.getByRole('button', { name: 'Done', exact: true }));
+    const beside = { x: origin.x - 150, y: origin.y - 20 };
+    await t.canvasGesture([beside, beside]);
+    await expect(page.getByRole('button', { name: 'Done', exact: true })).toBeHidden();
     await settled();
   });
   await scenario(['erase-same-brush', 'Erase with the SAME brush', 'workflow', 1], async (t) => {
@@ -122,12 +115,10 @@ export async function runZenScenarios(
     });
   });
   await scenario(['erase-other-brush', 'Erase with a different brush', 'workflow', 2], async (t) => {
-    await t.callPenMenu();
-    await t.click('Eraser', 'tap', button('eraser'));
+    await t.strokePenMenu('Eraser', 'drag', button('eraser'));
     await t.canvasGesture(stroke(origin.y + 20));
     await settled();
-    await t.callPenMenu();
-    await t.click('Back to brush', 'tap', button('eraser'));
+    await t.strokePenMenu('Back to brush', 'drag', button('eraser'));
   });
   await scenario(['smoothing-temp-slider', 'Smooth one line, off the board', 'workflow', 2], async (t) => {
     await t.callPenMenu();
@@ -140,8 +131,7 @@ export async function runZenScenarios(
     await expect(menu).toHaveCount(0);
   });
   await scenario(['try-10-brushes', 'Try 10 brushes & pick favorites', 'workflow', 12], async (t) => {
-    await t.callPenMenu();
-    await t.click('Brushes', 'menu', button('brushes'));
+    await t.strokePenMenu('Brushes', 'menu', button('brushes'));
     await t.click('Keep open', 'tap', page.getByRole('button', { name: 'Keep open', exact: true }));
     for (let index = 0; index < 10; index += 1) {
       await t.click(`Next brush #${index + 1}`, 'tap', page.getByRole('button', { name: 'Next brush', exact: true }));
@@ -169,8 +159,7 @@ export async function runZenScenarios(
     await expect.poll(async () => (await state()).layers.length).toBe(before + 2);
     await settled();
 
-    await t.callPenMenu();
-    await t.click('Color', 'menu', button('color'));
+    await t.strokePenMenu('Color', 'menu', button('color'));
     await t.clickAt('Pick red', 'tap', part('color-disc'), { x: 0.92, y: 0.5 });
     await t.leavePenMenu(menu);
     await expect(menu).toHaveCount(0);
