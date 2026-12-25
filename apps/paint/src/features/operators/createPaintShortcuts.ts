@@ -252,10 +252,13 @@ function shortcutKey(event: KeyboardEvent) {
   return physicalKeys[event.code] ?? (/^Key[A-Z]$/.test(event.code) ? event.code.slice(3).toLowerCase() : typed);
 }
 
-/** Whether a popover menu is open; environments without popovers have none. */
+/**
+ * Whether a popover menu is open; environments without popovers have none. A popover that only tells something, such as
+ * the name of the value under the pen, is no menu: Escape goes past it.
+ */
 function openMenu() {
   try {
-    return document.querySelector(':popover-open') !== null;
+    return document.querySelector(':popover-open:not([role="status"], [aria-hidden="true"])') !== null;
   } catch {
     return false;
   }

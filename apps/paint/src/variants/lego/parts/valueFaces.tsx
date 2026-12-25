@@ -166,7 +166,7 @@ export const peekHold = 450;
 export function NameTag(props: { anchor: Element; label: string; value: string }) {
   const [tag, setTag] = createSignal<HTMLElement>();
 
-  createEffect(tag, (element) => {
+  createEffect(() => ({ element: tag(), anchor: props.anchor }), ({ element, anchor }) => {
     if (!element) {
       return;
     }
@@ -180,7 +180,7 @@ export function NameTag(props: { anchor: Element; label: string; value: string }
     // `@solid-primitives/raf` is no dependency of the app, and the loop is this one line.
     let frame = 0;
     const follow = () => {
-      placeTag(element, props.anchor);
+      placeTag(element, anchor);
       frame = requestAnimationFrame(follow);
     };
     follow();
