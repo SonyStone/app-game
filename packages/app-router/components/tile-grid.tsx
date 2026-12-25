@@ -52,16 +52,16 @@ export function Tile(props: {
   /** Hue in OKLCH degrees; all tiles share lightness and chroma so any hues sit well together. */
   hue: number;
   /** URL of a monochrome SVG icon, drawn as a mask in the tile's text colour. */
-  icon?: string;
+  icon?: string | undefined;
   /** URLs of preview images, shown instead of the icon; several make the tile live. */
-  images?: string[];
+  images?: string[] | undefined;
   /**
    * The number of pages inside; makes the tile a folder. Its mini tiles show the first four `images`,
    * or the icon and three blank tiles in neighbouring hues.
    */
-  pages?: number;
+  pages?: number | undefined;
   /** Greys the tile out, for archived projects. */
-  muted?: boolean;
+  muted?: boolean | undefined;
   /**
    * Opens the folder in place instead of following the link; called with the tile to morph from. Only
    * for folders; modified clicks still open the folder's address in a new tab.
@@ -150,7 +150,7 @@ export function Tile(props: {
   );
 }
 
-function Glyph(props: { icon?: string }) {
+function Glyph(props: { icon?: string | undefined }) {
   return (
     <div class={styles.face}>
       <Show when={props.icon}>{(icon) => <span class={styles.icon} style={{ '--icon': `url("${icon()}")` }} />}</Show>
@@ -162,7 +162,7 @@ function Glyph(props: { icon?: string }) {
  * A folder's face: square mini tiles, 2×2 or 4×2 in a `wide` folder, previews where there are images; a
  * single image fills the grid.
  */
-function Folder(props: { icon?: string; images?: string[]; wide?: boolean }) {
+function Folder(props: { icon?: string | undefined; images?: string[] | undefined; wide?: boolean }) {
   const capacity = () => (props.wide ? 8 : 4);
   const minis = () =>
     props.images?.length ? props.images.slice(0, capacity()) : Array.from({ length: capacity() }, () => undefined);

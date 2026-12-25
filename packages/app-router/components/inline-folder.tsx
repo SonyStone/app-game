@@ -118,7 +118,7 @@ function pageCount(groups: FolderGroups) {
  * A page's tile: medium with its screenshot when the app has one, small and plain otherwise. A leading
  * `<folder> · ` in the page name is dropped, as the panel title already says it.
  */
-function RouteTile(props: { route: Routes; folderPath: string; folderTitle: string; hue: number; muted?: boolean }) {
+function RouteTile(props: { route: Routes; folderPath: string; folderTitle: string; hue: number; muted?: boolean | undefined }) {
   const path = () => `${props.folderPath}${String(props.route.path)}`;
   const previewOf = useContext(TilePreviews);
   const preview = () => previewOf(path());
