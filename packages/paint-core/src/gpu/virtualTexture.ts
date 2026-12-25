@@ -13,6 +13,10 @@ import { createCameraMotion } from './cameraMotion';
  * Loading is asynchronous and reprioritized per viewport. Resident parents provide coarse fallback.
  * Each canvas target draws through its own `view()`, so targets never cancel each other's loads or recycle each
  * other's visible slots; the non-pinned atlas budget is divided between registered views.
+ *
+ * The atlas is made of banks, one array texture each. It starts with one and adds more, up to `maxPages`, while the
+ * views need more pages to show every layer at the resolution of the screen; past that, layers with many visible pages
+ * share what is left and show at a coarser level.
  */
 export function createVirtualTexture(
   root: TgpuRoot,
@@ -21,21 +25,21 @@ export function createVirtualTexture(
   failure: (error: unknown) => void,
   storage?: OverviewStorage,
   /** Whether magnified pixels blend smoothly rather than show as flat squares; see `fragment`. */
-  smoothPixels: () => boolean = () => true
+  smoothPixels: () => boolean = () => true,
+  /** Most pages the atlas may grow to, 260 KiB each. */
+  maxPages = atlasPages((navigator as { deviceMemory?: number }).deviceMemory)
 ) {
-  const capacity = Math.min(256, root.device.limits.maxTextureArrayLayers);
-  const image = root.createTexture({ size: [PAGE_SIDE, PAGE_SIDE, capacity], format: 'rgba8unorm' }).$usage('sampled');
+  const bankPages = Math.min(256, root.device.limits.maxTextureArrayLayers);
+  const maxBanks = Math.max(1, Math.floor(maxPages / bankPages));
+  const maxLayers = Math.floor((maxBanks * bankPages * 3) / 32);
   const cameraBuffer = root.createBuffer(layout.entries.camera.uniform).$usage('uniform');
   // Each resident descendant adds at most three remainder quads per quadtree level.
-  const instanceCapacity = capacity * (3 * MAX_LEVEL + 1);
+  const instanceCapacity = maxBanks * bankPages * (3 * MAX_LEVEL + 1);
   const instances = root.createBuffer(d.arrayOf(instance, instanceCapacity)).$usage('vertex');
   // writeBuffer copies at call time, so one staging array serves every layer's upload.
   const instanceData = new Float32Array(instanceCapacity * 8);
-  const group = root.createBindGroup(layout, {
-    image: image.createView(d.texture2dArray()),
-    sampler: root.createSampler({ minFilter: 'linear', magFilter: 'linear' }),
-    camera: cameraBuffer
-  });
+  const sampler = root.createSampler({ minFilter: 'linear', magFilter: 'linear' });
+  const banks: ReturnType<typeof createBank>[] = [];
   const pipeline = root.createRenderPipeline({
     attribs: instanceLayout.attrib,
     vertex,
@@ -56,11 +60,12 @@ export function createVirtualTexture(
   let encoding = 0;
   let idleUpload: ReturnType<typeof setTimeout> | undefined;
   let idleWaiters: (() => void)[] | undefined;
-  let free = Array.from({ length: capacity }, (_, i) => i),
-    frame = 0,
+  /** Unused slots; a slot counts through the pages of all banks. */
+  let free: number[] = [];
+  let frame = 0,
     disposed = false;
-  let uploaded = 0,
-    maxPages = 128;
+  let uploaded = 0;
+  addBank();
   const id = (page: VirtualPage) => `${page.layerId}/${page.level}/${page.x},${page.y}`;
   /** Writes a loaded page into the atlas. Only a blocking `prepare` may recycle slots other targets display. */
   const upload = (page: VirtualPage, token: string, pixels: Uint8Array, recycleVisible = false) => {
@@ -71,10 +76,14 @@ export function createVirtualTexture(
     let entry = entries.get(key);
     if (!entry) {
       if (!free.length) {
-        let oldest = [...entries]
-          .filter(([key]) => !pinned.has(key) && (recycleVisible || !demand.inUse(key)))
-          .sort((a, b) => a[1].used - b[1].used)
-          .at(0);
+        let oldest: [string, NonNullable<ReturnType<typeof entries.get>>] | undefined;
+        for (const candidate of entries) {
+          const [key, { used }] = candidate;
+          if ((!oldest || used < oldest[1].used) && !pinned.has(key) && (recycleVisible || !demand.inUse(key))) {
+            oldest = candidate;
+          }
+        }
+
         // A newly built parent can replace one of its visible children atomically.
         // Otherwise a zoom-out covering a full pool could pin every old slot forever.
         oldest ??= [...entries].find(
@@ -107,7 +116,10 @@ export function createVirtualTexture(
       entry = { page, token, slot: free.pop()!, used: frame };
     }
     root.device.queue.writeTexture(
-      { texture: root.unwrap(image), origin: [0, 0, entry.slot] },
+      {
+        texture: root.unwrap(banks[Math.floor(entry.slot / bankPages)]!.image),
+        origin: [0, 0, entry.slot % bankPages]
+      },
       pixels,
       { bytesPerRow: PAGE_SIDE * 4 },
       [PAGE_SIDE, PAGE_SIDE]
@@ -210,19 +222,88 @@ export function createVirtualTexture(
     pages.sync(layers);
     if (coverageLayers !== layers) {
       coverageLayers = layers;
-      const visible = layers.filter((layer) => layer.visible && layer.opacity > 0);
-      coverage =
-        visible.length <= 24
-          ? visible.flatMap((layer) =>
-              pages.overview(layer.id, Math.max(4, Math.floor(capacity / 4 / Math.max(1, visible.length))))
-            )
-          : [];
+      const visible = layers.filter(isShown);
+      // The overviews do not follow the size of the atlas: they are stored, and a grown atlas must find the same ones.
+      const share = Math.max(4, Math.floor(bankPages / 4 / Math.max(1, visible.length)));
+      coverage = streams(layers) ? visible.flatMap((layer) => pages.overview(layer.id, share)) : [];
       pinned = new Set(coverage.map(id));
     }
-    // Reserve the actual pinned coverage, then share the remaining slots among visible layers of every target.
-    const visible = Math.max(1, layers.filter((l) => l.visible && l.opacity > 0).length);
-    maxPages = Math.max(4, Math.floor((capacity - pinned.size) / (visible * Math.max(1, demand.targets))));
   };
+
+  /** Whether the atlas can hold a useful share of every visible layer; otherwise layers are drawn from their tiles. */
+  function streams(layers: readonly Layer[]) {
+    return layers.filter(isShown).length <= maxLayers;
+  }
+
+  /** The visible pages of every visible layer at the resolution of the screen, or coarser past `maxLayerPages`. */
+  function visiblePages(layers: readonly Layer[], camera: Camera, size: ViewSize, scale: number) {
+    return new Map(
+      layers.filter(isShown).map((layer) => [layer.id, pages.visible(layer.id, camera, size, scale, maxLayerPages)])
+    );
+  }
+
+  /** Most pages one layer may show so that `selections` fit what the pinned coverage leaves to one target. */
+  function layerBudget(selections: ReadonlyMap<string, readonly VirtualPage[]>) {
+    const slots = Math.floor((banks.length * bankPages - pinned.size) / Math.max(1, demand.targets));
+    return fairShare([...selections.values()].map(({ length }) => length), slots);
+  }
+
+  /** Forgets the pages of layers that are gone, then adds or drops banks for the pages that all views need now. */
+  function resizeAtlas(layers: readonly Layer[]) {
+    // Another open frame may still read a bank through commands it has not submitted.
+    if (encoding > 1) {
+      return;
+    }
+
+    const present = new Set(layers.map((layer) => layer.id));
+    for (const [key, { page, slot }] of entries) {
+      if (!present.has(page.layerId)) {
+        entries.delete(key);
+        free.push(slot);
+      }
+    }
+
+    let needed = pinned.size;
+    for (const view of views) {
+      needed += view.needed;
+    }
+
+    // Room for the pages around the view, so that panning back and forth does not load them again.
+    const wanted = Math.min(maxBanks, Math.ceil((needed * 1.25) / bankPages));
+    while (banks.length < wanted) {
+      addBank();
+    }
+
+    while (banks.length > Math.max(1, wanted)) {
+      const first = (banks.length - 1) * bankPages;
+      if ([...entries.values()].some(({ slot }) => slot >= first)) {
+        break;
+      }
+
+      banks.pop()!.image.destroy();
+      free = free.filter((slot) => slot < first);
+    }
+  }
+
+  function addBank() {
+    const first = banks.length * bankPages;
+    banks.push(createBank());
+    // Slots are taken from the end: the lower banks fill first, so that the last ones empty and can go.
+    free = [...Array.from({ length: bankPages }, (_, i) => first + bankPages - 1 - i), ...free];
+  }
+
+  function createBank() {
+    const image = root
+      .createTexture({ size: [PAGE_SIDE, PAGE_SIDE, bankPages], format: 'rgba8unorm' })
+      .$usage('sampled');
+    const group = root.createBindGroup(layout, {
+      image: image.createView(d.texture2dArray()),
+      sampler,
+      camera: cameraBuffer
+    });
+    return { image, group };
+  }
+
   /** One target's frame state: its page requests, displayed sources and debug selection. */
   function createView(pageDemand: PageDemand<VirtualPage>) {
     let draws = 0,
@@ -231,6 +312,9 @@ export function createVirtualTexture(
       cursor = 0,
       cameraWritten = false;
     let selected: (VirtualPage & { resident: boolean; fallback: boolean })[] = [];
+    /** What this frame would show at the resolution of the screen, and how much of it each layer may. */
+    let selections = new Map<string, VirtualPage[]>();
+    let budget = 0;
     /** Where a pan or zoom in progress heads, and what this frame planned, for loading ahead in `end`. */
     const motion = createCameraMotion();
     let planned: { layers: Layer[]; camera: Camera; size: ViewSize; scale: number } | undefined;
@@ -253,7 +337,7 @@ export function createVirtualTexture(
 
       let requested = 0;
       for (const layer of planned.layers) {
-        for (const page of pages.visible(layer.id, ahead, planned.size, planned.scale, maxPages)) {
+        for (const page of pages.visible(layer.id, ahead, planned.size, planned.scale, budget)) {
           const key = id(page);
           if (pageDemand.has(key) || entries.get(key)?.token === pages.token(page)) {
             continue;
@@ -274,9 +358,21 @@ export function createVirtualTexture(
       get fallback() {
         return fallback;
       },
+      /** Pages that show every layer of the latest frame at the resolution of the screen. */
+      get needed() {
+        let pages = 0;
+        for (const { length } of selections.values()) {
+          pages += length;
+        }
+
+        return pages;
+      },
       /** Starts this target's frame without disturbing other targets' requests or visible slots. */
-      begin(layers: Layer[]) {
+      begin(layers: Layer[], camera: Camera, size: ViewSize, scale: number) {
         sync(layers);
+        selections = streams(layers) ? visiblePages(layers, camera, size, scale) : new Map();
+        resizeAtlas(layers);
+        budget = layerBudget(selections);
         frame++;
         pageDemand.begin(pinned);
         draws = 0;
@@ -295,7 +391,9 @@ export function createVirtualTexture(
        */
       plan(layer: Layer, camera: Camera, size: ViewSize, scale: number, flush: () => void) {
         planned = { layers: [...(planned?.layers ?? []), layer], camera, size, scale };
-        const visible = pages.visible(layer.id, camera, size, scale, maxPages);
+        const whole = selections.get(layer.id);
+        const visible =
+          whole && whole.length <= budget ? whole : pages.visible(layer.id, camera, size, scale, budget);
         const batch: { source: NonNullable<ReturnType<typeof entries.get>>; region: VirtualPage }[] = [];
         let resident: NonNullable<ReturnType<typeof entries.get>>[] | undefined;
         let covered = true;
@@ -345,28 +443,39 @@ export function createVirtualTexture(
           flush();
           cursor = 0;
         }
+        // One draw per bank, each over its own run of instances.
+        batch.sort((a, b) => a.source.slot - b.source.slot);
+        const runs: { bank: (typeof banks)[number]; first: number; count: number }[] = [];
         batch.forEach(({ source, region }, i) => {
+          const bank = banks[Math.floor(source.slot / bankPages)]!;
+          const run = runs.at(-1);
+          if (run?.bank === bank) {
+            run.count++;
+          } else {
+            runs.push({ bank, first: cursor + i, count: 1 });
+          }
+
           const span = 256 * 2 ** region.level;
           const crop = pageCrop(source.page, region);
           const at = i * 8;
           instanceData[at] = region.x * span - camera.x;
           instanceData[at + 1] = region.y * span - camera.y;
           instanceData[at + 2] = span;
-          instanceData[at + 3] = source.slot;
+          instanceData[at + 3] = source.slot % bankPages;
           instanceData[at + 4] = crop.x;
           instanceData[at + 5] = crop.y;
           instanceData[at + 6] = crop.scale;
           instanceData[at + 7] = 0;
         });
-        const first = cursor,
-          count = batch.length;
-        root.device.queue.writeBuffer(root.unwrap(instances), first * 32, instanceData, 0, count * 8);
-        cursor += count;
+        root.device.queue.writeBuffer(root.unwrap(instances), cursor * 32, instanceData, 0, batch.length * 8);
+        cursor += batch.length;
         draws++;
         return {
           covered,
           draw(pass: GPURenderPassEncoder) {
-            pipeline.with(pass).with(group).with(instanceLayout, instances).draw(6, count, 0, first);
+            for (const { bank, first, count } of runs) {
+              pipeline.with(pass).with(bank.group).with(instanceLayout, instances).draw(6, count, 0, first);
+            }
           }
         };
       },
@@ -392,6 +501,7 @@ export function createVirtualTexture(
     return view;
   }
   return {
+    streams,
     /** Opens a frame's atlas read scope. Close it after submission, with the remaining upload allowance. */
     beginFrame() {
       encoding++;
@@ -418,7 +528,8 @@ export function createVirtualTexture(
     /** Uses the same occupied-page budget as draw, without resetting a frame or following temporary fallback pages. */
     brushLod(layers: Layer[], layer: Layer, camera: Camera, size: ViewSize, scale: number) {
       sync(layers);
-      return pages.visible(layer.id, camera, size, scale, maxPages)[0]?.level ?? viewLod(camera.zoom, scale);
+      const budget = layerBudget(visiblePages(layers, camera, size, scale));
+      return pages.visible(layer.id, camera, size, scale, budget)[0]?.level ?? viewLod(camera.zoom, scale);
     },
     /** Refreshes the last frame's detail and coarse coverage before another stroke can expose the edit.
      * Unchanged page tokens skip all work; refreshed resident pages reuse their existing atlas slots.
@@ -478,7 +589,7 @@ export function createVirtualTexture(
       uploadedBytes: uploaded,
       drawCalls: [...views].reduce((sum, view) => sum + view.draws, 0),
       fallbackPages: [...views].reduce((sum, view) => sum + view.fallback, 0),
-      gpuBytes: capacity * PAGE_SIDE * PAGE_SIDE * 4
+      gpuBytes: banks.length * bankPages * PAGE_SIDE * PAGE_SIDE * 4
     }),
     /** Bytes uploaded so far; cheap enough to include in every frame's damage signature. */
     uploadedBytes: () => uploaded,
@@ -491,12 +602,44 @@ export function createVirtualTexture(
       work.dispose();
       demand.clear();
       pages.clear();
-      image.destroy();
+      banks.forEach(({ image }) => image.destroy());
       cameraBuffer.destroy();
       instances.destroy();
     }
   };
 }
+
+/**
+ * Pages the atlas may grow to on a device with `memory` GiB: a thirtieth of it. Safari and Firefox do not tell how much
+ * there is, and a tab on an iPad has little, so without it the atlas keeps one bank.
+ */
+export function atlasPages(memory: number | undefined) {
+  return Math.min(2048, Math.max(256, (memory ?? 2) * 128));
+}
+
+/**
+ * The largest share that `needs` can take of `slots` when each takes at most that much: small needs are met in full,
+ * and what they leave goes to the large ones. At least 4, as the coarsest view of a layer takes a page or a few.
+ */
+export function fairShare(needs: readonly number[], slots: number) {
+  const ascending = [...needs].sort((a, b) => a - b);
+  let left = slots;
+  for (const [index, need] of ascending.entries()) {
+    const share = Math.floor(left / (ascending.length - index));
+    if (need > share) {
+      return Math.max(4, share);
+    }
+
+    left -= need;
+  }
+
+  return maxLayerPages;
+}
+
+/** Most pages one layer shows. */
+const maxLayerPages = 128;
+
+const isShown = (layer: Layer) => layer.visible && layer.opacity > 0;
 
 /** Bounds all refinement pixels waiting to upload, including pages still being prepared. */
 const maxPendingRefinements = 4;

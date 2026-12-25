@@ -98,7 +98,18 @@ export function createVirtualPages(
       for (let x = -1; x <= 1; x++) values.push(versions?.get(`${page.level}/${page.x + x},${page.y + y}`) ?? 0);
     return values.join(',');
   };
-  const token = (page: VirtualPage) => `${page.layerId}/${address(page)}/${version(page)}`;
+  /** Tokens of the pages asked for since the document last changed: every frame asks for those of all it shows. */
+  const tokens = new Map<string, string>();
+  const token = (page: VirtualPage) => {
+    const key = `${page.layerId}/${address(page)}`;
+    let value = tokens.get(key);
+    if (value === undefined) {
+      value = `${key}/${version(page)}`;
+      tokens.set(key, value);
+    }
+
+    return value;
+  };
   const contentKey = (page: VirtualPage): Promise<string> => {
     const index = layers.get(page.layerId);
     if (!index?.counts.has(address(page))) return Promise.resolve('empty');
@@ -217,6 +228,7 @@ export function createVirtualPages(
     sync(next: readonly Pick<Layer, 'id' | 'tiles'>[]) {
       if (next === sourceLayers) return;
       sourceLayers = next;
+      tokens.clear();
       for (const id of layers.keys()) if (!next.some((layer) => layer.id === id)) layers.delete(id);
       for (const layer of next) {
         let index = layers.get(layer.id);
@@ -391,6 +403,7 @@ export function createVirtualPages(
     clear() {
       cache.clear();
       hashes.clear();
+      tokens.clear();
       layers.clear();
       sourceLayers = undefined;
       bytes = 0;

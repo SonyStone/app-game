@@ -124,6 +124,7 @@ it('uploads one prepared page after submission on every over-budget frame', asyn
   });
   const virtual = {
     beginFrame: () => endFrame,
+    streams: () => true,
     uploadedBytes: () => 0,
     hasRefinements() {
       now += 20;

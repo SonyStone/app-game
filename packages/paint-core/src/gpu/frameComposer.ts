@@ -330,9 +330,9 @@ export function createFrameComposer(
 
   async function compose(state: FrameState, region: RenderClip) {
     const { target, frame, view, layers, pages, camera, size, scale, exact, overlay, cameraSignature } = state;
-    const stream = !!deps.virtual && layers.filter((layer) => layer.visible && layer.opacity > 0).length <= 24;
+    const stream = !!deps.virtual?.streams(layers);
     const composition = state.composition!;
-    pages?.begin(layers);
+    pages?.begin(layers, camera, size, scale);
     const { drawLayer, drawMask } = layerSources(frame, view, region, camera, size, scale, exact, pages, stream);
     if ('layer' in composition) {
       // No visible tiles means the damaged area was erased. Never resolve stale layer scratch.

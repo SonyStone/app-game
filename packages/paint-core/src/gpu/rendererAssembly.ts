@@ -651,7 +651,7 @@ async function assemblePaintRenderer(
     /** Captures the target LOD used for drawing this layer, including viewport and sparse-page budgets. */
     brushLod(layers: Layer[], layer: Layer, camera: Camera, size: ViewSize, dpr: number) {
       const scale = renderScale(size, dpr, device.limits.maxTextureDimension2D);
-      return virtual && layers.filter((l) => l.visible && l.opacity > 0).length <= 24
+      return virtual?.streams(layers)
         ? virtual.brushLod(layers, layer, camera, size, scale)
         : viewLod(camera.zoom, scale);
     },

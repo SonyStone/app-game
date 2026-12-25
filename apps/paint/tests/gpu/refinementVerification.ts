@@ -30,7 +30,7 @@ export async function verifyRefinement(report: (message: string) => void) {
   });
   const camera = { ...defaultCamera(), x: -384, y: -384 };
   const draw = (side: number, stream = true) => {
-    view.begin(document.layers);
+    view.begin(document.layers, camera, { width: side, height: side }, 1);
     const encoder = root.device.createCommandEncoder();
     const pass = encoder.beginRenderPass({
       colorAttachments: [{ view: root.unwrap(target).createView(), loadOp: 'clear', storeOp: 'store' }]
