@@ -159,6 +159,8 @@ export type PsdLayerEffect = {
   opacity: number;
   /** sRGB bytes. */
   color: [red: number, green: number, blue: number];
+  /** Switched off: it does not show and keeps its settings. */
+  hidden?: true;
 } & (
   | { kind: 'colorOverlay' }
   | {
@@ -1794,7 +1796,7 @@ export type PsdLayerNode = {
   settings?: PsdAdjustmentSettings;
   /** Names of the enabled layer effects, which `pixels` do not show. */
   effects: string[];
-  /** The ones of `effects` with settings to draw them by, in painting order, the bottom one first. */
+  /** Those with settings to draw them by, in painting order, the bottom one first, and those switched off. */
   drawnEffects: PsdLayerEffect[];
   /** The names of the others: gradients, patterns, bevels and unusual settings. */
   undrawnEffects: string[];

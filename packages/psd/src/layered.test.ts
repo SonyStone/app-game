@@ -129,7 +129,7 @@ describe('adjustment settings', () => {
     };
     const effects: PsdLayerEffect[] = [
       shadow,
-      { ...shadow, distance: 12, contour: undefined },
+      { ...shadow, distance: 12, contour: undefined, hidden: true },
       { kind: 'colorOverlay', blend: 'normal', opacity: 1, color: [200, 0, 0] },
       { kind: 'stroke', blend: 'normal', opacity: 1, color: [0, 0, 200], position: 'outside', size: 3, replaces: true }
     ];

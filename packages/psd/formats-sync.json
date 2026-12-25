@@ -1,8 +1,8 @@
 {
   "note": "Synced copy of photoshop-formats; edit it there and run `pnpm sync:formats` (scripts/sync-formats.mjs).",
   "repository": "photoshop-formats",
-  "commit": "d55716fb9ed088328480fe83ac2f055bcf8e742b",
-  "tree": "288fdb1d8cf12f74e2fb749986c222c7be602e0c",
+  "commit": "bad431aad963574ae9e384986582117ee229b005",
+  "tree": "14498ecada90b89b83fafdb4e4a24688393a83d4",
   "files": {
     "README.md": "732749ff2851d7705f2686a51776fbc352941e88a2c3d0a9a0766a555aa07262",
     "package.json": "e348ad9b20a0c0e107db714e420f4f12fd862e8b4faa48908dab5dfccdce86d4",
@@ -18,7 +18,7 @@
     "src/gpu.ts": "5f2940b794c0a402e38ac8c81954a7ccba7d39c563f62177ab86b7f752f35002",
     "src/gpuAdjustments.ts": "19031494abc9a8e74616a9cb9295cdab86132913eb4e1bdd2c416e9ccf9d967c",
     "src/index.ts": "24b5249d4e226d89b07e62e4bbccc0ba64b2505a184816d75c8191a46ce29056",
-    "src/layered.test.ts": "802066e529dccb9c9a5c0781ddf0fec8467435998ecaad7a06c9ad2f4d891aa8",
+    "src/layered.test.ts": "ef21762a2da4f35b03491b701725774d0e596a9436347b6349f5abc0e615de12",
     "src/layered.ts": "99c0c3fd8e010c46a091e5fd8e5a22d3e50ff73f35bd2e59545d3927a13f0bee",
     "src/native-audit.test.ts": "5d67cade5147da877ef7bdb69b391b242a6c7634550878c8e5f245b0ecf450df",
     "src/native-view.test.ts": "eca604151d122bc1ca3a8631098245338112bafa8f1d9174ed388bd6d7f20dd5",
@@ -62,10 +62,10 @@
     "wasm-viewer/psd_viewer_wasm.js": "5ef7371b2a36f05dc5a3c6eda9b72974367b970c7a63c79c2089dbd17a07c252",
     "wasm-viewer/psd_viewer_wasm_bg.wasm": "ef3a29ce85edfc3b4905adbb0bce4efeed4fc73fa75835a2d36dfe9bb07c75e6",
     "wasm-viewer/psd_viewer_wasm_bg.wasm.d.ts": "cb94eb22abaa5eda609e6a88392998e0731583e49d8dd9aac23aaa31733f5bfd",
-    "wasm/manifest.sha256": "9d809a6229d3b8b0cc48fd53ebe343781927149c9e9937798e353f438986d55c",
-    "wasm/psd_codec_wasm.d.ts": "14ce4e84e1e08f0483c198e707ea94c3fb1e3850d4a0f57399af9754f39542f9",
+    "wasm/manifest.sha256": "a1c7446e74b81cc4d00aa4e6423f273b3564173093fe3fe82695f7eab646f11f",
+    "wasm/psd_codec_wasm.d.ts": "2f2a0eaad201b17ba0d60d99b3384f6c92b45d8d26ebdc7fed6ade77671b4c1f",
     "wasm/psd_codec_wasm.js": "d8d041f494128824d3c2e8184e4c561f7a7cb0173c36988c584ec318914ea931",
-    "wasm/psd_codec_wasm_bg.wasm": "d60ca575e6a17b19fa41482be980b67e92c082e992309ddff89f3b7874412293",
+    "wasm/psd_codec_wasm_bg.wasm": "e96b17dca92a12c3b43d6472a8551050a2f342fe4b907fe37765b129abc3fdf2",
     "wasm/psd_codec_wasm_bg.wasm.d.ts": "a83d54941ba1f06acebc9ab878b46ba971ef7af8fa34724e2454917b214f12f5"
   }
 }
