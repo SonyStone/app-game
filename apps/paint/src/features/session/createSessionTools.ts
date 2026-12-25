@@ -4,7 +4,7 @@ import { worldToScreen, type Camera, type Point, type ViewSize } from '@app-game
 import { supportsPaintSymmetry } from '@app-game/paint-core/symmetry';
 import { ok } from 'neverthrow';
 import { createEffect, flush, latest, untrack, type Accessor } from 'solid-js';
-import { isBrushSlot, paintsSelection, type ToggleTool } from '../../shared/paintTools';
+import { isBrushSlot, needsSelection, paintsSelection, type ToggleTool } from '../../shared/paintTools';
 import type { PaintError } from '../../shared/errors';
 import { createBrushAdjust, createMixerBrush, type createBrushTools, type PaintTool } from '../brush';
 import {
@@ -33,8 +33,8 @@ import type { createSessionWindows } from './createSessionWindows';
  * Groups the controllers that coordinate around the active tool and brush (`uploads`, `mixer`,
  * `brushAdjust`, `colorPicker`, `layerPicker`, `recentPresets`, `fill`, `gradient`, `hiddenLayer`, `quickShape`) together with the
  * cross-controller tool commands (`chooseTool`, `toggleTool`, `usePreset`, `loadColor`, `setColor`, `rememberTools`,
- * `chooseLocalUndo`, `toggleTransform`). Also returns from `fill` or `gradient` to `lasso` whenever the selection
- * clears outside an active transform. Must be created within a Solid owner.
+ * `chooseLocalUndo`, `toggleTransform`). Also returns from `gradient` to `lasso` whenever the selection clears
+ * outside an active transform. Must be created within a Solid owner.
  */
 export function createSessionTools(options: {
   engine: Pick<
@@ -143,7 +143,7 @@ export function createSessionTools(options: {
   });
 
   createEffect(
-    () => paintsSelection(tool()) && !selection.selected() && !transform.active(),
+    () => needsSelection(tool()) && !selection.selected() && !transform.active(),
     (unselected) => {
       if (unselected) {
         untrack(() => tools.chooseTool('lasso'));
@@ -209,8 +209,8 @@ export function createSessionTools(options: {
 
   /**
    * Switches tools, applying a transform in progress. The selection stays, so brushes, the fill and the gradient work
-   * inside it; a lasso gesture in progress is cancelled. The fill and the gradient work only inside a selection, so
-   * without one they are refused. A tool chosen while a selection edit runs takes over once the edit settles.
+   * inside it; a lasso gesture in progress is cancelled. The gradient works only inside a selection, so without one it
+   * is refused. A tool chosen while a selection edit runs takes over once the edit settles.
    */
   function chooseTool(next: PaintTool) {
     passedEraser = false;
@@ -227,7 +227,7 @@ export function createSessionTools(options: {
       return;
     }
 
-    if (paintsSelection(next) && !selection.selected()) {
+    if (needsSelection(next) && !selection.selected()) {
       return;
     }
 
@@ -303,18 +303,12 @@ export function createSessionTools(options: {
   }
 
   /**
-   * Toggles a tool back to the previous brush slot. Fill without a selection chooses the lasso and returns false,
-   * allowing the caller to explain the required selection. Local undo also opens its settings window.
+   * Toggles a tool back to the previous brush slot. Local undo also opens its settings window.
    */
   function toggleTool(next: ToggleTool) {
     if (tool() === next) {
       chooseTool(next === 'eraser' ? 'brush' : tools.slot());
-      return true;
-    }
-
-    if (paintsSelection(next) && !selection.selected()) {
-      chooseTool('lasso');
-      return false;
+      return;
     }
 
     if (next === 'local-undo') {
@@ -322,8 +316,6 @@ export function createSessionTools(options: {
     } else {
       chooseTool(next);
     }
-
-    return true;
   }
 
   /**

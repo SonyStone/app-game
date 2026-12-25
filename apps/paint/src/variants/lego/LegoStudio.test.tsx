@@ -523,14 +523,13 @@ it('applies the current transform before a pending selection can block a tool sw
   expect(session.tools.tool()).toBe('brush');
 });
 
-it('shows the Fill note and opens Local Undo settings during the first pending selection', async () => {
+it('chooses the Fill and opens Local Undo settings during the first pending selection', async () => {
   storeParts(['action:fill', 'action:local-undo']);
   mount();
   await readyEngine();
   pressShortcut('a', { ctrlKey: true });
   document.querySelector<HTMLButtonElement>('button[aria-label="Fill"]')!.click();
   flush();
-  expect(document.body.textContent).toContain('Fill paints inside a selection');
   document.querySelector<HTMLButtonElement>('button[aria-label="Local undo"]')!.click();
   flush();
   expect(wiring.session!.host.windows.isOpen('local-undo')).toBe(true);
@@ -2939,20 +2938,6 @@ it('dismisses the popup on a press outside it and lets the press go on', () => {
   flush();
   expect(outside.defaultPrevented).toBe(false);
   expect(document.querySelector('[role="menu"]')).toBeNull();
-});
-
-it('closes a note popup on a press of its own control, which is no opener to exempt', async () => {
-  storeParts(['action:fill']);
-  mount();
-  await readyEngine();
-  const fill = document.querySelector<HTMLButtonElement>('button[aria-label="Fill"]')!;
-  fill.click();
-  flush();
-  expect(document.body.textContent).toContain('Fill paints inside a selection');
-
-  fill.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }));
-  flush();
-  expect(document.body.textContent).not.toContain('Fill paints inside a selection');
 });
 
 it('closes the popup as Options or the ABR viewer opens', () => {

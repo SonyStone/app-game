@@ -31,7 +31,7 @@ const symmetryLooks: readonly LookSpec[] = [
 const repeatedActions: ReadonlySet<string> = new Set(['undo', 'redo', 'quickshape', 'mixing']);
 
 /** Tools worth a moment between strokes of another. */
-const lentTools: ReadonlySet<string> = new Set(['eraser', 'lasso']);
+const lentTools: ReadonlySet<string> = new Set(['eraser', 'lasso', 'fill']);
 
 /** Single-command definitions. Each binding reads only the capability needed by its button. */
 export const actionParts = [
@@ -521,19 +521,13 @@ function tool(
       get active() {
         return services.tools.current() === id;
       },
-      onPress: frame.command((anchor: Element) => {
-        const result = services.operators.dispatch('tool.toggle', { tool: id }, { source: 'part' });
-        if (id === 'fill' && 'status' in result && result.status === 'refused' && result.code === 'disabled') {
-          frame.onPopup(anchor, { kind: 'note', text: fillNote });
-        }
-      })
+      onPress: frame.command(() => services.operators.dispatch('tool.toggle', { tool: id }, { source: 'part' }))
     }),
     undefined,
     defaultSpan
   );
 }
 
-const fillNote = 'Fill paints inside a selection. Select an area, then choose Fill and tap inside it.';
 
 /** Compact toggle with a mode label; the larger look also chooses the symmetry axes. */
 function SymmetryPart(props: {

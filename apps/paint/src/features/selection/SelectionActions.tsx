@@ -126,6 +126,21 @@ export function SelectionActions(props: {
       </Flyout>
     </>
   );
+  /** The settings of the fill or the gradient. */
+  const toolOptions = () => (
+    <Show when={props.toolOptions}>
+      {(options) => (
+        <Flyout
+          label={options().label}
+          title={options().label}
+          face={<SketchIcon name="sliders" size={20} />}
+          disabled={unavailable()}
+        >
+          {() => <div class={styles.optionsPane}>{options().render()}</div>}
+        </Flyout>
+      )}
+    </Show>
+  );
   const selectAll = () => (
     <button aria-label="Select all" title="Select all · ⌘/Ctrl A" disabled={unavailable()} onClick={props.onSelectAll}>
       <SketchIcon name="selectAll" size={20} />
@@ -139,7 +154,12 @@ export function SelectionActions(props: {
         fallback={
           <FloatingBar placement={placement()} label="Selection actions">
             {choices()}
-            <span role="status">{hint(props.busy, props.selectionTool)}</span>
+            <span role="status">
+              {!props.busy && props.tool === 'fill'
+                ? 'Tap an area to fill it up to the lines around it.'
+                : hint(props.busy, props.selectionTool)}
+            </span>
+            <Show when={props.tool === 'fill'}>{toolOptions()}</Show>
             {selectAll()}
             <Show when={props.hasClipboard}>{paste()}</Show>
           </FloatingBar>
@@ -150,7 +170,7 @@ export function SelectionActions(props: {
           <FloatingBarSeparator />
           <button
             aria-label="Fill tool"
-            title="Fill · G: click inside the selection to fill an area of similar color"
+            title="Fill · G: click to fill an area of similar color inside the selection"
             aria-pressed={props.tool === 'fill' ? 'true' : 'false'}
             disabled={unavailable()}
             onClick={() => props.onTool(props.tool === 'fill' ? 'lasso' : 'fill')}
@@ -166,18 +186,7 @@ export function SelectionActions(props: {
           >
             <SketchIcon name="gradient" size={20} />
           </button>
-          <Show when={props.toolOptions}>
-            {(options) => (
-              <Flyout
-                label={options().label}
-                title={options().label}
-                face={<SketchIcon name="sliders" size={20} />}
-                disabled={unavailable()}
-              >
-                {() => <div class={styles.optionsPane}>{options().render()}</div>}
-              </Flyout>
-            )}
-          </Show>
+          {toolOptions()}
           <button
             aria-label="Transform selection"
             title="Transform the selected pixels · ⌘/Ctrl T"

@@ -120,10 +120,10 @@ describe('createSessionTools', () => {
     const { tools, sessionTools, setSelected } = setup();
     setSelected(true);
     flush();
-    expect(sessionTools.toggleTool(tool)).toBe(true);
+    sessionTools.toggleTool(tool);
     flush();
     expect(tools.tool()).toBe(tool);
-    expect(sessionTools.toggleTool(tool)).toBe(true);
+    sessionTools.toggleTool(tool);
     flush();
     expect(tools.tool()).toBe('brush');
   });
@@ -174,25 +174,25 @@ describe('createSessionTools', () => {
     expect([tools.tool(), tools.paintsClear()]).toEqual(['brush', false]);
   });
 
-  it('refuses fill/gradient without a selection and leaves them for lasso when the selection clears', () => {
+  it('fills with or without a selection, and refuses the gradient without one', () => {
     const { tools, sessionTools, setSelected } = setup();
 
-    sessionTools.chooseTool('fill');
+    sessionTools.chooseTool('gradient');
     flush();
     expect(tools.tool()).toBe('brush');
 
-    expect(sessionTools.toggleTool('fill')).toBe(false);
-    flush();
-    expect(tools.tool()).toBe('lasso');
-
-    setSelected(true);
-    flush();
-    expect(sessionTools.toggleTool('fill')).toBe(true);
+    sessionTools.toggleTool('fill');
     flush();
     expect(tools.tool()).toBe('fill');
     expect(sessionTools.selectionTool()).toBe('fill');
 
-    // Clearing the selection returns fill/gradient to lasso.
+    setSelected(true);
+    flush();
+    sessionTools.chooseTool('gradient');
+    flush();
+    expect(tools.tool()).toBe('gradient');
+
+    // Clearing the selection leaves the gradient nothing to paint, and the lasso to select again.
     setSelected(false);
     flush();
     expect(tools.tool()).toBe('lasso');

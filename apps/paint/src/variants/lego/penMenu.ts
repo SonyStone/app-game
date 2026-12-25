@@ -9,8 +9,8 @@ import { swatchPanelParts } from './swatchPanelParts';
  * one, kept apart from their boards: the hand learns one menu.
  *
  * As made here it holds what a drawing with nothing else on the screen needs: how the active layer blends, a row of
- * layer commands that starts with the layer under the pen, a row of small commands that ends with the color under it,
- * eight tiles around a gap where the pen stands, two of them the brushes used last, and the brush's sliders.
+ * commands given now and then, a row nearer the pen of those given all the time, among them the layer and the color
+ * under it, eight tiles around a gap where the pen stands, with the brushes used last, and the brush's sliders.
  */
 export const penMenuPanels: readonly Panel[] = [
   {
@@ -22,16 +22,16 @@ export const penMenuPanels: readonly Panel[] = [
       part('blend', 'layers:blend', 0, 0, 3),
       { ...part('layer-opacity', 'value:layer-opacity', 3, 0, 2), looks: { '2x1': 'number' } },
       part('adjust', 'layers:adjust', 5, 0),
-      part('layer-here', 'layers:here', 0, 1),
-      part('new-layer', 'layer:add', 1, 1),
-      part('shade', 'layers:shade', 2, 1),
-      part('mask', 'layers:mask', 3, 1),
-      part('lock', 'layer:lock', 4, 1),
-      part('fill', 'action:fill', 5, 1),
-      part('file', 'action:file', 0, 2),
-      part('brush-settings', 'action:brush-editor', 1, 2),
-      part('flip', 'action:flip', 2, 2),
-      part('zen', 'action:zen', 3, 2),
+      part('shade', 'layers:shade', 0, 1),
+      part('lock', 'layer:lock', 1, 1),
+      part('fill', 'action:fill', 2, 1),
+      part('file', 'action:file', 3, 1),
+      part('brush-settings', 'action:brush-editor', 4, 1),
+      part('zen', 'action:zen', 5, 1),
+      part('layer-here', 'layers:here', 0, 2),
+      part('new-layer', 'layer:add', 1, 2),
+      part('mask', 'layers:mask', 2, 2),
+      part('flip', 'action:flip', 3, 2),
       part('color-here', 'color:here', 4, 2),
       part('clear', 'color:clear', 5, 2),
       part('undo', 'action:undo', 0, 3, 2, 2),

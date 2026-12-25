@@ -139,7 +139,7 @@ export const paintKeymap: readonly ShortcutBinding[] = [
   { match: ({ plain, key }) => plain && key === 'b', operator: 'tool.choose', params: { tool: 'brush' }, lends: true },
   { match: ({ plain, key }) => plain && key === 'e', operator: 'tool.choose', params: { tool: 'eraser' }, lends: true },
   { match: ({ plain, key }) => plain && key === 'l', operator: 'tool.choose', params: { tool: 'lasso' }, lends: true },
-  { match: ({ plain, key }) => plain && key === 'g', operator: 'tool.choose', params: { tool: 'fill' } },
+  { match: ({ plain, key }) => plain && key === 'g', operator: 'tool.choose', params: { tool: 'fill' }, lends: true },
   // Y is Photoshop's History Brush, the nearest relative of the local undo.
   { match: ({ plain, key }) => plain && key === 'y', operator: 'tool.choose', params: { tool: 'local-undo' } },
   { match: ({ plain, key }) => plain && key === 'w', operator: 'tool.chooseWand', lends: true },

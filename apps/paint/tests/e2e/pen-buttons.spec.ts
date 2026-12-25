@@ -38,16 +38,7 @@ test('a failed transform leaves the selection bar readable and usable on a table
   await expect(page.getByRole('menu', { name: 'Selection tool' })).toBeVisible();
   await penTap(page.getByRole('menuitemradio', { name: /Magic wand/ }));
   await penTap(page.getByRole('button', { name: 'Fill', exact: true }));
-  const note = page.getByRole('dialog', { name: 'Note' });
-  await expect(note).toContainText('Fill paints inside a selection');
-  const options = await bounds(page.getByRole('toolbar', { name: 'Wand options' }));
-  const guidance = await bounds(note);
-  expect(guidance.top).toBeGreaterThan(options.bottom);
-  expect(guidance.bottom).toBeLessThan((await bounds(alert)).top);
-  expect(guidance.background).toBe(actions.background);
-
-  await penTap(note.getByRole('button', { name: 'Close note' }));
-  await expect(note).toBeHidden();
+  await expect(bar.getByRole('status')).toContainText('Tap an area to fill it');
   await penTap(alert.getByRole('button', { name: 'Dismiss' }), 3);
   await expect(alert).toBeHidden();
   await expect(bar).toBeVisible();

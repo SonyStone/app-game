@@ -28,7 +28,7 @@ import { NoticeBar } from '../../shared/ui/FloatingBar';
 import { SketchIcon } from '../../shared/ui/SketchIcon';
 import { besideRect, clamp, findPart, type Board, type Rect, type Span } from './board';
 import { BoardView, type BoardControls } from './BoardView';
-import { BrushStepper } from './BrushStepper';
+import { BrushStepper, brushStepperWidth } from './BrushStepper';
 import type { InitialGrid } from './createBoard';
 import { installLegoDebugSurface } from './debug/legoDebug';
 import {
@@ -410,7 +410,8 @@ export function LegoStudio(
       return besideRect(open.rect, box, size, canvasArea());
     }
 
-    if (open.popup.kind === 'part' && partDefinition(open.popup.partKind)?.popupAside) {
+    // Kept open, it is there to draw beside, too.
+    if (open.popup.kind === 'part' && (open.kept || partDefinition(open.popup.partKind)?.popupAside)) {
       const { x, y } = open.at;
       const kept = { left: x - workedOn / 2, top: y - workedOn / 2, width: workedOn, height: workedOn };
       return besideRect(kept, box, size, canvasArea());
@@ -422,6 +423,7 @@ export function LegoStudio(
     };
   };
 
+  const stepperInset = () => (freeSide() === 'left' ? canvasArea().left : rightInset());
   /** The brush library is kept open, to try brushes on the drawing. */
   const tryingBrushes = createMemo(() => {
     const open = popup();
@@ -429,9 +431,10 @@ export function LegoStudio(
       return false;
     }
 
-    // A library on the free hand's side is itself at hand, and would cover the stepper.
-    const center = (popupPlace()?.x ?? 0) + (popupSize.width ?? 0) / 2;
-    return (center < session.host.size().width / 2 ? 'left' : 'right') !== freeSide();
+    // A library that lies at the free hand's edge is itself at hand, and would cover the stepper.
+    const place = popupPlace();
+    const room = freeSide() === 'left' ? (place?.x ?? 0) : session.host.size().width - (place?.x ?? 0) - (popupSize.width ?? 0);
+    return room >= stepperInset() + brushStepperWidth;
   });
 
   if (paintDebugEnabled && semanticTree) {
@@ -636,7 +639,7 @@ export function LegoStudio(
                 <Show when={tryingBrushes()}>
                   <BrushStepper
                     side={freeSide()}
-                    inset={freeSide() === 'left' ? canvasArea().left : rightInset()}
+                    inset={stepperInset()}
                     onStep={(by) => services.operators.dispatch('brush.step', { by }, { source: 'part' })}
                   />
                 </Show>

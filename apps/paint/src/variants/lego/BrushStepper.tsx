@@ -28,3 +28,6 @@ export function BrushStepper(props: {
     </div>
   );
 }
+
+/** The room the stepper takes from the edge, in CSS pixels: a finger-sized button and its plate. */
+export const brushStepperWidth = 60;

@@ -106,6 +106,8 @@ async function withWorkspace(
     await page.addInitScript((active: string) => {
       if (!localStorage.getItem('paint:workspace.choice')) {
         localStorage.setItem('paint:workspace.choice', JSON.stringify({ version: 1, active }));
+        // The hand model of the audit is right-handed.
+        localStorage.setItem('paint:prefs.palmRejection', JSON.stringify({ hand: 'right' }));
       }
     }, workspace);
     await page.goto('/?engine=worker');
@@ -437,19 +439,22 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
       category: 'workflow',
       workspace,
       par: 12,
-      origin,
-      missingCapabilities: ['No next/prev brush stepper']
+      origin
     });
 
     await t.click('Brushes', 'menu', part('brushes').getByRole('button'));
     await t.click('Keep open', 'tap', page.getByRole('button', { name: 'Keep open', exact: true }));
     const options = page.locator('[role="listbox"] [role="option"]');
-    const count = await options.count();
 
     for (let i = 0; i < 10; i += 1) {
-      const target = options.nth(i % count);
-      await target.scrollIntoViewIfNeeded();
-      await t.click(`Pick brush #${i + 1}`, 'tap', target);
+      // The free hand goes through the brushes: with the key at a desk, beside the drawing on a tablet.
+      if (workspace === 'photoshop') {
+        await t.key(`Next brush #${i + 1}`, '.');
+      } else {
+        await t.click(`Next brush #${i + 1}`, 'tap', page.getByRole('button', { name: 'Next brush', exact: true }));
+      }
+
+      await waitSettled(page);
       if (i === 2) {
         await t.click('Favorite', 'tap', page.getByRole('button', { name: 'Favorite', exact: true }));
       }

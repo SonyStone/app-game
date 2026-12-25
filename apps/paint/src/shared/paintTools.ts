@@ -3,7 +3,7 @@ import type { Brush } from '@app-game/paint-core/brush';
 /** Preset-backed tools, in the order used by saved tool state. */
 export const brushSlots = ['brush', 'eraser'] as const satisfies readonly Brush['tool'][];
 
-/** These tools apply the current color inside an existing selection. */
+/** These tools apply the current color, and only inside the selection while there is one. */
 const selectionPainters = ['fill', 'gradient'] as const;
 
 /** Tools offered by the selection bar, including the tool that creates a selection. */
@@ -24,7 +24,12 @@ export function isBrushSlot(value: unknown): value is (typeof brushSlots)[number
   return brushSlots.some((slot) => slot === value);
 }
 
-/** A selection painter cannot stay active after its target disappears. */
+/** Whether `tool` applies the color to an area rather than along a stroke; see `needsSelection`. */
 export function paintsSelection(tool: PaintTool): tool is (typeof selectionPainters)[number] {
   return selectionPainters.some((painter) => painter === tool);
+}
+
+/** Whether `tool` has no area to paint without a selection; the fill finds its own, up to the lines around it. */
+export function needsSelection(tool: PaintTool) {
+  return tool === 'gradient';
 }

@@ -20,6 +20,13 @@ export async function runCraftScenarios(
   const settled = () => page.evaluate(() => window.__paintDebug!.waitSettled());
   const dispatch = (id: string, params?: unknown) =>
     page.evaluate(([id, params]) => window.__paintDebug!.dispatch(id as string, params), [id, params] as const);
+  /** How many pixels around the work point are painted at all. */
+  const coverage = () =>
+    page.evaluate(async ({ x, y }) => {
+      const { data } = await window.__paintDebug!.readComposedPixels({ x: x - 200, y: y - 200, width: 400, height: 400 });
+      const bytes = Uint8Array.from(atob(data), (char) => char.charCodeAt(0));
+      return bytes.filter((value, index) => index % 4 === 3 && value > 8).length;
+    }, origin);
   const activeLayer = async () => {
     const { activeId, layers } = await state();
     return layers.find(({ id }) => id === activeId)!;
@@ -31,6 +38,16 @@ export async function runCraftScenarios(
     }
 
     await t.click(label, kind, part(id).getByRole('button').first());
+  };
+  /** Presses a part of the pen menu, which every workspace has under the side button. */
+  const pressMenu = async (t: UxScenarioTracer, label: string, id: string) => {
+    const button = menu.locator(`[data-part="pen-${id}"]`).getByRole('button').first();
+    // From a folder of the menu the same press goes back to it.
+    if ((await button.count()) === 0) {
+      await t.callPenMenu();
+    }
+
+    await t.click(label, 'tap', button);
   };
   /** Draws with the pen, which leaves an open menu first. */
   const draw = async (t: UxScenarioTracer, points: UxPoint[]) => {
@@ -90,12 +107,19 @@ export async function runCraftScenarios(
 
   // Line art: recolor the ink where it lies, then lay a flat color under a closed shape.
   await scenario(['recolor-line', 'Recolor the ink in place', 'process', 2], async (t) => {
-    const properties = await openProperties(t);
-    const lock = properties.getByRole('button', { name: /Lock$/ });
-    await t.click('Lock transparency', 'tap', lock);
-    await expect(lock).toHaveAttribute('aria-pressed', 'true');
+    if (workspace === 'photoshop') {
+      await t.key('Lock transparency', '/');
+    } else {
+      await pressMenu(t, 'Lock transparency', 'lock');
+    }
+
     await pickColor(t, { x: 0.78, y: 0.32 });
-    await draw(t, line(origin.y));
+    const alpha = await coverage();
+    await draw(t, [
+      { x: origin.x, y: origin.y },
+      { x: origin.x, y: origin.y + 60 }
+    ]);
+    expect(await coverage()).toBe(alpha);
   });
   await dispatch('layer.toggleAlphaLock');
 
@@ -111,15 +135,8 @@ export async function runCraftScenarios(
     origin
   );
   await settled();
-  // Choices the tools remember, made once: the wand reads the ink on every layer.
-  await dispatch('selection.configureWand', { source: 'all' });
   await scenario(['flat-shape', 'Lay a flat color under the ink', 'process', 4], async (t) => {
     const ink = await activeLayer();
-    await press(t, 'Lasso', 'tap', 'lasso');
-    await t.click('Selection tool', 'menu', page.getByRole('button', { name: 'Selection tool', exact: true }));
-    await t.click('Magic wand', 'tap', page.getByRole('menuitemradio', { name: /Magic wand/ }));
-    await t.canvasGesture([{ x: origin.x, y: origin.y + 150 }, { x: origin.x, y: origin.y + 150 }]);
-    await settled();
     await openLayers(t);
     await t.click('New layer', 'tap', page.getByRole('button', { name: 'New layer', exact: true }));
     await settled();
@@ -130,22 +147,50 @@ export async function runCraftScenarios(
       y: box.y + box.height - 4
     });
     await settled();
-    await t.click('Edit selected pixels', 'menu', page.getByRole('button', { name: 'Edit selected pixels' }));
-    await t.click('Fill with the color', 'tap', page.getByRole('menuitem', { name: 'Fill selection' }));
+    const painted = await coverage();
+    if (workspace === 'photoshop') {
+      await press(t, 'Fill', 'tap', 'fill');
+    } else {
+      await pressMenu(t, 'Fill', 'fill');
+    }
+
+    // Inside the ink: the fill stops at the lines of the layer above.
+    const inside = { x: origin.x, y: origin.y + 130 };
+    await t.canvasGesture([inside, inside]);
     await settled();
+    expect(await coverage()).toBeGreaterThan(painted + 1000);
     const { layers } = await state();
     expect(layers.findIndex(({ id }) => id === flat.id)).toBeLessThan(layers.findIndex(({ id }) => id === ink.id));
   });
 
   // Painting all at once: colors off the canvas, a few brushes in turn, the picture flipped to check it.
-  if (workspace === 'photoshop') {
-    await scenario(['canvas-color', 'Take a color off the canvas', 'process', 1], async (t) => {
+  await scenario(['canvas-color', 'Take a color off the canvas', 'process', 1], async (t) => {
+    await dispatch('color.set', { color: '#d04020' });
+    const { color } = (await state()).brush;
+    if (workspace === 'photoshop') {
       await t.holdKey('Hold Alt', 'Alt', async () => {
         await t.canvasGesture([origin, { x: origin.x + 2, y: origin.y }]);
         await settled();
       });
-    });
-  }
+    } else {
+      await pressMenu(t, 'Color here', 'color-here');
+    }
+
+    await expect.poll(async () => (await state()).brush.color).not.toBe(color);
+  });
+
+  await scenario(['flip-check', 'Flip the view to check, and back', 'process', 2], async (t) => {
+    for (const mirrored of [true, false]) {
+      if (workspace === 'photoshop') {
+        await t.key('Flip view', 'm');
+      } else {
+        await pressMenu(t, 'Flip view', 'flip');
+      }
+
+      await expect.poll(async () => (await state()).camera.mirrored).toBe(mirrored);
+      await expect(menu).toHaveCount(0);
+    }
+  });
 
   await scenario(['brush-round', 'Go round three brushes', 'process', 3], async (t) => {
     const round = [
@@ -160,8 +205,8 @@ export async function runCraftScenarios(
     }
 
     for (const [index, [id, name]] of round.entries()) {
-      await press(t, 'Brushes', 'menu', 'brushes');
-      await t.click(name, 'tap', page.getByRole('option', { name: new RegExp(`^${name}`) }).first());
+      // The third brush is always the one used longest ago.
+      await pressMenu(t, name, 'brush-before');
       await expect.poll(async () => (await state()).brush.id).toBe(id);
       await draw(t, line(origin.y - 100 - index * 24));
     }
@@ -169,12 +214,24 @@ export async function runCraftScenarios(
 
   // Folders and masks: hide a part behind a mask and paint on, and fade two layers as one.
   await scenario(['mask-and-back', 'Mask a part away, paint on', 'process', 2], async (t) => {
-    const properties = await openProperties(t);
-    await t.click('Add mask', 'tap', properties.getByRole('button', { name: 'Add mask', exact: true }));
+    const painted = await coverage();
+    if (workspace === 'photoshop') {
+      const properties = await openProperties(t);
+      await t.click('Add mask', 'tap', properties.getByRole('button', { name: 'Add mask', exact: true }));
+    } else {
+      await pressMenu(t, 'Add mask', 'mask');
+    }
+
     await expect.poll(async () => (await state()).activeTarget).toBe('mask');
-    await draw(t, line(origin.y));
-    await openLayers(t);
-    await t.click('Back to the pixels', 'tap', page.getByRole('button', { name: 'Exit mask mode' }));
+    await draw(t, line(origin.y - 100));
+    // The first stroke on a new mask hides.
+    expect(await coverage()).toBeLessThan(painted);
+    if (workspace === 'photoshop') {
+      await t.click('Back to the pixels', 'tap', page.getByRole('button', { name: 'Exit mask mode' }));
+    } else {
+      await pressMenu(t, 'Back to the pixels', 'mask');
+    }
+
     await expect.poll(async () => (await state()).activeTarget).not.toBe('mask');
   });
 
@@ -198,4 +255,4 @@ export async function runCraftScenarios(
 }
 
 /** How many scenarios {@link runCraftScenarios} measures in each workspace. */
-export const craftScenarioCount = { photoshop: 6, procreate: 5, zen: 5 } as const;
+export const craftScenarioCount = { photoshop: 7, procreate: 7, zen: 7 } as const;

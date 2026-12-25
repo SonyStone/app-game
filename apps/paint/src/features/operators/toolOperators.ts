@@ -8,7 +8,7 @@ import type { PaintEngine } from '../engine';
 import type { createFill } from '../fill';
 import type { createGradient } from '../gradient';
 import type { createSelection } from '../selection';
-import { OperatorUnavailable, settleEdit } from './operatorSettlement';
+import { settleEdit } from './operatorSettlement';
 import { defineDocumentOperator, defineLocalOperator, type AnyOperator } from './defineOperator';
 
 /** Dependencies of the tool commands, shared by editor and catalogue hosts. */
@@ -21,7 +21,7 @@ export type ToolOperatorContext = {
   fill: Pick<ReturnType<typeof createFill>, 'update'>;
   gradient: Pick<ReturnType<typeof createGradient>, 'fillSelection' | 'update'>;
   chooseTool: (next: PaintTool) => void;
-  toggleTool: (next: ToggleTool) => boolean;
+  toggleTool: (next: ToggleTool) => void;
   selectionTool: () => SelectionBarTool | undefined;
   engine: Pick<PaintEngine, 'canEdit'>;
 };
@@ -56,9 +56,9 @@ export function createToolOperators(): readonly AnyOperator<ToolOperatorContext>
       gremlin: standardGremlinOperators['tool.toggle'],
       label: 'Toggle tool',
       category: 'tool',
-      description: 'Toggles a tool back to the previous brush slot. Fill requires a selection.',
+      description: 'Toggles a tool back to the previous brush slot.',
       params: z.object({ tool: toggleToolSchema }),
-      run: (s, { tool }) => s.toggleTool(tool) ? undefined : new OperatorUnavailable('Make a selection before using Fill.')
+      run: (s, { tool }) => s.toggleTool(tool)
     }),
     localOperator({
       id: 'tool.chooseWand',

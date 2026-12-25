@@ -93,12 +93,8 @@ export async function runZenScenarios(
     await page.keyboard.press('ControlOrMeta+z');
   });
   await scenario(['add-mask', 'Add a layer mask', 'layers', 2], async (t) => {
-    const { layers, activeId } = await state();
-    const { name } = layers.find(({ id }) => id === activeId)!;
     await t.callPenMenu();
-    await t.click('Layers', 'menu', button('layers'));
-    await t.click('Layer properties', 'menu', page.getByRole('button', { name: `Layer properties for ${name}`, exact: true }));
-    await t.click('Add mask', 'tap', page.getByRole('button', { name: 'Add mask', exact: true }));
+    await t.click('Add mask', 'tap', button('mask'));
     await expect.poll(async () => (await state()).activeTarget).toBe('mask');
     await page.keyboard.press('ControlOrMeta+z');
   });
@@ -147,18 +143,18 @@ export async function runZenScenarios(
     await t.callPenMenu();
     await t.click('Brushes', 'menu', button('brushes'));
     await t.click('Keep open', 'tap', page.getByRole('button', { name: 'Keep open', exact: true }));
-    const options = page.getByRole('listbox').getByRole('option');
-    const count = await options.count();
     for (let index = 0; index < 10; index += 1) {
-      const option = options.nth(index % count);
-      await option.scrollIntoViewIfNeeded();
-      await t.click(`Pick brush #${index + 1}`, 'tap', option);
+      await t.click(`Next brush #${index + 1}`, 'tap', page.getByRole('button', { name: 'Next brush', exact: true }));
+      await settled();
       if (index === 2) {
         await t.click('Favorite', 'tap', page.getByRole('button', { name: 'Favorite', exact: true }));
       }
 
+      const before = await page.evaluate(() => window.__paintDebug!.getLayerTileHashes());
       await t.canvasGesture(stroke(origin.y - 60 + index * 12));
       await settled();
+      // The library, kept open beside the work, takes none of the strokes.
+      expect(await page.evaluate(() => window.__paintDebug!.getLayerTileHashes())).not.toEqual(before);
     }
 
     await page.getByRole('button', { name: 'Done', exact: true }).click();

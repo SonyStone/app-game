@@ -112,8 +112,13 @@ export async function runKitbashScenarios(
   // Shade a plane inside its silhouette.
   {
     const t = scenario('shade-plane', 'Shade a plane: clip + Multiply', 2);
-    await openLayers(t);
-    await t.click('New shade layer', 'tap', page.getByRole('button', { name: 'New shade layer' }));
+    if (workspace === 'zen') {
+      await press(t, 'New shade layer', 'tap', 'shade');
+    } else {
+      await openLayers(t);
+      await t.click('New shade layer', 'tap', page.getByRole('button', { name: 'New shade layer' }));
+    }
+
     await expect.poll(async () => (await layers()).nodes.length).toBe(3);
     await expect.poll(async () => (await activeLayer()).blend).toBe('multiply');
     await paint(t, origin.y + 4);
