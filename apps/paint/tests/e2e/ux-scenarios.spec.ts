@@ -232,10 +232,20 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
     results.push(t.finish());
 
     if (workspace === 'procreate') {
-      // Starting a stroke on the canvas auto-dismisses the Color popover and paints immediately.
+      // A tap on the canvas only puts the Color popover away; a stroke puts it away and paints at once.
       await expect(page.locator('[data-owned]')).toHaveCount(1);
       const hashBefore = await docHash(page);
       await page.mouse.click(origin.x, origin.y);
+      await waitSettled(page);
+      await expect(page.locator('[data-owned]')).toHaveCount(0);
+      expect(await docHash(page)).toBe(hashBefore);
+
+      await part('color').getByRole('button').click();
+      await expect(page.locator('[data-owned]')).toHaveCount(1);
+      await page.mouse.move(origin.x, origin.y);
+      await page.mouse.down();
+      await page.mouse.move(origin.x + 40, origin.y, { steps: 6 });
+      await page.mouse.up();
       await waitSettled(page);
       await expect(page.locator('[data-owned]')).toHaveCount(0);
       expect(await docHash(page)).not.toBe(hashBefore);

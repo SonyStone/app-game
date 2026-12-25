@@ -4,7 +4,7 @@ import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { createElementSize } from '@solid-primitives/resize-observer';
 import type { JSX } from '@solidjs/web';
-import { createEffect, createMemo, createSignal, Match, onCleanup, Show, Switch, useContext } from 'solid-js';
+import { createEffect, createMemo, createSignal, Match, onCleanup, Show, Switch, untrack, useContext } from 'solid-js';
 import { AbrViewerDialog } from '../../features/abr';
 import { BrushStudioDialog } from '../../features/brush';
 import { isViewMeasured } from '../../features/camera';
@@ -25,6 +25,7 @@ import {
   StageOverlays
 } from '../../features/session';
 import { NoticeBar } from '../../shared/ui/FloatingBar';
+import { menuPopoverOpen } from '../../shared/ui/menuPopoverOpen';
 import { SketchIcon } from '../../shared/ui/SketchIcon';
 import { besideRect, clamp, findPart, type Board, type Rect, type Span } from './board';
 import { BoardView, type BoardControls } from './BoardView';
@@ -44,7 +45,7 @@ import { createFaceBoard, FaceBoardContext } from './GpuFace';
 import { cellGap, createGrid, GridContext, plateRadius, referenceCell } from './grid';
 import { createKits } from './kits';
 import { safeArea } from './layout';
-import { initialLegoUi, openLegoModal, reduceLegoUi, type LegoModalName, type LegoUi, type LegoUiEvent } from './legoUiState';
+import { coversDrawing, initialLegoUi, openLegoModal, reduceLegoUi, type LegoModalName, type LegoUi, type LegoUiEvent } from './legoUiState';
 import { createLegoServices, LegoServicesContext } from './LegoServices';
 import styles from './LegoStudio.module.css';
 import { LookChooser } from './LookChooser';
@@ -74,10 +75,10 @@ import { pinHintSeen, settingsStore, zenHintSeen } from '../../shared/settings/s
  * the one chosen for its size. A color swatch opens a panel of its own, built like any other; panels can be kept as
  * kits and placed again.
  *
- * Layout editing is entered via File → Edit layout or Parts & Options → Interface → Edit layout; a browser Back with
- * nothing to close opens Parts & Options, whose File section holds the file commands too, so both are at hand on an
+ * Layout editing is entered via File → Edit layout or Menu → Interface → Edit layout; a browser Back with
+ * nothing to close opens Menu, whose File section holds the file commands too, so both are at hand on an
  * empty board. The board shown is the active workspace's (`createWorkspaces`): Photoshop-like, Procreate-like or the
- * user's Custom board, switched from Parts & Options → Workspaces or the Workspace part. The drawing stays 1:1
+ * user's Custom board, switched from Menu → Workspaces or the Workspace part. The drawing stays 1:1
  * throughout; a draggable Edit bar placed on a free spot opens the modal Parts catalog (`PartsTray`) and finishes
  * editing (see `BoardView`). The boards and the active workspace are kept per device; the grid's cell is one for all
  * workspaces.
@@ -93,7 +94,7 @@ import { pinHintSeen, settingsStore, zenHintSeen } from '../../shared/settings/s
  * part opens the studio there, and the curve's Measure, on the board or on that page, runs the calibration steps
  * there, drawn on the studio's pad.
  *
- * The "Options" part and the File menu's Options open the editor's own settings over everything (`OptionsSheet`),
+ * The "Menu" part and the File menu's Interface open the Menu over everything (`PartsTray`), on the editor's own settings,
  * among them the grid size, which every plate and part follows at once.
  */
 export function LegoStudio(
@@ -221,7 +222,7 @@ export function LegoStudio(
 
   /**
    * The workspaces as the lists and the Workspace part see them. A switch first closes the popup and the open swatch
-   * panel, which belong to the board being left; edit mode and Parts & Options stay as they are, and the board drops
+   * panel, which belong to the board being left; edit mode and Menu stay as they are, and the board drops
    * its drag and selection itself (see `BoardView`).
    */
   const workspaceControls: WorkspaceControls = {
@@ -236,6 +237,19 @@ export function LegoStudio(
     switchTo(id) {
       send({ type: 'switchWorkspace' });
       workspaces.switchTo(id);
+    },
+    saveAs(name) {
+      send({ type: 'switchWorkspace' });
+      return workspaces.saveAs(name);
+    },
+    rename: workspaces.rename,
+    remove(id) {
+      send({ type: 'switchWorkspace' });
+      workspaces.remove(id);
+    },
+    restore(id) {
+      send({ type: 'switchWorkspace' });
+      workspaces.restore(id);
     }
   };
 
@@ -314,14 +328,14 @@ export function LegoStudio(
   /** A setting's part as it leaves the studio: a slider with room for its full name and value. */
   const liftedSpan = (kind: string) => namedSliderSpan(kind, services, grid.minimumSpan) ?? studioPartSpan;
   const kits = createKits(reportSavingError);
-  /** Workspace cards in Parts & Options switch through the same operator as the board part. */
+  /** Workspace cards in Menu switch through the same operator as the board part. */
   const sheetWorkspaces: WorkspaceControls = {
     ...workspaceControls,
     switchTo(id) {
       void services.operators.dispatch('workspace.switch', { id }, { source: 'menu' });
     }
   };
-  /** The file commands of Parts & Options' File section, dispatched through the session operator registry. */
+  /** The file commands of the Menu's File section, dispatched through the session operator registry. */
   const files: FileCommandSet = {
     get ready() {
       return services.document.ready();
@@ -361,15 +375,23 @@ export function LegoStudio(
   const closePanel = () => send({ type: 'closeTopmost' });
 
   session.commands.createShortcuts({
-    // A Back with nothing to close brings the board back from Zen mode, and else opens Parts & Options, which leads to
+    // A Back with nothing to close brings the board back from Zen mode, and else opens Menu, which leads to
     // Edit layout: the way in on an empty board.
     openMenu: () => send(latestUi().zen ? { type: 'toggleZen' } : { type: 'openCatalog', target: 'interface' }),
     closePanel,
     keys: legoKeymap
   });
 
+  /** Whether something lay over the drawing at the latest press that a press on the drawing puts away. */
+  let pressCloses = false;
+  /** The canvas's `tapCloses`: an armed or Alt pick still takes its color or layer from the tap that closes a menu. */
+  const tapCloses = (event: PointerEvent) =>
+    pressCloses &&
+    !event.altKey &&
+    !untrack(() => session.tools.colorPicker.armed() || session.tools.layerPicker.armed());
+
   // A press anywhere but in the popup or on the control that opened it closes the popup; the press goes on to draw or to
-  // press a part. A popup kept beside the drawing stays. The opener is exempt because pressing it again asks for the same popup, so it must not close it first.
+  // press a part. On the drawing only a stroke goes on: a tap just closes (`tapCloses`). A popup kept beside the drawing stays. The opener is exempt because pressing it again asks for the same popup, so it must not close it first.
   createEventListener(
     window,
     'pointerdown',
@@ -377,6 +399,7 @@ export function LegoStudio(
       const element = popupElement();
       const inside = (container: Node | undefined) =>
         event.target instanceof Node && !!container?.contains(event.target);
+      pressCloses = coversDrawing(uiStore.peek((s) => s.ui)) || menuPopoverOpen();
       const open = uiStore.peek((s) => s.ui.popup);
       if (open && !open.kept && !inside(element) && !inside(open.opener)) {
         send({ type: 'closePopup' });
@@ -479,7 +502,7 @@ export function LegoStudio(
                 : {})
             }}
           >
-            <PaintStage session={session} input={{ puck: false }} class={styles.workspace}>
+            <PaintStage session={session} input={{ puck: false, tapCloses }} class={styles.workspace}>
               <StageGuides session={session} />
               <StageOverlays session={session} actionArea={actionArea()} />
               <Show
@@ -673,8 +696,8 @@ export function LegoStudio(
                         id: semanticOverlayId('catalog'),
                         nodeKind: 'overlay',
                         role: 'dialog',
-                        name: () => 'Parts and Options',
-                        element: () => queryStudioDialog(uiElement, 'Parts and Options'),
+                        name: () => 'Menu',
+                        element: () => queryStudioDialog(uiElement, 'Menu'),
                         fallbackRect: () => studioViewportFallback(session.host.size(), boardControls()?.debug?.view()),
                         zTier: () => modalZTier(latestUi(), 'catalog'),
                         meta: () => ({
@@ -684,7 +707,7 @@ export function LegoStudio(
                           away: boardControls()?.carrying() === true
                         }),
                         ready: () => {
-                          const dialog = queryStudioDialog(uiElement, 'Parts and Options');
+                          const dialog = queryStudioDialog(uiElement, 'Menu');
                           return Boolean(dialog && dialog.open);
                         },
                         actions: {

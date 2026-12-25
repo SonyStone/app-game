@@ -344,23 +344,23 @@ it.each([
 it('mounts no catalog content while closed, including after opening and closing it', () => {
   mount();
   enterEdit();
-  expect(document.querySelector('dialog[aria-label="Parts and Options"]')).toBeNull();
+  expect(document.querySelector('dialog[aria-label="Menu"]')).toBeNull();
   expect(document.querySelector('[class*="kitPreview"]')).toBeNull();
   const dialog = openParts();
-  expect(dialog.querySelector('nav[aria-label="Parts and options"]')).not.toBeNull();
+  expect(dialog.querySelector('nav[aria-label="Sections"]')).not.toBeNull();
   dialog.querySelector<HTMLButtonElement>('[data-item="workspaces"]')!.click();
   flush();
   expect(button('Reset workspace')).toBeDefined();
   click('Done');
-  expect(document.querySelector('dialog[aria-label="Parts and Options"]')).toBeNull();
+  expect(document.querySelector('dialog[aria-label="Menu"]')).toBeNull();
   expect(button('Reset workspace')).toBeUndefined();
 });
 
-it('switches workspaces from Parts & Options at once, the dialog staying open', () => {
+it('switches workspaces from Menu at once, the dialog staying open', () => {
   mount();
   wiring.services!.operators.dispatch('studio.openOptions');
   flush();
-  const dialog = document.querySelector<HTMLDialogElement>('dialog[aria-label="Parts and Options"]')!;
+  const dialog = document.querySelector<HTMLDialogElement>('dialog[aria-label="Menu"]')!;
   const items = [...dialog.querySelectorAll<HTMLElement>('nav [data-item]')].map((item) => item.dataset.item);
   expect(items.slice(0, 3)).toEqual(['file', 'workspaces', 'interface']);
   dialog.querySelector<HTMLButtonElement>('[data-item="workspaces"]')!.click();
@@ -373,9 +373,49 @@ it('switches workspaces from Parts & Options at once, the dialog staying open', 
   flush();
   expect(card('photoshop').getAttribute('aria-selected')).toBe('true');
   expect(card('custom').getAttribute('aria-selected')).toBe('false');
-  expect(document.querySelector('dialog[aria-label="Parts and Options"]')).toBe(dialog);
+  expect(document.querySelector('dialog[aria-label="Menu"]')).toBe(dialog);
   expect(document.querySelector('[data-part="ps-menu"]')).not.toBeNull();
   expect(JSON.parse(localStorage.getItem(choiceStorageName)!)).toEqual({ version: 1, active: 'photoshop' });
+});
+
+it('saves the shown board as a named workspace, renames and deletes it, and brings it back', () => {
+  localStorage.setItem(choiceStorageName, JSON.stringify({ version: 1, active: 'procreate' }));
+  mount();
+  wiring.services!.operators.dispatch('studio.openOptions');
+  flush();
+  document.querySelector<HTMLButtonElement>('[data-item="workspaces"]')!.click();
+  flush();
+  const names = () =>
+    [...document.querySelectorAll('[data-workspace]')].map((card) => card.querySelector('svg + *, span + span')!.textContent);
+  const field = () => document.querySelector<HTMLInputElement>('input[aria-label="Workspace name"]');
+
+  click('Save as new');
+  expect(names().at(-1)).toBe('My workspace');
+  expect(field()!.value).toBe('My workspace');
+  field()!.value = 'Inking';
+  field()!.form!.requestSubmit();
+  flush();
+  expect(field()).toBeNull();
+  expect(names().at(-1)).toBe('Inking');
+  expect(document.querySelector('[data-workspace^="saved-"]')!.getAttribute('aria-selected')).toBe('true');
+  expect(button('Reset workspace')).toBeUndefined();
+
+  click('Delete');
+  expect(names()).not.toContain('Inking');
+  click('Bring back “Inking”');
+  expect(names().at(-1)).toBe('Inking');
+});
+
+it('closes the Menu with a press beside its plate, not on it', () => {
+  mount();
+  wiring.services!.operators.dispatch('studio.openOptions');
+  flush();
+  optionsSheet()!.querySelector<HTMLElement>('section h2')!.click();
+  flush();
+  expect(optionsSheet()).not.toBeNull();
+  optionsSheet()!.click();
+  flush();
+  expect(optionsSheet()).toBeNull();
 });
 
 it('resets the active built-in workspace to its original from Workspaces', () => {
@@ -417,7 +457,7 @@ it('switches workspaces from the Workspace part’s list, which names the active
   expect(JSON.parse(localStorage.getItem(choiceStorageName)!).active).toBe('procreate');
 });
 
-it('dispatches workspace switching and Edit layout from Parts & Options', () => {
+it('dispatches workspace switching and Edit layout from Menu', () => {
   storeParts(['action:options']);
   mount();
   const dispatch = vi.spyOn(wiring.session!.commands.operators, 'dispatch');
@@ -1739,7 +1779,7 @@ it('opens Options from its part and from the File menu, and closes it with Done,
   expect(optionsSheet()).toBeNull();
 
   const fromPart = openOptions();
-  expect(fromPart.querySelector('nav[aria-label="Parts and options"]')).not.toBeNull();
+  expect(fromPart.querySelector('nav[aria-label="Sections"]')).not.toBeNull();
   expect(fromPart.querySelector('section[data-section="interface"]')).not.toBeNull();
   click('Done');
   expect(optionsSheet()).toBeNull();
@@ -1747,7 +1787,7 @@ it('opens Options from its part and from the File menu, and closes it with Done,
   document.querySelector<HTMLButtonElement>('[data-part-kind="action:file"] button')!.click();
   flush();
   const entry = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
-    (item) => item.textContent === 'Options'
+    (item) => item.textContent === 'Interface'
   )!;
   entry.click();
   flush();
@@ -1970,7 +2010,7 @@ it("makes the unified dialog's sections two screens on narrow views, opening und
   storeParts(['action:options']);
   mount();
   const sheet = openOptions();
-  const list = sheet.querySelector<HTMLElement>('nav[aria-label="Parts and options"]')!;
+  const list = sheet.querySelector<HTMLElement>('nav[aria-label="Sections"]')!;
   const split = list.parentElement!.parentElement!;
   expect(split.dataset.view).toBe('list');
   expect([...list.querySelectorAll('h3')].map((heading) => heading.textContent)).toEqual(['Settings', 'Parts']);
@@ -2004,9 +2044,9 @@ it('leaves nothing of the tile look trial but the one-time carry-over of its cel
   expect(settings.match(/paint\.lego\.tile-look/g)).toHaveLength(1);
 });
 
-/** The unified Parts & Options dialog, if open. */
+/** The Menu, if open. */
 function optionsSheet() {
-  return document.querySelector<HTMLDialogElement>('dialog[aria-label="Parts and Options"]');
+  return document.querySelector<HTMLDialogElement>('dialog[aria-label="Menu"]');
 }
 
 /** Opens Options through its part on the board and returns its dialog. */
@@ -2184,7 +2224,7 @@ function enterEdit() {
   flush();
 }
 
-/** Opens the unified Parts & Options dialog through the floating Edit bar's Parts button. */
+/** Opens the Menu through the floating Edit bar's Parts button. */
 function openParts() {
   const parts = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="Edit layout"] button')].find((el) =>
     el.textContent?.includes('Parts')
@@ -2192,7 +2232,7 @@ function openParts() {
   expect(parts).toBeDefined();
   parts!.click();
   flush();
-  const dialog = document.querySelector<HTMLDialogElement>('dialog[aria-label="Parts and Options"]');
+  const dialog = document.querySelector<HTMLDialogElement>('dialog[aria-label="Menu"]');
   expect(dialog).not.toBeNull();
   return dialog!;
 }
@@ -2320,7 +2360,7 @@ it('opens the Sidebar Parts catalog, moves away on drag, places onto the 1:1 boa
   expect(document.body.textContent).toContain('Drop to cancel');
   pointer(editSurface(), 'pointerup', 500, 420);
 
-  expect(document.querySelector('dialog[aria-label="Parts and Options"]')).toBeNull();
+  expect(document.querySelector('dialog[aria-label="Menu"]')).toBeNull();
   expect(document.querySelector('[data-panel] [data-part-kind="action:redo"]')).not.toBeNull();
   expect(document.querySelector('[aria-label="Edit layout"]')).not.toBeNull();
 
@@ -2331,14 +2371,14 @@ it('opens the Sidebar Parts catalog, moves away on drag, places onto the 1:1 boa
   pointer(editSurface(), 'pointermove', 480, 28);
   expect(reopened.hasAttribute('data-away')).toBe(true);
   pointer(editSurface(), 'pointerup', 480, 28);
-  expect(document.querySelector('dialog[aria-label="Parts and Options"]')).toBe(reopened);
+  expect(document.querySelector('dialog[aria-label="Menu"]')).toBe(reopened);
   expect(reopened.hasAttribute('data-away')).toBe(false);
   expect(document.querySelector('[data-panel] [data-part-kind="action:eraser"]')).toBeNull();
 
   // Escape closes the catalog first, then exits Edit mode on the next Escape.
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   flush();
-  expect(document.querySelector('dialog[aria-label="Parts and Options"]')).toBeNull();
+  expect(document.querySelector('dialog[aria-label="Menu"]')).toBeNull();
   expect(document.querySelector('[aria-label="Edit layout"]')).not.toBeNull();
 
   // Dragging an existing board part onto the top red "Drop to put away" capsule removes it from the board.
@@ -2395,7 +2435,7 @@ it('drags parts out of the unified Options dialog in Live mode at their defaultS
   // Open Options in Live mode (not Edit mode), switch to Values, and drag Size out onto the 1:1 board.
   const dialog = openOptions();
   expect(dialog.querySelector('section[data-section="interface"]')).not.toBeNull();
-  dialog.querySelector<HTMLButtonElement>('nav[aria-label="Parts and options"] [data-item="Values"]')!.click();
+  dialog.querySelector<HTMLButtonElement>('nav[aria-label="Sections"] [data-item="Values"]')!.click();
   flush();
 
   const sizeTile = dialog.querySelector<HTMLElement>('[title="Size"]')!;
@@ -2788,18 +2828,18 @@ it('keeps the editor when the board fails and brings the board back with Reset l
   expect(document.querySelector('[data-part-kind="action:brush-editor"]')).not.toBeNull();
 });
 
-it('keeps the board in Edit when Parts and Options fails, showing the failure only while it is open', () => {
+it('keeps the board in Edit when Menu fails, showing the failure only while it is open', () => {
   storeParts(['action:undo']);
   wiring.failing = 'catalog';
   mount();
-  expect(document.querySelector('[aria-label="Parts and Options failed"]')).toBeNull();
+  expect(document.querySelector('[aria-label="Menu failed"]')).toBeNull();
   enterEdit();
   wiring.services!.operators.dispatch('studio.openOptions');
   flush();
-  expect(document.querySelector('[aria-label="Parts and Options failed"]')).not.toBeNull();
+  expect(document.querySelector('[aria-label="Menu failed"]')).not.toBeNull();
   expect(document.querySelector('[data-part-kind="action:undo"]')).not.toBeNull();
   click('Close');
-  expect(document.querySelector('[aria-label="Parts and Options failed"]')).toBeNull();
+  expect(document.querySelector('[aria-label="Menu failed"]')).toBeNull();
   expect(document.querySelector('[aria-label="Edit layout"]')).not.toBeNull();
 });
 

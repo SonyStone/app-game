@@ -89,7 +89,7 @@ export function resolveLegoTheme(luminance: number, accentId: LegoAccent): LegoT
       ? neutralRgb(Math.max(2, L - 5.5), plateCool * 0.7)
       : neutralRgb(Math.max(40, L - 6.5), 1.5);
 
-  // Translucent backdrop scrim so Parts & Options gently dims the canvas instead of blanking the screen solid black.
+  // Translucent backdrop scrim so Menu gently dims the canvas instead of blanking the screen solid black.
   const dialogGround = !isLight ? 'rgb(0 0 0 / 0.52)' : 'rgb(0 0 0 / 0.28)';
 
   const plate = toHex(plateRgb);

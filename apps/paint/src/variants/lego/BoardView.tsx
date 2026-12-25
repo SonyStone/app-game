@@ -42,7 +42,7 @@ export function BoardView(props: {
   files: FileCommandSet;
   onOpenCatalog: (target: CatalogTarget) => BoardOperatorResult;
   onCloseCatalog: () => void;
-  /** Enters layout edit mode (from Parts & Options → Interface → Edit layout). */
+  /** Enters layout edit mode (from Menu → Interface → Edit layout). */
   onEnterEdit: () => BoardOperatorResult;
   /** Exits layout edit mode (from the floating Edit bar's Done button). */
   onExitEdit: () => BoardOperatorResult;
@@ -410,7 +410,7 @@ export function BoardView(props: {
       </Show>
 
       <RegionBoundary
-        name="Parts and Options"
+        name="Menu"
         shown={props.catalog !== undefined}
         onClose={() => props.onCloseCatalog()}
       >

@@ -2,7 +2,7 @@
 
 /**
  * The steps every LEGO browser check takes through the editor's current UI: waiting for the board, entering and
- * leaving layout editing, opening Parts and Options, and seeding a board the editor shows.
+ * leaving layout editing, opening Menu, and seeding a board the editor shows.
  */
 
 /** A one-part panel with the Options part, the way into layout editing on a board that has no other. */
@@ -18,11 +18,11 @@ export async function waitForBoard(tab, timeout = 60000) {
 }
 
 /**
- * Enters layout editing as a user does: Options, then Edit layout in Parts and Options (at once where that is open
+ * Enters layout editing as a user does: Options, then Edit layout in Menu (at once where that is open
  * already); on a board without the Options part, File, then Edit layout in its menu.
  */
 export async function enterEdit(tab) {
-  const dialog = tab.getByRole('dialog', { name: 'Parts and Options' });
+  const dialog = tab.getByRole('dialog', { name: 'Menu' });
   const options = tab.locator('[data-mode="live"][data-part-kind="action:options"] button');
   if (await dialog.count()) {
     await dialog.getByRole('button', { name: 'Interface', exact: true }).click();
@@ -30,7 +30,7 @@ export async function enterEdit(tab) {
   } else if (await options.count()) {
     await options.first().click();
     await tab
-      .getByRole('dialog', { name: 'Parts and Options' })
+      .getByRole('dialog', { name: 'Menu' })
       .getByRole('button', { name: 'Edit layout', exact: true })
       .click();
   } else {
@@ -60,10 +60,10 @@ export async function exitEdit(tab) {
   await editBar(tab).waitFor({ state: 'detached' });
 }
 
-/** Opens Parts and Options from the Edit bar while editing, and returns the dialog. */
+/** Opens Menu from the Edit bar while editing, and returns the dialog. */
 export async function openParts(tab) {
   await editBar(tab).getByRole('button', { name: 'Parts', exact: true }).click();
-  const dialog = tab.getByRole('dialog', { name: 'Parts and Options' });
+  const dialog = tab.getByRole('dialog', { name: 'Menu' });
   await dialog.waitFor();
   return dialog;
 }
@@ -86,7 +86,7 @@ export async function storeBoard(tab, version, panels, kits) {
 }
 
 /**
- * Finds the catalog tile titled `title` in Parts and Options (`dialog`) through its search, ready to drag; a kit's
+ * Finds the catalog tile titled `title` in Menu (`dialog`) through its search, ready to drag; a kit's
  * title is "Kit: " and its name, which is what the search matches.
  */
 export async function catalogTile(dialog, title) {

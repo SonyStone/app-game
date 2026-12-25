@@ -92,7 +92,6 @@ test('LEGO board exposes live and edit-mode ARIA structure', async ({ paint }) =
     .filter({ has: page.getByRole('spinbutton', { name: 'Size' }) });
   await expect(toolPanel).toMatchAriaSnapshot(`
     - group "Tool panel":
-      - button "Options"
       - button "Brushes"
       - button "Brush settings"
       - spinbutton "Size"
@@ -101,9 +100,9 @@ test('LEGO board exposes live and edit-mode ARIA structure', async ({ paint }) =
       - button "Redo" [disabled]
   `);
 
-  // Enter edit mode through the real UI path: Options -> Parts and Options -> Edit layout.
-  await toolPanel.getByRole('button', { name: 'Options' }).click();
-  const optionsDialog = page.getByRole('dialog', { name: 'Parts and Options' });
+  // Enter edit mode through the real UI path: Menu -> Interface -> Edit layout.
+  await board.getByRole('button', { name: 'Menu', exact: true }).click();
+  const optionsDialog = page.getByRole('dialog', { name: 'Menu' });
   await expect(optionsDialog).toBeVisible();
   await optionsDialog.getByRole('button', { name: 'Edit layout' }).click();
 
@@ -132,7 +131,6 @@ test('LEGO board exposes live and edit-mode ARIA structure', async ({ paint }) =
 
   await expect(editToolPanel).toMatchAriaSnapshot(`
     - group "Tool panel":
-      - button "Options"
       - button "Brushes"
       - button "Brush settings"
       - button "Size" [pressed]
@@ -151,7 +149,7 @@ test('LEGO board exposes live and edit-mode ARIA structure', async ({ paint }) =
       - button "Done"
   `);
   await expect(board.getByRole('button', { name: 'Resize' })).toHaveCount(0);
-  await expect(board.locator('[data-panel="ps-tools"]').getByRole('button')).toHaveCount(6);
+  await expect(board.locator('[data-panel="ps-tools"]').getByRole('button')).toHaveCount(7);
   await expect(board.locator('[data-panel="ps-panels"]').getByRole('button')).toHaveCount(8);
 
   await editBar.getByRole('button', { name: 'Done', exact: true }).click();

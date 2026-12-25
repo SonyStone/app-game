@@ -4,8 +4,11 @@ import type { LegoAccent, LegoCorners } from './options';
 import type { CatalogTarget } from './PartsTray';
 import type { WorkspaceControls, WorkspaceId } from './workspaces';
 
-/** Workspace identifier schema matching `workspaceList`. */
-export const workspaceIdSchema = z.enum(['photoshop', 'procreate', 'custom']);
+/** Workspace identifier schema matching `WorkspaceId`: one of `workspaceList` or a workspace the user saved. */
+export const workspaceIdSchema = z.union([
+  z.enum(['photoshop', 'procreate', 'custom']),
+  z.templateLiteral(['saved-', z.string().min(1)])
+]);
 
 /** Catalog section schema matching `CatalogTarget`. */
 export const catalogTargetSchema = z.enum(['interface', 'parts']);
@@ -61,16 +64,16 @@ function defineLegoOperators<Context>(actions: () => LegoHostActions): readonly 
     }),
     defineOperator<Context>({
       id: 'studio.openOptions',
-      label: 'Options',
+      label: 'Menu',
       category: 'studio',
-      description: 'Opens the Parts and Options dialog on the Interface section.',
+      description: 'Opens the Menu dialog on the Interface section.',
       run: () => actions().openOptions()
     }),
     defineOperator<Context, z.ZodOptional<z.ZodObject<{ target: z.ZodOptional<typeof catalogTargetSchema> }>>>({
       id: 'studio.openCatalog',
-      label: 'Parts and Options',
+      label: 'Menu section',
       category: 'studio',
-      description: 'Opens the Parts and Options dialog on the requested section (defaults to parts).',
+      description: 'Opens the Menu dialog on the requested section (defaults to parts).',
       params: z.object({ target: catalogTargetSchema.optional() }).optional(),
       run: (_ctx, params) => actions().openCatalog(params?.target ?? 'parts')
     }),
@@ -169,7 +172,7 @@ function defineLegoOperators<Context>(actions: () => LegoHostActions): readonly 
       description: 'Switches the active LEGO board workspace.',
       params: z.object({ id: workspaceIdSchema }),
       when: () => actions().workspaces !== undefined,
-      run: (_ctx, { id }) => actions().workspaces?.switchTo(id as WorkspaceId)
+      run: (_ctx, { id }) => actions().workspaces?.switchTo(id satisfies WorkspaceId)
     })
   ];
 }

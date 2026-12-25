@@ -961,7 +961,7 @@ describe('Full user-gesture equivalence for move, resize, spawn, and overlays (F
     // Enter edit mode via Options -> Edit layout.
     document.querySelector<HTMLButtonElement>('[data-part="u-options"] button')!.click();
     flush();
-    [...document.querySelectorAll<HTMLButtonElement>('dialog[aria-label="Parts and Options"] button')]
+    [...document.querySelectorAll<HTMLButtonElement>('dialog[aria-label="Menu"] button')]
       .find((el) => el.textContent?.trim() === 'Edit layout')!
       .click();
     flush();
@@ -1002,7 +1002,7 @@ describe('Full user-gesture equivalence for move, resize, spawn, and overlays (F
     )!;
     partsButton.click();
     flush();
-    const eraserTile = document.querySelector<HTMLElement>('dialog[aria-label="Parts and Options"] [title="Eraser"]')!;
+    const eraserTile = document.querySelector<HTMLElement>('dialog[aria-label="Menu"] [title="Eraser"]')!;
     // Eraser has default span 3×1 (104×32 px); hold at (16, 16) from its top-left and drop at cell (2, 0).
     vi.spyOn(eraserTile, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 10, 3 * pitch - 4, 32));
     const p2OriginAfterResize = userApi.getUiState().panels.find((panel) => panel.id === 'p2')!.origin!;

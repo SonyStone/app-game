@@ -10,7 +10,7 @@ export const FileApplicationControls = createContext<(() => JSX.Element) | null>
 
 /**
  * The drawing's file commands, which the File part opens beside itself: `FileCommands`, then Edit layout, which enters
- * board edit mode, and Options, which opens the unified Parts & Options dialog on Interface (`PartsTray`), neither
+ * board edit mode, and Interface, which opens the Menu there (`PartsTray`), neither
  * needing the engine. `onDone` closes the menu once a command ran or a file was picked. The commands are Settings
  * rows (`SettingsRows`), as every list of LEGO's panels.
  */
@@ -27,14 +27,14 @@ export function FileMenu(
     <SettingsRows class={styles.fileMenu} role="menu" label="File">
       <FileCommands commands={props} onDone={() => props.onDone()}>
         <Item icon="edit" label="Edit layout" disabled={false} onSelect={() => done(props.editLayout, props.onDone)} />
-        <Item icon="options" label="Options" disabled={false} onSelect={() => done(props.options, props.onDone)} />
+        <Item icon="options" label="Interface" disabled={false} onSelect={() => done(props.options, props.onDone)} />
       </FileCommands>
     </SettingsRows>
   );
 }
 
 /**
- * The file commands as menu rows, shared by the File part's menu and the File section of Parts & Options: open a
+ * The file commands as menu rows, shared by the File part's menu and the File section of Menu: open a
  * drawing (`.paint` or Photoshop) or a picture to draw over, place an image as a new layer, save the drawing, export the framed picture or
  * the visible canvas as PNG, copy it to the clipboard or share it, and export every layer as PSD. Saved and exported files are browser downloads, or land in Downloads/Paint in the Android
  * app. Each command waits for the engine (`ready`); `onDone` runs once one ran or a file was picked. `children` are the

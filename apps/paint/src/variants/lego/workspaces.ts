@@ -1,3 +1,4 @@
+import { getOwner, runWithOwner } from 'solid-js';
 import { z } from 'zod';
 import { createTransactionalStore } from '../../shared/createTransactionalStore';
 import { decodeSetting, jsonSetting, settingsKeys, settingsStore, workspaceBoardKey } from '../../shared/settings/settingsStore';
@@ -13,8 +14,11 @@ import { swatchPanelParts } from './swatchPanelParts';
  * Procreate-like. The third, Custom, is the user's own board, the one LEGO kept before workspaces existed. Edits to a
  * built-in are kept apart from Custom and from each other, and resetting a built-in brings back its original.
  *
- * Every built-in includes the Options part (`action:options`), the way into Parts & Options and so to the other
+ * Every built-in includes the Options part (`action:options`), the way into Menu and so to the other
  * workspaces; nothing on the board is permanent, and a Back with nothing open opens that menu as well.
+ *
+ * Beside them the user keeps workspaces of their own: `saveAs` copies the shown board under a name, and from then on the
+ * copy is edited like any other. One removed can be brought back until the page closes; the next start forgets its board.
  *
  * The pen menu is stored once for all of them and joins the shown board, so that parts move between the two as between
  * any plates of a board.
@@ -26,7 +30,8 @@ export function createWorkspaces(
   initialGrid?: () => InitialGrid | undefined
 ) {
   const choice = readChoice(coarse);
-  const boards = Object.fromEntries(
+  const owner = getOwner();
+  const boards = new Map<WorkspaceId, ReturnType<typeof createBoard>>(
     workspaceList.map((workspace) => [
       workspace.id,
       workspace.id === 'custom'
@@ -38,24 +43,72 @@ export function createWorkspaces(
             initialGrid
           })
     ])
-  ) as Record<WorkspaceId, ReturnType<typeof createBoard>>;
+  );
+  const boardOf = (id: WorkspaceId) => boards.get(id)!;
+  const openSaved = (id: SavedWorkspaceId, original: Board = defaultBoard) =>
+    boards.set(id, createBoard(onSavingError, { key: workspaceKey(id), original, initialGrid }));
+  choice.saved.forEach(({ id }) => openSaved(id));
   const penMenu = createBoard(onSavingError, { key: 'pen-menu', original: penMenuBoard, builtIn: true });
   const joined = createBoardJoin();
-  const store = createTransactionalStore<{ active: WorkspaceId }>({ active: choice.active });
+  const store = createTransactionalStore<{ active: WorkspaceId; saved: readonly SavedWorkspace[] }>(
+    { active: choice.active, saved: choice.saved },
+    { shallow: true }
+  );
   /** The workspace shown, as published; reactive. */
   const active = () => store.state.active;
   /** The workspace shown, a switch made earlier in this event included; the published one in tracking scopes. */
   const activeNow = () => store.read((s) => s.active);
   let envelope = choice.envelope;
+  /** Keeps the record with `changes` on the device; what cannot be kept lasts until the page closes, and is reported. */
+  const keep = (changes: { active?: WorkspaceId; saved?: readonly SavedWorkspace[]; removed?: readonly string[] }) => {
+    const { saved, ...rest } = changes;
+    const next = {
+      ...envelope,
+      version: choiceVersion,
+      active: activeNow(),
+      ...rest,
+      ...(saved && { saved: saved.map(({ id, name }) => ({ id, name })) })
+    };
+
+    if (!choice.writable || !writeChoice(next)) {
+      onSavingError?.(choiceMessage);
+      return;
+    }
+
+    envelope = next;
+  };
+  /** Removed in this session, so that their boards are still there to bring back. */
+  const removed = new Map<SavedWorkspaceId, { workspace: SavedWorkspace; index: number }>();
+
+  if (choice.removed.length > 0 && choice.writable) {
+    choice.removed.forEach((id) => settingsStore.remove(workspaceKey(id)));
+    const { removed: _, ...rest } = envelope;
+    envelope = rest;
+    writeChoice({ ...envelope, active: choice.storedActive });
+  }
 
   if (choice.fresh) {
     // The first choice is kept at once, so a later stored board cannot change which workspace counts as the start.
-    writeChoice(envelope, choice.active);
+    writeChoice({ ...envelope, version: choiceVersion, active: choice.active });
   }
 
+  /** Shows workspace `id` and keeps the choice, with `changes` to the record made along with it. */
+  function show(id: WorkspaceId, changes: Omit<Parameters<typeof keep>[0], 'active'> = {}) {
+    store.transact((draft) => {
+      draft.active = id;
+      if (changes.saved) {
+        draft.saved = changes.saved;
+      }
+    });
+    keep({ ...changes, active: id });
+  }
+
+  const savedNow = () => store.read((s) => s.saved);
+  const removedIds = () => [...removed.keys()];
+
   return {
-    /** The workspaces in the order they are offered. */
-    list: workspaceList,
+    /** The workspaces in the order they are offered: the built-ins, Custom, then the user's own; reactive. */
+    list: (): readonly WorkspaceEntry[] => [...workspaceList, ...savedNow()],
     /** The workspace the board shows. */
     active,
     /**
@@ -63,10 +116,10 @@ export function createWorkspaces(
      * earlier in the same event.
      */
     board: {
-      board: () => joined.join(boards[active()].board(), penMenu.board()),
-      latest: () => joined.join(boards[activeNow()].latest(), penMenu.latest()),
+      board: () => joined.join(boardOf(active()).board(), penMenu.board()),
+      latest: () => joined.join(boardOf(activeNow()).latest(), penMenu.latest()),
       set(next: Board) {
-        const board = boards[activeNow()];
+        const board = boardOf(activeNow());
         const parts = joined.split(next, board.latest(), penMenu.latest());
         if (parts.board !== board.latest()) {
           board.set(parts.board);
@@ -76,35 +129,78 @@ export function createWorkspaces(
           penMenu.set(parts.menu);
         }
       },
-      reset: () => boards[activeNow()].reset()
+      reset: () => boardOf(activeNow()).reset()
     } satisfies BoardStore,
     /** The pen menu all workspaces share: whether the user changed it, and putting the original back. */
     penMenu: { edited: penMenu.edited, reset: penMenu.reset },
     /** Workspace `id`'s board as it is now, edits included, without the pen menu. */
-    boardOf: (id: WorkspaceId) => boards[id].board(),
-    /** Whether the user's edits to workspace `id` are stored on the device. */
-    edited: (id: WorkspaceId) => boards[id].edited(),
+    boardOf: (id: WorkspaceId) => boardOf(id).board(),
+    /** Whether the user's edits to workspace `id` are stored on the device; a saved workspace is the user's own whole. */
+    edited: (id: WorkspaceId) => !isSaved(id) && boardOf(id).edited(),
     /**
      * Shows workspace `id` and keeps the choice on the device. A refused write keeps the choice until the page closes
-     * and reports through `onSavingError`.
+     * and reports through `onSavingError`. An id that is no workspace, as one removed, changes nothing.
      */
     switchTo(id: WorkspaceId) {
-      if (id === activeNow()) {
-        return;
+      if (id !== activeNow() && [...workspaceList, ...savedNow()].some((workspace) => workspace.id === id)) {
+        show(id);
       }
-
-      store.transact((draft) => {
-        draft.active = id;
-      });
-      if (!choice.writable || !writeChoice(envelope, id)) {
-        onSavingError?.(choiceMessage);
-        return;
-      }
-
-      envelope = { ...envelope, version: choiceVersion, active: id };
     },
     /** Restores workspace `id`'s original board: a built-in's as shipped, Custom's as a first visit had it. */
-    reset: (id: WorkspaceId) => boards[id].reset()
+    reset: (id: WorkspaceId) => boardOf(id).reset(),
+    /**
+     * Keeps a copy of the shown board as a new workspace and shows it; the workspace it was made from stays as it is.
+     * Without `name` it is "My workspace", numbered past the first. Gives the new workspace's id.
+     */
+    saveAs(name?: string): SavedWorkspaceId {
+      const board = boardOf(activeNow()).latest();
+      const saved = savedNow();
+      const id: SavedWorkspaceId = `${savedPrefix}${crypto.randomUUID()}`;
+      runWithOwner(owner, () => openSaved(id, board));
+      boardOf(id).set(board);
+      const label = name?.trim() || freeName(saved.map((workspace) => workspace.name));
+      show(id, { saved: [...saved, savedWorkspace(id, label)] });
+      return id;
+    },
+    /** Names a saved workspace; a blank name changes nothing. */
+    rename(id: SavedWorkspaceId, name: string) {
+      const label = name.trim();
+      if (!label) {
+        return;
+      }
+
+      const saved = savedNow().map((workspace) => (workspace.id === id ? savedWorkspace(id, label) : workspace));
+      store.transact((draft) => {
+        draft.saved = saved;
+      });
+      keep({ saved });
+    },
+    /** Takes a saved workspace away, showing the first built-in in place of the shown one; `restore` brings it back. */
+    remove(id: SavedWorkspaceId) {
+      const saved = savedNow();
+      const index = saved.findIndex((workspace) => workspace.id === id);
+      if (index < 0) {
+        return;
+      }
+
+      removed.set(id, { workspace: saved[index]!, index });
+      show(id === activeNow() ? workspaceList[0].id : activeNow(), {
+        saved: saved.filter((workspace) => workspace.id !== id),
+        removed: removedIds()
+      });
+    },
+    /** Brings back a workspace removed since the page opened, in its old place, and shows it. */
+    restore(id: SavedWorkspaceId) {
+      const entry = removed.get(id);
+      if (!entry) {
+        return;
+      }
+
+      removed.delete(id);
+      const saved = [...savedNow()];
+      saved.splice(entry.index, 0, entry.workspace);
+      show(id, { saved, removed: removedIds() });
+    }
   };
 }
 
@@ -161,7 +257,10 @@ export type Workspaces = ReturnType<typeof createWorkspaces>;
  * What the lists of workspaces and the Workspace part use: the workspaces and their commands, with `switchTo` as the
  * editor wraps it (closing what is open over the board first), and the view's size the miniatures are drawn for.
  */
-export type WorkspaceControls = Pick<Workspaces, 'list' | 'active' | 'boardOf' | 'edited' | 'switchTo' | 'reset'> & {
+export type WorkspaceControls = Pick<
+  Workspaces,
+  'list' | 'active' | 'boardOf' | 'edited' | 'switchTo' | 'reset' | 'saveAs' | 'rename' | 'remove' | 'restore'
+> & {
   /** The view's size, which the miniatures draw the boards at. */
   view: () => { width: number; height: number };
   /** The pen menu shared by the workspaces: whether the user changed it, and putting the original back. */
@@ -171,8 +270,8 @@ export type WorkspaceControls = Pick<Workspaces, 'list' | 'active' | 'boardOf' |
 };
 
 /**
- * Photoshop's layout at the reference cells: the tools in a column docked to the left edge (move, lasso, the brush,
- * the eraser, the fill, and the local undo where Photoshop has its History Brush); along the top the options strip, starting with the menu and the file commands, then the brush's own options as
+ * Photoshop's layout at the reference cells: in the corner the menu, under it the tools in a column docked to the left edge (move, lasso, the brush,
+ * the eraser, the fill, and the local undo where Photoshop has its History Brush); along the top the options strip, starting with the file commands, then the brush's own options as
  * Photoshop's options bar has them (the brush library, Brush settings, then size and opacity as numbers that a drag
  * scrubs, as Photoshop's fields are) with undo and redo; the view's
  * zoom, rotation, full screen and Zen mode at the bottom left, where Photoshop shows the zoom; and on the right edge, docked, the
@@ -188,26 +287,26 @@ export const photoshopBoard: Board = {
       at: { x: 0, y: 0 },
       dock: 'left',
       parts: [
-        part('ps-move', 'action:transform', 0, 0),
-        part('ps-lasso', 'action:lasso', 0, 1),
-        part('ps-brush', 'preset:builtin:soft-round', 0, 2),
-        part('ps-eraser', 'action:eraser', 0, 3),
-        part('ps-fill', 'action:fill', 0, 4),
-        part('ps-history', 'action:local-undo', 0, 5)
+        part('ps-menu', 'action:options', 0, 0),
+        part('ps-move', 'action:transform', 0, 1),
+        part('ps-lasso', 'action:lasso', 0, 2),
+        part('ps-brush', 'preset:builtin:soft-round', 0, 3),
+        part('ps-eraser', 'action:eraser', 0, 4),
+        part('ps-fill', 'action:fill', 0, 5),
+        part('ps-history', 'action:local-undo', 0, 6)
       ]
     },
     {
       id: 'ps-options',
       at: { x: 0, y: 0 },
       parts: [
-        part('ps-menu', 'action:options', 0, 0),
-        part('ps-file', 'action:file', 1, 0),
-        part('ps-brushes', 'action:brushes', 2, 0),
-        part('ps-brush-settings', 'action:brush-editor', 3, 0),
-        { ...part('ps-size', 'value:size', 4, 0, 3), looks: { '3x1': 'number' } },
-        { ...part('ps-opacity', 'value:opacity', 7, 0, 3), looks: { '3x1': 'number' } },
-        part('ps-undo', 'action:undo', 10, 0),
-        part('ps-redo', 'action:redo', 11, 0)
+        part('ps-file', 'action:file', 0, 0),
+        part('ps-brushes', 'action:brushes', 1, 0),
+        part('ps-brush-settings', 'action:brush-editor', 2, 0),
+        { ...part('ps-size', 'value:size', 3, 0, 3), looks: { '3x1': 'number' } },
+        { ...part('ps-opacity', 'value:opacity', 6, 0, 3), looks: { '3x1': 'number' } },
+        part('ps-undo', 'action:undo', 9, 0),
+        part('ps-redo', 'action:redo', 10, 0)
       ]
     },
     {
@@ -298,9 +397,42 @@ export const workspaceList = [
 ] as const satisfies readonly { id: string; name: string; short: string; board: Board }[];
 
 /** A workspace's identifier, as stored in the choice. */
-export type WorkspaceId = (typeof workspaceList)[number]['id'];
+export type WorkspaceId = BuiltInWorkspaceId | SavedWorkspaceId;
 
-/** The settings key for a built-in workspace's edited board. */
+/** Identifies a workspace every device has. */
+export type BuiltInWorkspaceId = (typeof workspaceList)[number]['id'];
+
+/** Identifies a workspace the user saved. */
+export type SavedWorkspaceId = `${typeof savedPrefix}${string}`;
+
+/** A workspace as the lists show it; `short` is the name where the full one does not fit. */
+export type WorkspaceEntry = { readonly id: WorkspaceId; readonly name: string; readonly short: string };
+
+type SavedWorkspace = WorkspaceEntry & { readonly id: SavedWorkspaceId };
+
+/** Whether `id` names a workspace the user saved, which can be renamed and removed. */
+export function isSaved(id: string): id is SavedWorkspaceId {
+  return id.startsWith(savedPrefix);
+}
+
+const savedPrefix = 'saved-';
+
+function savedWorkspace(id: SavedWorkspaceId, name: string): SavedWorkspace {
+  return { id, name, short: name };
+}
+
+/** "My workspace", or with the first free number after it. */
+function freeName(taken: readonly string[]) {
+  const base = 'My workspace';
+  let name = base;
+  for (let number = 2; taken.includes(name); number += 1) {
+    name = `${base} ${number}`;
+  }
+
+  return name;
+}
+
+/** The settings key for the board of a workspace other than Custom: a built-in's edits, or a saved one whole. */
 export function workspaceKey(id: Exclude<WorkspaceId, 'custom'>) {
   return workspaceBoardKey(id);
 }
@@ -326,29 +458,51 @@ const choiceMessage = "The workspace choice can't be saved on this device.";
  * otherwise. A corrupt choice is made anew; a choice a newer version stored is read but never overwritten, and one it
  * names that this version does not know shows Custom.
  */
-function readChoice(coarse: () => boolean) {
+function readChoice(coarse: () => boolean): {
+  active: WorkspaceId;
+  /** The active workspace as stored, which this version may not know. */
+  storedActive: string;
+  saved: readonly SavedWorkspace[];
+  /** Workspaces removed before, whose boards are still stored. */
+  removed: readonly SavedWorkspaceId[];
+  envelope: Record<string, unknown>;
+  writable: boolean;
+  fresh: boolean;
+} {
   const raw = settingsStore.readRaw(choiceKey);
   if (raw === undefined) {
-    return { active: firstWorkspace(coarse), envelope: {}, writable: false, fresh: false };
+    const active = firstWorkspace(coarse);
+    return { active, storedActive: active, saved: [], removed: [], envelope: {}, writable: false, fresh: false };
   }
 
-  const choice = decodeSetting(workspaceChoice, raw);
-  if (choice) {
-    const known = workspaceList.find((workspace) => workspace.id === choice.active)?.id;
+  const record = decodeSetting(workspaceChoice, raw);
+  if (record) {
+    const choice = {
+      record,
+      active: record.active,
+      saved: storedSaved.parse(record.saved).filter((entry) => entry !== null),
+      removed: storedRemoved.parse(record.removed).filter((id) => id !== null)
+    };
+    const saved = choice.saved.map(({ id, name }) => savedWorkspace(id, name));
+    const known = [...workspaceList, ...saved].find((workspace) => workspace.id === choice.active)?.id;
     return {
       active: known ?? 'custom',
-      envelope: choice,
-      writable: (choice.version ?? choiceVersion) <= choiceVersion,
+      storedActive: choice.active,
+      saved,
+      removed: choice.removed,
+      envelope: choice.record,
+      writable: (choice.record.version ?? choiceVersion) <= choiceVersion,
       fresh: false
     };
   }
 
   const existing = settingsStore.readRaw(settingsKeys.workspace.board) != null;
-  return { active: existing ? 'custom' : firstWorkspace(coarse), envelope: {}, writable: true, fresh: true } as const;
+  const active = existing ? 'custom' : firstWorkspace(coarse);
+  return { active, storedActive: active, saved: [], removed: [], envelope: {}, writable: true, fresh: true };
 }
 
 /** A new user's first workspace by the device's pointer. */
-function firstWorkspace(coarse: () => boolean): WorkspaceId {
+function firstWorkspace(coarse: () => boolean): BuiltInWorkspaceId {
   return coarse() ? 'procreate' : 'photoshop';
 }
 
@@ -359,9 +513,14 @@ const workspaceChoice = jsonSetting(choiceKey, undefined, (data) => {
   return parsed.success ? parsed.data : undefined;
 });
 
-/** Keeps `active` with the stored record's other fields; false when storage refused it. */
-function writeChoice(envelope: Record<string, unknown>, active: WorkspaceId) {
-  return settingsStore.write(workspaceChoice, { ...envelope, version: choiceVersion, active });
+const savedId = z.templateLiteral([savedPrefix, z.string().min(1)]);
+/** The user's workspaces in the record; unreadable entries are left out, never the whole record. */
+const storedSaved = z.array(z.object({ id: savedId, name: z.string() }).nullable().catch(null)).catch([]);
+const storedRemoved = z.array(savedId.nullable().catch(null)).catch([]);
+
+/** Keeps the record on the device; false when storage refused it. */
+function writeChoice(record: Record<string, unknown> & { active: string }) {
+  return settingsStore.write(workspaceChoice, record);
 }
 
 /** A part of a built-in board, one cell unless `columns` and `rows` say more. */

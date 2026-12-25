@@ -214,8 +214,8 @@ export const actionParts = [
     },
     View: SymmetryPart
   }),
-  // Opens the Options sheet, the editor's own settings, such as the grid size.
-  action('options', 'interface', 'Options', 'options', (s, f) => ({
+  // Opens the Menu: files, workspaces, the editor's own settings and the parts.
+  action('options', 'interface', 'Menu', 'menu', (s, f) => ({
     onPress: f.command(() => s.operators.dispatch('studio.openOptions', undefined, { source: 'part' }))
   })),
   definePart({
@@ -359,7 +359,7 @@ export function ActionPart(props: {
   const grid = useGrid();
   const name = () =>
     fitText(
-      grid.length(props.span.columns) - actionChrome,
+      grid.length(props.span.columns) - actionChrome(grid.cell()),
       actionNameStyle,
       props.status ?? props.label,
       props.status ? props.statusShort : props.short
@@ -385,14 +385,21 @@ export function ActionPart(props: {
   );
 }
 
-/** How `.action` sets a name: its type, and the pixels its padding, the 20 px icon and the gap take beside it. */
-const actionNameStyle: TextStyle = { size: 11, weight: 600, letterSpacing: -0.25 };
-const actionChrome = 2 * 4 + 20 + 6;
+/** How `.action` sets a name. */
+export const actionNameStyle: TextStyle = { size: 11, weight: 600, letterSpacing: -0.25 };
+
+/**
+ * The pixels `.action` keeps from its name at a grid cell of `cell` pixels: the icon's 20 px as a one-cell tile centers
+ * them, the gap, and the padding after the name.
+ */
+function actionChrome(cell: number) {
+  return (cell - 20) / 2 + 20 + 6 + 2;
+}
 
 /**
  * Shorter names of the actions whose names are long, shown where only these fit. No short name is another part's
  * name or short name, so two parts never show the same caption: Brush settings is "Settings", the editor's own
- * settings are "Options".
+ * settings are in the "Menu".
  */
 export const shortNames: Readonly<Record<string, string>> = {
   'brush-editor': 'Settings',
@@ -483,7 +490,7 @@ function ReadoutPart(props: {
   const grid = useGrid();
   const width = () => grid.length(props.span.columns);
   /** The number beside the icon where both fit, else the number alone, else the icon. */
-  const withIcon = () => fitText(width() - actionChrome, actionNameStyle, props.text) !== undefined;
+  const withIcon = () => fitText(width() - actionChrome(grid.cell()), actionNameStyle, props.text) !== undefined;
   const alone = () => fitText(width() - 2 * 4, actionNameStyle, props.text);
 
   return (

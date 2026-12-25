@@ -74,7 +74,7 @@ export function WorkspaceMenu(props: {
 }) {
   return (
     <SettingsRows class={styles.workspaceMenu} role="listbox" label="Workspaces">
-      <For each={props.workspaces?.list ?? []}>
+      <For each={props.workspaces?.list() ?? []}>
         {(workspace) => (
           <SettingsRow
             id={workspace.id}

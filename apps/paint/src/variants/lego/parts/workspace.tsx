@@ -18,7 +18,7 @@ export const workspacePart = definePart({
   needs: (s, f) => {
     const current = () => {
       const workspaces = s.workspace.workspaces;
-      return workspaces?.list.find((workspace) => workspace.id === workspaces.active());
+      return workspaces?.list().find((workspace) => workspace.id === workspaces.active());
     };
 
     return {

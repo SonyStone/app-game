@@ -345,7 +345,6 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: 4px;
   padding: 0;
   border: 0;
   background: var(--lego-control-bg, transparent);
@@ -357,8 +356,12 @@
     background: var(--lego-hover);
   }
 
+  /* Beside a one-cell sample the name starts where a captioned action's does (see `rowNameGap`). */
   .name {
-    padding-right: 8px;
+    margin-left: calc(16px - var(--lego-cell) / 2);
+    padding-right: 4px;
+    font-size: 11px;
+    letter-spacing: -0.25px;
   }
 }
 
@@ -369,7 +372,10 @@
   gap: 0;
 
   .name {
+    margin-left: 0;
     padding: 0 8px;
+    font-size: inherit;
+    letter-spacing: inherit;
   }
 }
 
@@ -691,6 +697,15 @@
   .name {
     font-size: 11px;
     letter-spacing: -0.25px;
+  }
+
+  /*
+   * A captioned tile starts at its left with the icon where a one-cell tile centers its own, so the icons of a column
+   * of tiles stand under each other and their captions start on one line (see `actionChrome`).
+   */
+  &:has(> svg + span) {
+    justify-content: flex-start;
+    padding: 0 2px 0 calc((var(--lego-cell) - 20px) / 2);
   }
 
   &:has(.name) svg {

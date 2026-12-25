@@ -357,7 +357,7 @@ it('dispatches the registered operator with source "part" when a LEGO action par
   );
   flush();
 
-  for (const label of ['Undo', 'QuickShape', 'Options', 'Mixing', 'Add layer']) {
+  for (const label of ['Undo', 'QuickShape', 'Menu', 'Mixing', 'Add layer']) {
     host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click();
   }
 

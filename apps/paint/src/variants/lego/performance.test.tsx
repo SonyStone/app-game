@@ -345,16 +345,16 @@ it.each([undefined, true] as const)(
 
     setEditing(true);
     await drain();
-    expect(document.querySelector('dialog[aria-label="Parts and Options"]')).toBeNull();
+    expect(document.querySelector('dialog[aria-label="Menu"]')).toBeNull();
     setCatalog('parts');
     await drain();
     intersectAll();
     await drain();
-    const dialog = document.querySelector('dialog[aria-label="Parts and Options"]')!;
+    const dialog = document.querySelector('dialog[aria-label="Menu"]')!;
     expect(dialog.querySelectorAll('[data-mode="preview"]').length).toBeGreaterThan(0);
     setCatalog(undefined);
     await drain();
-    expect(document.querySelector('dialog[aria-label="Parts and Options"]')).toBeNull();
+    expect(document.querySelector('dialog[aria-label="Menu"]')).toBeNull();
     expect(fixture.error()).toBeUndefined();
   }
 );

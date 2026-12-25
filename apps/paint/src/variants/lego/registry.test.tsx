@@ -338,7 +338,7 @@ it('keeps brush tile DOM identity when the library list gains a preset', () => {
       />
     </LegoServicesContext>
   ));
-  document.querySelector<HTMLButtonElement>('nav[aria-label="Parts and options"] [data-item="Brushes"]')!.click();
+  document.querySelector<HTMLButtonElement>('nav[aria-label="Sections"] [data-item="Brushes"]')!.click();
   flush();
   const tile = document.querySelector(`[title="${initial.name}"]`);
   expect(tile).not.toBeNull();
@@ -441,7 +441,7 @@ it('imports a brush file and offers export only for the selected native preset',
   expect(button()).toBeUndefined();
 });
 
-it('gives FileMenu only the five file commands, Edit layout and Options, and closes it after each selection', () => {
+it('gives FileMenu only the five file commands, Edit layout and Interface, and closes it after each selection', () => {
   const { services, spies } = owned(createTestServices);
   const done = vi.fn();
   mount(() => (
@@ -464,7 +464,7 @@ it('gives FileMenu only the five file commands, Edit layout and Options, and clo
     ['Export picture', spies.filePng],
     ['Export layers', spies.filePsd],
     ['Edit layout', spies.editLayout],
-    ['Options', spies.openOptions]
+    ['Interface', spies.openOptions]
   ] as const) {
     [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
       .find((button) => button.textContent?.includes(label))!

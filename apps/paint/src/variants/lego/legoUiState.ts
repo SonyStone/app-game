@@ -17,8 +17,8 @@ import type { CatalogTarget } from './PartsTray';
  *   caller built the event's objects.
  * - A kept popup (`keepPopup`) stays while the canvas is drawn on, until Done, Escape, another popup or a swatch panel.
  * - Options and the ABR viewer close the popup as they open.
- * - A workspace switch closes the popup and the swatch panel, keeping edit mode and Parts & Options.
- * - Entering or leaving edit mode closes the popup, the swatch panel and Parts & Options.
+ * - A workspace switch closes the popup and the swatch panel, keeping edit mode and Menu.
+ * - Entering or leaving edit mode closes the popup, the swatch panel and Menu.
  * - The pen menu opens with nothing else over the board but a kept popup, and closes with a change of edit mode, a
  *   workspace switch and, while the board is used, any modal opening. Editing from Zen mode starts with its plate out.
  * - Zen mode hides the board, so it closes what is open over it, and leaves edit mode; edit mode shows the board and
@@ -135,7 +135,7 @@ export type LegoUi = {
 
 /** A modal dialog with what it opened on. */
 export type LegoModal =
-  /** Parts & Options on `target`'s section. */
+  /** Menu on `target`'s section. */
   | { kind: 'catalog'; target: CatalogTarget }
   /** The brush studio, opened on its Pen page or not, running pen calibration or not. */
   | { kind: 'brushStudio'; startOnPen: boolean; measuring: boolean }
@@ -164,7 +164,7 @@ export type LegoPopup = {
 /** What can happen to the LEGO studio's UI; see `reduceLegoUi`. */
 export type LegoUiEvent =
   | { type: 'openCatalog'; target: CatalogTarget }
-  /** Parts & Options on its Interface section, as the Options part and File → Options open it. */
+  /** Menu on its Interface section, as the Options part and File → Options open it. */
   | { type: 'openOptions' }
   | { type: 'closeCatalog' }
   /** The brush studio, on its first page. */
@@ -194,6 +194,15 @@ export type LegoUiEvent =
   | { type: 'toggleZen' }
   /** Escape or Back: closes the topmost thing open, or nothing. */
   | { type: 'closeTopmost' };
+
+/**
+ * Whether a panel lies over the drawing that a press on the drawing puts away: a popup, a swatch's panel or the pen
+ * menu. A popup kept beside the drawing stays, and a note only tells something.
+ */
+export function coversDrawing(state: LegoUi) {
+  const popup = state.popup && !state.popup.kept && state.popup.popup.kind !== 'note';
+  return state.layout === 'live' && (!!popup || state.openPanel !== undefined || state.penMenu !== undefined);
+}
 
 /** The UI as the studio opens: live, nothing open. */
 export const initialLegoUi: LegoUi = {
@@ -271,7 +280,7 @@ function withoutPenMenu(state: LegoUi): LegoUi {
   return state.penMenu === undefined ? state : { ...state, penMenu: undefined };
 }
 
-/** Edit transitions close the popup, the swatch panel and Parts & Options, and the pen menu unless Zen mode shows it. */
+/** Edit transitions close the popup, the swatch panel and Menu, and the pen menu unless Zen mode shows it. */
 function setLayout(state: LegoUi, layout: LegoUi['layout']): LegoUi {
   const cleared = closeModal(withoutPanel(withoutPopup(state)), 'catalog');
   if (cleared.layout === layout) {

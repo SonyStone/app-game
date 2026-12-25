@@ -9,6 +9,7 @@ import { PartFrame } from './PartFrame';
 import { partDefinition, partDefinitions } from './parts';
 import { shortNames } from './parts/actions';
 import { gridSizeKind } from './parts/options';
+import { presetCaption } from './parts/presets';
 import { brushValueParts, valueCaptions, valueTextWidths } from './parts/values';
 import { createTestServices } from './testServices';
 import { fitsLines, fitText, textWidth } from './textFit';
@@ -102,12 +103,24 @@ it.each([
 
 it.each([
   ['layer:lock', 6, 1, 'Lock transparent pixels'],
-  ['layer:lock', 5, 1, ''],
+  ['layer:lock', 4, 1, ''],
   ['layers:smooth-color', 4, 1, 'Smooth color'],
   ['layers:smooth-color', 3, 2, 'Smooth color'],
   ['layers:smooth-color', 3, 1, '']
 ] as const)('labels %s at %i×%i only where its words fit their lines', (kind, columns, rows, name) => {
   expect(partText(kind, 28, { columns, rows })).toBe(name);
+});
+
+it('shortens a brush name to the brush’s own, and drops it only where no letters would show', () => {
+  const style = { size: 11, weight: 600 };
+  const name = 'Kyle’s Drawing Box - Animator Pencil';
+  const own = textWidth('Animator Pencil', style) + 1;
+  expect(presetCaption(name, textWidth(name, style) + 1, style)).toBe(name);
+  expect(presetCaption(name, own, style)).toBe('Animator Pencil');
+  // Cut by the tile's ellipsis.
+  expect(presetCaption(name, own - 20, style)).toBe('Animator Pencil');
+  expect(presetCaption(name, 30, style)).toBeUndefined();
+  expect(presetCaption('Soft round', 40, style)).toBe('Soft round');
 });
 
 it('names a swatch, a preset and the fore/back pair only where their text fits', () => {
@@ -141,7 +154,7 @@ function partText(kind: string, cell: number, span: { columns: number; rows: num
   return host.textContent ?? '';
 }
 
-it('never shows two parts with the same caption: Brush settings is "Settings" when short, the Options part "Options"', () => {
+it('never shows two parts with the same caption: Brush settings is "Settings" when short, the Menu part "Menu"', () => {
   const definitions = [...partDefinitions, ...brushValueParts, partDefinition(gridSizeKind)!];
   const labels = definitions.map((definition) => definition.label.toLowerCase());
   const shorts = Object.values(shortNames).map((name) => name.toLowerCase());
@@ -149,6 +162,6 @@ it('never shows two parts with the same caption: Brush settings is "Settings" wh
 
   expect(repeated(labels)).toEqual([]);
   expect(repeated([...new Set(labels), ...shorts])).toEqual([]);
-  expect(partDefinition('action:options')!.label).toBe('Options');
+  expect(partDefinition('action:options')!.label).toBe('Menu');
   expect(shortNames['brush-editor']).toBe('Settings');
 });

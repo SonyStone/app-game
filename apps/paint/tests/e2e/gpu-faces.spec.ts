@@ -112,7 +112,7 @@ test('the mounted overview follows the replacement canvas on worker → main →
     const previousCanvas = (await drawing.elementHandle())!;
     expect(await page.evaluate(() => window.__paintDebug!.dispatch('studio.openOptions')))
       .toMatchObject({ status: 'committed', requestId: expect.any(String) });
-    const options = page.getByRole('dialog', { name: 'Parts and Options' });
+    const options = page.getByRole('dialog', { name: 'Menu' });
     const worker = options.getByRole('checkbox', { name: 'Drawing worker' });
     await worker.click();
     await expect.poll(async () => (await paint.waitSettled()).executionMode).toBe(mode);

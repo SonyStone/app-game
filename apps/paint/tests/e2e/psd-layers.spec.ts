@@ -95,7 +95,7 @@ test('Curves put on a layer show while they are dragged, undo as one step and sa
   expect(curves).toMatchObject({ name: 'Curves', content: 'adjustment', clipping: true, settings: { kind: 'curves' } });
   await page.keyboard.press('Escape');
   // Escape also cancels the canvas tool, and shortcuts pressed while that runs are refused.
-  await expect(page.getByRole('dialog', { name: 'Parts and Options' })).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: 'Menu' })).toHaveCount(0);
   await paint.waitSettled();
   await page.keyboard.press('ControlOrMeta+z');
   await expect.poll(center).toBe(untouched);
@@ -210,7 +210,7 @@ test('effects added in Paint show while they are changed, undo step by step and 
   ]);
 
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('dialog', { name: 'Parts and Options' })).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: 'Menu' })).toHaveCount(0);
   await paint.waitSettled();
   // Hiding, the stroke, the drag and the shadow.
   for (let step = 0; step < 4; step++) {
@@ -267,7 +267,7 @@ async function styledDocument() {
 }
 
 async function openFileMenu(page: PaintPage['page']) {
-  await page.getByRole('button', { name: 'Options', exact: true }).click();
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'File', exact: true }).click();
 }
 

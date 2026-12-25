@@ -180,6 +180,72 @@ describe('storage', () => {
   });
 });
 
+describe('saved workspaces', () => {
+  it('copies the shown board under a name of its own, edits it apart from its source and keeps it across reloads', () => {
+    const workspaces = make(() => false);
+    const mine = withPanel(photoshopBoard, 'mine');
+    workspaces.board.set(mine);
+    const id = workspaces.saveAs();
+    workspaces.board.set(withPanel(mine, 'later'));
+    flush();
+    expect(workspaces.active()).toBe(id);
+    expect(workspaces.boardOf('photoshop')).toEqual(mine);
+    expect(workspaces.edited(id)).toBe(false);
+    expect(workspaces.list().map(({ name }) => name)).toEqual(['Photoshop-like', 'Procreate-like', 'Custom', 'My workspace']);
+
+    const second = workspaces.saveAs();
+    flush();
+    expect(workspaces.list().at(-1)!.name).toBe('My workspace 2');
+    workspaces.rename(second, '  Inking ');
+    workspaces.rename(second, ' ');
+
+    const reloaded = make(() => true);
+    expect(reloaded.active()).toBe(second);
+    expect(reloaded.list().slice(3).map(({ name }) => name)).toEqual(['My workspace', 'Inking']);
+    expect(plain(reloaded.boardOf(id))).toEqual(withPanel(mine, 'later'));
+  });
+
+  it('brings a removed workspace back while the page is open, and forgets its board at the next start', () => {
+    const workspaces = make(() => false);
+    const id = workspaces.saveAs('Inking');
+    const other = workspaces.saveAs('Color');
+    workspaces.remove(id);
+    flush();
+    // The shown workspace stays; the removed one is no longer offered.
+    expect(workspaces.active()).toBe(other);
+    expect(workspaces.list().some((workspace) => workspace.id === id)).toBe(false);
+    workspaces.switchTo(id);
+    flush();
+    expect(workspaces.active()).toBe(other);
+
+    workspaces.restore(id);
+    flush();
+    expect(workspaces.active()).toBe(id);
+    expect(workspaces.list().slice(3).map(({ name }) => name)).toEqual(['Inking', 'Color']);
+
+    workspaces.remove(id);
+    flush();
+    expect(workspaces.active()).toBe('photoshop');
+    const stored = settingsStorageName(workspaceKey(id));
+    expect(localStorage.getItem(stored)).not.toBeNull();
+    const reloaded = make(() => false);
+    expect(reloaded.list()).toHaveLength(4);
+    expect(localStorage.getItem(stored)).toBeNull();
+    expect(localStorage.getItem(settingsStorageName(workspaceKey(other)))).not.toBeNull();
+    expect(JSON.parse(localStorage.getItem(choiceStorageName)!)).not.toHaveProperty('removed');
+  });
+
+  it('reads what it can of a damaged list', () => {
+    localStorage.setItem(
+      choiceStorageName,
+      JSON.stringify({ version: 1, active: 'saved-a', saved: [{ id: 'saved-a', name: 'A' }, { id: 7 }, 'x'] })
+    );
+    const workspaces = make(() => false);
+    expect(workspaces.active()).toBe('saved-a');
+    expect(workspaces.list()).toHaveLength(4);
+  });
+});
+
 describe('built-in boards', () => {
   const builtIns = [
     { name: 'Photoshop-like', board: photoshopBoard },

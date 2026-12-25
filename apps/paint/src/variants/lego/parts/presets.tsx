@@ -6,7 +6,8 @@ import { SketchIcon } from '../../../shared/ui/SketchIcon';
 import { useGrid } from '../grid';
 import type { LegoServices } from '../LegoServices';
 import styles from '../LegoStudio.module.css';
-import { fits, type TextStyle } from '../textFit';
+import { fitText, type TextStyle } from '../textFit';
+import { actionNameStyle } from './actions';
 import { definePart, type PartBinding } from './definition';
 
 /** Presets share one static binding; only the stored suffix selects the library entry. */
@@ -66,23 +67,26 @@ export function presetSampleVariant(width: number, height: number): PreviewVaria
 /**
  * Controlled library sample. Its renderer owns only cacheable preview resources and releases them on disposal. From
  * `largePreset` pixels high the sample fills the part over the brush's name; lower, a one-cell sample stands beside
- * it. The name shows where it fits whole; without it, a brush glyph marks the sample's corner. The sample draws the
+ * it. The name shows as `presetCaption` shortens it for the room; a tile too small for any of it has a brush glyph in the
+ * sample's corner instead. The sample draws the
  * brush as it draws now, edits not yet saved included; a dot in the top right corner marks a brush so changed.
  */
 function PresetPart(props: ReturnType<typeof presetNeeds>) {
-  const { length } = useGrid();
+  const { cell, length } = useGrid();
   let tile!: HTMLButtonElement;
   const [palette, setPalette] = createSignal<{ normal: string; active: string; ink: string }>();
   const large = () => length(props.span.rows) >= largePreset;
-  const named = () =>
-    props.preset !== undefined &&
-    fits(
-      props.preset.name,
-      presetNameStyle,
-      length(props.span.columns) - (large() ? 2 * presetNameInset : length(1) + presetNameGap + presetNameInset)
-    );
-  const height = () => length(props.span.rows) - (large() && named() ? 22 : 0);
-  const sampleWidth = () => (large() || !named() ? length(props.span.columns) : length(1));
+  const caption = () =>
+    props.preset &&
+    (large()
+      ? presetCaption(props.preset.name, length(props.span.columns) - 2 * largeNameInset, largeNameStyle)
+      : presetCaption(
+          props.preset.name,
+          length(props.span.columns) - length(1) - rowNameGap(cell()) - rowNameInset,
+          actionNameStyle
+        ));
+  const height = () => length(props.span.rows) - (large() && caption() ? 22 : 0);
+  const sampleWidth = () => (large() || !caption() ? length(props.span.columns) : length(1));
   const variant = () => presetSampleVariant(sampleWidth(), height());
 
   // The preview engine accepts hex colors only; read the CSS palette after mount and whenever theme options change.
@@ -105,7 +109,11 @@ function PresetPart(props: ReturnType<typeof presetNeeds>) {
   createEffect(() => [props.themeKey], readPalette);
 
   const sampleBackground = () => (props.active ? palette()?.active : palette()?.normal);
-  const sampleColor = () => readableStrokeColor(props.color, sampleBackground(), palette()?.ink);
+  // In the catalog the samples stay as they are while the paint color changes: they show brushes, not the next stroke.
+  const sampleColor = () =>
+    props.catalog && palette()
+      ? palette()!.ink
+      : readableStrokeColor(props.color, sampleBackground(), palette()?.ink);
 
   return (
     <button
@@ -116,7 +124,7 @@ function PresetPart(props: ReturnType<typeof presetNeeds>) {
       data-active={props.active ? '' : undefined}
       aria-pressed={props.active ? 'true' : 'false'}
       aria-label={`${props.preset?.name ?? 'Brush'}${props.modified ? ', modified' : ''}`}
-      title={props.modified ? `${props.preset?.name ?? 'Brush'}: changed, not saved` : undefined}
+      title={props.modified ? `${props.preset?.name ?? 'Brush'}: changed, not saved` : props.preset?.name}
       disabled={!props.preset && !props.pinned}
       onClick={props.choose}
     >
@@ -128,7 +136,7 @@ function PresetPart(props: ReturnType<typeof presetNeeds>) {
           <>
             <span
               class={styles.sample}
-              style={{ width: large() || !named() ? '100%' : `${length(1)}px`, height: `${height()}px` }}
+              style={{ width: large() || !caption() ? '100%' : `${length(1)}px`, height: `${height()}px` }}
             >
               <PresetStroke
                 preset={preset()}
@@ -138,10 +146,11 @@ function PresetPart(props: ReturnType<typeof presetNeeds>) {
                 height={height()}
                 background={sampleBackground()}
                 overrideColor
+                passing={!props.catalog}
               />
             </span>
-            <Show when={named()} fallback={<BrushMark />}>
-              <span class={styles.name}>{preset().name}</span>
+            <Show when={caption()} fallback={<BrushMark />}>
+              {(shown) => <span class={styles.name}>{shown()}</span>}
             </Show>
             <Show when={props.modified}>
               <span class={styles.presetModified} aria-hidden="true" />
@@ -152,6 +161,21 @@ function PresetPart(props: ReturnType<typeof presetNeeds>) {
     </button>
   );
 }
+
+/**
+ * The name of a brush as `room` pixels show it set in `style`: whole where it fits, else without the pack it comes
+ * from, as "Animator Pencil" for "Kyle's Drawing Box - Animator Pencil", which the tile cuts with an ellipsis where even
+ * that is longer. Undefined only where the room would hold no more than a few letters.
+ */
+export function presetCaption(name: string, room: number, style: TextStyle) {
+  const own = name.split(packSeparator).at(-1)!.trim() || name;
+  return fitText(room, style, name, own) ?? (room >= shortestCaption ? own : undefined);
+}
+
+/** Photoshop's brush packs put their name before a brush's own, between spaced dashes. */
+const packSeparator = ' - ';
+/** The least room, in CSS pixels, in which the start of a name still tells a brush from its neighbours. */
+const shortestCaption = 40;
 
 /**
  * The brush glyph in a corner of a sample shown without its name, so that a nameless one-cell sample reads as a brush
@@ -204,10 +228,16 @@ function hexRelativeLuminance(hex: string) {
 
 /** The height in CSS pixels from which a preset stacks its sample over its name. */
 const largePreset = 60;
-/** How `.preset` sets a name: its type, its inset from the tile's side and its gap after a one-cell sample. */
-const presetNameStyle: TextStyle = { size: 13, weight: 600 };
-const presetNameInset = 8;
-const presetNameGap = 4;
+/** How `.preset.large` sets a name under its sample: its type and its inset from the tile's sides. */
+const largeNameStyle: TextStyle = { size: 13, weight: 600 };
+const largeNameInset = 8;
+/** The space a lower tile, whose name is set as an action's, keeps after the name. */
+const rowNameInset = 4;
+
+/** From a sample one `cell` wide to its name, which starts under the captions of actions: 20 px icon, 6 px gap. */
+function rowNameGap(cell: number) {
+  return (cell - 20) / 2 + 20 + 6 - cell;
+}
 
 /** The binding of a part that shows the preset `presetId` names, its kind's suffix by default, and paints with it. */
 function presetNeeds(
@@ -233,6 +263,10 @@ function presetNeeds(
     },
     get span() {
       return frame.span;
+    },
+    /** The part is a sample of itself in the catalog, not one to paint with. */
+    get catalog() {
+      return frame.mode === 'preview';
     },
     /** The tool in use paints or erases with this preset. */
     get active() {

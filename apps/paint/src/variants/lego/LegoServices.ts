@@ -27,7 +27,7 @@ import type { WorkspaceControls } from './workspaces';
  *
  * `openBrushStudio` is what the "Brush settings" part runs. `openPen` opens the brush studio on its Pen page, where
  * the pen's pressure lives, with the calibration steps started when `measure`. `options` are the editor's own options,
- * which the "Options" part opens (see `PartsTray`): the grid's cell in use, choosing one, opening the sheet, and the
+ * which the "Menu" part opens (see `PartsTray`): the grid's cell in use, choosing one, opening the sheet, and the
  * workspaces the Workspace part switches between, absent where the host keeps a single board.
  */
 export function createLegoServices(

@@ -71,9 +71,9 @@ it('combines Settings and Parts in one sidebar dialog, opens on Interface or las
     </LegoServicesContext>
   ));
   const families = partFamilies(services.presets.all);
-  const sidebar = () => document.querySelector<HTMLElement>('nav[aria-label="Parts and options"]')!;
+  const sidebar = () => document.querySelector<HTMLElement>('nav[aria-label="Sections"]')!;
   const rows = () => [...sidebar().querySelectorAll<HTMLButtonElement>('[data-item]')];
-  const pane = () => document.querySelector<HTMLElement>('dialog[aria-label="Parts and Options"] section')!;
+  const pane = () => document.querySelector<HTMLElement>('dialog[aria-label="Menu"] section')!;
   const shownParts = () => pane().querySelectorAll('[title]').length;
 
   expect([...sidebar().querySelectorAll('h3')].map((heading) => heading.textContent)).toEqual(['Settings', 'Parts']);
@@ -121,7 +121,7 @@ it('combines Settings and Parts in one sidebar dialog, opens on Interface or las
   // Opening as Options lands on Interface; reopening as Parts restores the last Parts category (Color).
   setOpen(false);
   flush();
-  expect(document.querySelector('dialog[aria-label="Parts and Options"]')).toBeNull();
+  expect(document.querySelector('dialog[aria-label="Menu"]')).toBeNull();
   setInitial('interface');
   setOpen(true);
   flush();
@@ -155,7 +155,7 @@ it("makes the dialog's sections and content two screens, opening under a way bac
       />
     </LegoServicesContext>
   ));
-  const sidebar = () => document.querySelector<HTMLElement>('nav[aria-label="Parts and options"]')!;
+  const sidebar = () => document.querySelector<HTMLElement>('nav[aria-label="Sections"]')!;
   // The split holds the side column, then the section's pane; which one a narrow dialog shows is its `data-view`.
   const split = () => sidebar().parentElement!.parentElement!;
   const pane = () => split().children[1] as HTMLElement;
@@ -204,8 +204,8 @@ it("lists the File menu's commands under Settings → File, each running its com
       />
     </LegoServicesContext>
   ));
-  const sidebar = () => document.querySelector<HTMLElement>('nav[aria-label="Parts and options"]')!;
-  const pane = () => document.querySelector<HTMLElement>('dialog[aria-label="Parts and Options"] section')!;
+  const sidebar = () => document.querySelector<HTMLElement>('nav[aria-label="Sections"]')!;
+  const pane = () => document.querySelector<HTMLElement>('dialog[aria-label="Menu"] section')!;
   const commands = () => [...pane().querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]')];
   const command = (label: string) => commands().find((item) => item.textContent?.startsWith(label))!;
 
@@ -239,7 +239,7 @@ it("lists the File menu's commands under Settings → File, each running its com
   command('Save drawing').click();
   flush();
   expect(files.download).toHaveBeenCalledOnce();
-  expect(document.querySelector('dialog[aria-label="Parts and Options"]')).toBeNull();
+  expect(document.querySelector('dialog[aria-label="Menu"]')).toBeNull();
 
   // A picked file runs its command and closes the dialog too.
   setOpen(true);
@@ -252,7 +252,7 @@ it("lists the File menu's commands under Settings → File, each running its com
   picker.dispatchEvent(new Event('change', { bubbles: true }));
   flush();
   expect(files.place).toHaveBeenCalledWith(picture);
-  expect(document.querySelector('dialog[aria-label="Parts and Options"]')).toBeNull();
+  expect(document.querySelector('dialog[aria-label="Menu"]')).toBeNull();
 });
 
 it('searches parts and kits from any section including Interface, clears with Escape, and marks parts on the board', () => {
@@ -414,7 +414,7 @@ it("lays the File menu's commands out as Settings rows the arrow keys move throu
     'Export picturePNG',
     'Export layersPSD',
     'Edit layout',
-    'Options'
+    'Interface'
   ]);
   expect(items.every((item) => item.hasAttribute('data-item') && item.querySelector('svg'))).toBe(true);
 

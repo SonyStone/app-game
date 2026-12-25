@@ -127,7 +127,7 @@ test('free multi-tile marquee block stays rigid across portrait rotation and ren
 
   // Switch corners to round and verify a 3-column free island has no semicircle bulge on flat edges.
   await page.getByRole('button', { name: 'Done', exact: true }).click();
-  await page.getByRole('button', { name: 'Options', exact: true }).click();
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await page.locator('[data-corners="round"]').click();
   await page.getByRole('button', { name: 'Done', exact: true }).click();
   const contourPath = await page.locator('[data-plate-contour] path').first().getAttribute('d');
@@ -458,7 +458,7 @@ test('Wacom sub-cell edge bridge and inside corners render in one SVG path witho
       .toBe(true);
   };
 
-  await page.getByRole('button', { name: 'Options', exact: true }).click();
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await page.locator('[data-corners="round"]').click();
   await page.getByRole('button', { name: 'Done', exact: true }).click();
   await check();
@@ -618,7 +618,7 @@ async function seedBoard(
 }
 
 async function enterEdit(page: Page) {
-  await page.getByRole('button', { name: 'Options', exact: true }).click();
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await page.getByRole('button', { name: 'Edit layout' }).click();
   await expect(page.getByRole('toolbar', { name: 'Edit layout' })).toBeVisible();
 }

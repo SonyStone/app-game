@@ -1,5 +1,5 @@
 /*
- * The unified Options & Parts modal dialog over the whole viewport: one plate lying on a quiet dialog ground, holding
+ * The Menu, a modal dialog over the whole viewport: one plate lying on a quiet dialog ground, holding
  * the sidebar (title with Done, search, then the Settings and Parts groups) beside the chosen section
  * (`SettingsSplit`). While a part or kit is carried off onto the 1:1 board (`data-away`), the dialog fades and slides
  * out on the GPU without blocking pointer events.
@@ -479,6 +479,30 @@
   &:focus-visible {
     outline: 2px solid var(--lego-accent);
     outline-offset: 2px;
+  }
+}
+
+.workspaceNaming {
+  display: flex;
+  gap: 8px;
+  max-width: 360px;
+}
+
+.workspaceField {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--lego-hit-size);
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--lego-r-tile);
+  background: var(--lego-well);
+  color: var(--lego-ink);
+  font: inherit;
+  font-weight: 600;
+
+  &:focus {
+    outline: 2px solid var(--lego-accent);
+    outline-offset: -2px;
   }
 }
 

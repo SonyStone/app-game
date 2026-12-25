@@ -313,15 +313,15 @@ it('targets floating plates by landing footprint even when pointer is outside th
 it('persists displaced tile placements on commit so moving the blocker away does not snap them back', () => {
   const initial = scene();
   const brushBefore = tile(initial, 'ps-brush');
-  // Drop Undo right on Brush (column 0, row 2 on the left wall).
+  // Drop Undo right on Brush (column 0, row 3 on the left wall).
   const pushedBoard = carry(initial, ['ps-undo'], brushBefore.left, brushBefore.top).commit();
   const afterPush = scene(pushedBoard);
   const brushAfterPush = tile(afterPush, 'ps-brush');
   const historyAfterPush = tile(afterPush, 'ps-history');
 
   expect(brushAfterPush.top).toBe(brushBefore.top + 36);
-  expect(findPart(pushedBoard, 'ps-brush')?.part.placement).toEqual({ corner: 'TL', column: 0, row: 3 });
-  expect(findPart(pushedBoard, 'ps-history')?.part.placement).toEqual({ corner: 'TL', column: 0, row: 6 });
+  expect(findPart(pushedBoard, 'ps-brush')?.part.placement).toEqual({ corner: 'TL', column: 0, row: 4 });
+  expect(findPart(pushedBoard, 'ps-history')?.part.placement).toEqual({ corner: 'TL', column: 0, row: 7 });
 
   // Move Undo away to open canvas; the pushed tools must stay at their new positions.
   const clearedBoard = carry(afterPush, ['ps-undo'], 500, 300).commit();

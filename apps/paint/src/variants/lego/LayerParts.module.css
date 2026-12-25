@@ -38,6 +38,13 @@
     flex-shrink: 0;
   }
 
+  /* A captioned button lines its icon up with those of one-cell tiles, as `.action` in LegoStudio.module.css does. */
+  &:has(> :is(svg, .mixRamp) + span) {
+    justify-content: flex-start;
+    padding-inline: calc((var(--lego-cell) - 20px) / 2) 2px;
+    text-align: left;
+  }
+
   &[aria-pressed='true'] {
     background: var(--lego-accent-soft);
     color: var(--lego-accent-ink);

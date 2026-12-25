@@ -274,7 +274,7 @@ function buildUiState(host: LegoDebugHost) {
   }
 
   const active = workspaces.active();
-  const available = workspaces.list.map(({ id, name }) => ({ id, name, edited: workspaces.edited(id) }));
+  const available = workspaces.list().map(({ id, name }) => ({ id, name, edited: workspaces.edited(id) }));
   const current = available.find(({ id }) => id === active) ?? available[0]!;
   return {
     board: {
@@ -444,7 +444,7 @@ async function executeAction(host: LegoDebugHost, action: LegoUiAction): Promise
       if (!named(action.workspaceId)) {
         return fail('invalid_action', 'Expected a workspace ID.');
       }
-      if (!host.workspaces.list.some(({ id }) => id === action.workspaceId)) {
+      if (!host.workspaces.list().some(({ id }) => id === action.workspaceId)) {
         return fail('unknown_workspace', `Unknown workspace "${action.workspaceId}".`);
       }
       return dispatch('workspace.switch', { id: action.workspaceId });

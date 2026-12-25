@@ -12,6 +12,7 @@ import { dispatchPropertyWrite } from '../../../features/operators';
 import { path } from '../../../features/properties';
 import { SketchIcon } from '../../../shared/ui/SketchIcon';
 import styles from '../LayerParts.module.css';
+import { cellGap } from '../grid';
 import { createDocumentExtension } from '../layers/documentExtension';
 import { createDocumentLayers } from '../layers/documentLayers';
 import { LayerOpenerPart } from '../layers/LayerOpenerPart';
@@ -314,16 +315,17 @@ function LayerListView(props: ReturnType<typeof listNeeds> & { narrow: boolean }
  * Whether a layer button's `label` fits beside its icon (see `.action` in `LayerParts.module.css`): on as many lines
  * as the part's height holds, breaking between words.
  */
-function labelFits(label: string, frame: Pick<PartBinding, 'width' | 'height'>) {
+function labelFits(label: string, frame: Pick<PartBinding, 'width' | 'height' | 'span'>) {
   const lines = Math.floor((frame.height - 2 * layerButtonPadding) / (layerLabelStyle.size * layerLabelLine));
-  return fitsLines(label, layerLabelStyle, frame.width - layerButtonChrome, lines);
+  const cell = (frame.width + cellGap) / frame.span.columns - cellGap;
+  return fitsLines(label, layerLabelStyle, frame.width - (cell - 20) / 2 - layerButtonChrome, lines);
 }
 
 const layerLabelStyle: TextStyle = { size: 11 };
 const layerLabelLine = 1.1;
 const layerButtonPadding = 4;
-/** The pixels a layer button's padding, its 20 px icon and the gap take beside its label. */
-const layerButtonChrome = 2 * layerButtonPadding + 20 + 6;
+/** The pixels a layer button's 20 px icon, the gap and the padding after its label take; the icon's own inset comes on top. */
+const layerButtonChrome = 20 + 6 + 2;
 
 /** How the blend mode button sets its name, and the pixels its padding, the 24 px preview and the gap take. */
 const blendStyle: TextStyle = { size: 13 };

@@ -2,7 +2,7 @@ import { FaceBoardContext } from './GpuFace';
 import { FaceModeSelect, type DeveloperSettings } from '../../features/developer';
 import { editable } from '@app-game/paint-core/input';
 import { createElementSize } from '@solid-primitives/resize-observer';
-import { createEffect, createMemo, createSignal, For, Show, untrack, useContext } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack, useContext } from 'solid-js';
 import { capturePointer } from '../../shared/ui/capturePointer';
 import { PickerScale } from '../../shared/ui/createPickerPixels';
 import {
@@ -27,13 +27,13 @@ import { opaqueData } from './partStorage';
 import dialogStyles from './PartsTray.module.css';
 import { resolveLegoTheme } from './theme';
 import { WorkspacePreview } from './WorkspacePreview';
-import type { WorkspaceControls } from './workspaces';
+import { isSaved, type SavedWorkspaceId, type WorkspaceControls } from './workspaces';
 
 /** Which group of sections the unified Options & Parts dialog opens on. */
 export type CatalogTarget = 'interface' | 'parts';
 
 /**
- * The unified Options & Parts modal Sidebar dialog: one plate, a `SettingsSplit` whose sidebar holds the title with
+ * The Menu, a modal dialog with a sidebar: one plate, a `SettingsSplit` whose sidebar holds the title with
  * `Done`, the search field, and under them two groups (`Settings` with `File`, `Workspaces` and `Interface`, and
  * `Parts` with `Kits` and every part family with counts); on narrow screens, sections and their content become two
  * screens with `SettingsBack`.
@@ -231,7 +231,7 @@ export function PartsTray(props: {
         ref={setDialog}
         class={dialogStyles.dialog}
         data-away={props.away ? '' : undefined}
-        aria-label="Parts and Options"
+        aria-label="Menu"
         onCancel={(event) => {
           event.preventDefault();
           if (query()) {
@@ -240,6 +240,12 @@ export function PartsTray(props: {
           }
 
           props.onClose();
+        }}
+        // A press beside the plate closes the menu, as one beside any other panel does.
+        onClick={(event) => {
+          if (event.target === event.currentTarget || event.target === frame()) {
+            props.onClose();
+          }
         }}
         onKeyDown={(event) => {
           if (event.key === 'Escape') {
@@ -270,7 +276,7 @@ export function PartsTray(props: {
             list={
               <div class={dialogStyles.side}>
                 <div class={dialogStyles.sideHead}>
-                  <h1 class={dialogStyles.name}>Parts &amp; Options</h1>
+                  <h1 class={dialogStyles.name}>Menu</h1>
                   <button type="button" class={dialogStyles.done} onClick={() => props.onClose()}>
                     Done
                   </button>
@@ -306,7 +312,7 @@ export function PartsTray(props: {
                 <Show when={!(needle() && narrow())} fallback={<Results />}>
                   <SettingsList
                     class={dialogStyles.list}
-                    label="Parts and options"
+                    label="Sections"
                     groups={sidebarGroups}
                     items={sidebarItems()}
                     selected={selectedItem().id}
@@ -612,45 +618,68 @@ const presetPlates = Object.fromEntries(
 
 /**
  * The Workspaces section: a card per workspace with its board in miniature, its name and whether it is the active one
- * or holds the user's edits; a tap on a card switches to it. Under them, Edit layout for the active workspace and
- * Reset workspace, which brings back its original board (`onReset` resets the active board), and Reset pen menu once the
- * user changed it.
+ * or holds the user's edits; a tap on a card switches to it. Under them, Edit layout and Save as new, which keeps a
+ * copy of the shown board as a workspace of the user's own and asks for its name; then Rename and Delete for such a
+ * workspace, or Reset workspace for the others, which brings back the original board (`onReset` resets the active
+ * board), and Reset pen menu once the user changed it. A deleted workspace can be brought back while the menu is open.
  */
 function WorkspacesSection(props: { workspaces: WorkspaceControls; onEditLayout?: () => void; onReset: () => void }) {
-  const activeName = () =>
-    props.workspaces.list.find((workspace) => workspace.id === props.workspaces.active())?.name ?? '';
+  const active = () => props.workspaces.list().find((workspace) => workspace.id === props.workspaces.active());
+  const saved = () => {
+    const id = props.workspaces.active();
+    return isSaved(id) ? id : undefined;
+  };
+  const [naming, setNaming] = createSignal<SavedWorkspaceId>();
+  const [deleted, setDeleted] = createSignal<{ id: SavedWorkspaceId; name: string }>();
 
   return (
     <div class={dialogStyles.interface}>
       <div class={dialogStyles.workspaces} role="listbox" aria-label="Workspaces">
-        <For each={props.workspaces.list}>
+        <For each={props.workspaces.list()} keyed={(workspace) => workspace.id}>
           {(workspace) => {
-            const active = () => props.workspaces.active() === workspace.id;
-            const edited = () => workspace.id !== 'custom' && props.workspaces.edited(workspace.id);
+            const shown = () => props.workspaces.active() === workspace().id;
+            const edited = () => workspace().id !== 'custom' && props.workspaces.edited(workspace().id);
             return (
               <button
                 type="button"
                 role="option"
                 class={dialogStyles.workspaceCard}
-                aria-selected={active() ? 'true' : 'false'}
-                data-workspace={workspace.id}
-                data-active={active() ? '' : undefined}
-                onClick={() => props.workspaces.switchTo(workspace.id)}
+                aria-selected={shown() ? 'true' : 'false'}
+                data-workspace={workspace().id}
+                data-active={shown() ? '' : undefined}
+                onClick={() => {
+                  setNaming(undefined);
+                  props.workspaces.switchTo(workspace().id);
+                }}
               >
                 <span class={dialogStyles.workspaceThumb}>
                   <WorkspacePreview
-                    board={props.workspaces.boardOf(workspace.id)}
+                    board={props.workspaces.boardOf(workspace().id)}
                     view={props.workspaces.view()}
                     stretch={props.workspaces.stretch}
                   />
                 </span>
-                <span class={dialogStyles.workspaceName}>{workspace.name}</span>
-                <span class={dialogStyles.workspaceMeta}>{active() ? 'Active' : edited() ? 'Edited' : '\u00a0'}</span>
+                <span class={dialogStyles.workspaceName}>{workspace().name}</span>
+                <span class={dialogStyles.workspaceMeta}>{shown() ? 'Active' : edited() ? 'Edited' : '\u00a0'}</span>
               </button>
             );
           }}
         </For>
       </div>
+      <Show when={naming()} keyed>
+        {(id) => (
+          <WorkspaceName
+            name={active()?.name ?? ''}
+            onDone={(name) => {
+              if (name !== undefined) {
+                props.workspaces.rename(id, name);
+              }
+
+              setNaming(undefined);
+            }}
+          />
+        )}
+      </Show>
       <div class={dialogStyles.interfaceActions}>
         <Show when={props.onEditLayout}>
           {(editLayout) => (
@@ -662,13 +691,66 @@ function WorkspacesSection(props: { workspaces: WorkspaceControls; onEditLayout?
         </Show>
         <button
           type="button"
-          class={dialogStyles.actionSecondary}
-          title={`Bring back the original ${activeName()} layout`}
-          onClick={() => props.onReset()}
+          class={dialogStyles.actionTile}
+          onClick={() => {
+            setDeleted(undefined);
+            setNaming(props.workspaces.saveAs());
+          }}
         >
-          <SketchIcon name="reset" size={18} />
-          <span>Reset workspace</span>
+          <SketchIcon name="plus" size={18} />
+          <span>Save as new</span>
         </button>
+        <Show
+          when={saved()}
+          keyed
+          fallback={
+            <button
+              type="button"
+              class={dialogStyles.actionSecondary}
+              title={`Bring back the original ${active()?.name ?? ''} layout`}
+              onClick={() => props.onReset()}
+            >
+              <SketchIcon name="reset" size={18} />
+              <span>Reset workspace</span>
+            </button>
+          }
+        >
+          {(id) => (
+            <>
+              <button type="button" class={dialogStyles.actionSecondary} onClick={() => setNaming(id)}>
+                <SketchIcon name="rename" size={18} />
+                <span>Rename</span>
+              </button>
+              <button
+                type="button"
+                class={dialogStyles.actionSecondary}
+                onClick={() => {
+                  setNaming(undefined);
+                  setDeleted({ id, name: active()?.name ?? '' });
+                  props.workspaces.remove(id);
+                }}
+              >
+                <SketchIcon name="trash" size={18} />
+                <span>Delete</span>
+              </button>
+            </>
+          )}
+        </Show>
+        <Show when={deleted()} keyed>
+          {(workspace) => (
+            <button
+              type="button"
+              class={dialogStyles.actionSecondary}
+              onClick={() => {
+                setDeleted(undefined);
+                props.workspaces.restore(workspace.id);
+              }}
+            >
+              <SketchIcon name="undo" size={18} />
+              <span>Bring back “{workspace.name}”</span>
+            </button>
+          )}
+        </Show>
         <Show when={props.workspaces.penMenu?.edited()}>
           <button
             type="button"
@@ -682,6 +764,56 @@ function WorkspacesSection(props: { workspaces: WorkspaceControls; onEditLayout?
         </Show>
       </div>
     </div>
+  );
+}
+
+/**
+ * The field that names a saved workspace, its old name selected: Enter, Save and leaving the field keep the name,
+ * Escape gives it up. `onDone` receives the name, or undefined when it was given up.
+ */
+function WorkspaceName(props: { name: string; onDone: (name: string | undefined) => void }) {
+  let field!: HTMLInputElement;
+  let done = false;
+  const finish = (name: string | undefined) => {
+    if (!done) {
+      done = true;
+      props.onDone(name);
+    }
+  };
+  onSettled(() => {
+    field.focus();
+    field.select();
+  });
+
+  return (
+    <form
+      class={dialogStyles.workspaceNaming}
+      onSubmit={(event) => {
+        event.preventDefault();
+        finish(field.value);
+      }}
+    >
+      <input
+        ref={field}
+        type="text"
+        class={dialogStyles.workspaceField}
+        aria-label="Workspace name"
+        value={untrack(() => props.name)}
+        maxlength={60}
+        autocomplete="off"
+        onBlur={() => finish(field.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            finish(undefined);
+          }
+        }}
+      />
+      <button type="submit" class={dialogStyles.done}>
+        Save
+      </button>
+    </form>
   );
 }
 

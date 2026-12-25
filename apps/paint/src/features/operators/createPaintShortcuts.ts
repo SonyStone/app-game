@@ -2,6 +2,7 @@ import { documentOperations } from '@app-game/paint-core/operations/document';
 import { editable, keyboardFocused } from '@app-game/paint-core/input';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { untrack } from 'solid-js';
+import { menuPopoverOpen } from '../../shared/ui/menuPopoverOpen';
 import type { ToolLoan } from '../tool-loan';
 import type { OperatorDispatcher } from './createOperatorRegistry';
 
@@ -191,7 +192,7 @@ export function createPaintShortcuts(options: {
 
   createEventListener(window, 'keydown', (event) => {
     // The browser closes an open menu, such as a selection bar's, on Escape; nothing else happens then.
-    if (event.key === 'Escape' && (openMenu() || options.closePanel())) {
+    if (event.key === 'Escape' && (menuPopoverOpen() || options.closePanel())) {
       return;
     }
 
@@ -281,18 +282,6 @@ function shortcutKey(event: KeyboardEvent) {
   }
 
   return physicalKeys[event.code] ?? (/^Key[A-Z]$/.test(event.code) ? event.code.slice(3).toLowerCase() : typed);
-}
-
-/**
- * Whether a popover menu is open; environments without popovers have none. A popover that only tells something, such as
- * the name of the value under the pen, is no menu: Escape goes past it.
- */
-function openMenu() {
-  try {
-    return document.querySelector(':popover-open:not([role="status"], [aria-hidden="true"])') !== null;
-  } catch {
-    return false;
-  }
 }
 
 const physicalKeys: Record<string, string> = {
