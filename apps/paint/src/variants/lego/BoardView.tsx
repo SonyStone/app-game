@@ -32,6 +32,8 @@ export function BoardView(props: {
   session: {
     host: Pick<PaintSession['host'], 'size'> & Partial<Pick<PaintSession['host'], 'developer'>>;
     tools: Pick<PaintSession['tools'], 'library' | 'current'>;
+    /** Without them, parts that choose a tool only do so for good. */
+    commands?: Pick<PaintSession['commands'], 'borrowTool'>;
   };
   editing: boolean;
   /** Which section the unified Options & Parts dialog is open on, or `undefined` while closed. */
@@ -230,6 +232,7 @@ export function BoardView(props: {
               onEndMenu={() => props.onClosePenMenu?.()}
               onPopup={props.onPopup}
               presets={props.session.tools.library.presets}
+              borrowTool={props.session.commands?.borrowTool}
             />
           )}
         </For>

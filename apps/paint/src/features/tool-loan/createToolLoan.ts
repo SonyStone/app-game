@@ -1,0 +1,149 @@
+import { flush, latest, onCleanup, untrack, type Accessor } from 'solid-js';
+import type { PaintTool } from '../brush';
+
+/**
+ * Lends a tool for as long as its key or button is held, as Photoshop's spring-loaded keys do: `borrow` remembers the
+ * tool in use, the caller then chooses another, and once it is let go the tool in use before comes back, provided that
+ * a pen or mouse drew on the canvas meanwhile. Held without drawing, the choice stays, as after a tap.
+ *
+ * The tool, the preset it draws with and the clear color come back; settings changed meanwhile stay changed. One loan
+ * runs at a time. Must be created within a Solid owner, which ends the loan with it.
+ */
+export function createToolLoan(options: {
+  /** The element whose contacts draw. */
+  stage: Accessor<HTMLElement | undefined>;
+  tool: Accessor<PaintTool>;
+  /** The preset the tool in use draws with. */
+  preset: Accessor<string>;
+  paintsClear: Accessor<boolean>;
+  /** Whether an edit made of several contacts, such as a polygon selection, is still open: its tool then stays. */
+  unfinished: () => boolean;
+  dispatch: (operator: string, params: unknown) => unknown;
+}) {
+  let current: AbortController | undefined;
+  onCleanup(() => current?.abort());
+
+  return {
+    /**
+     * Remembers the tool in use and starts a loan; undefined while another runs. A loan may start with the contact that
+     * is about to draw with the borrowed tool, `drawing`: undefined, then, for a contact that does not draw.
+     */
+    borrow(drawing?: PointerEvent): ToolLoan | undefined {
+      if (current || (drawing && !draws(drawing))) {
+        return undefined;
+      }
+
+      const listening = new AbortController();
+      current = listening;
+      const before = inUse();
+      let contact = drawing?.pointerId;
+      let drew = drawing !== undefined;
+      /** The control was let go, or will not tell: the tool goes back after the contact that draws. */
+      let returning = false;
+      let lapse: ReturnType<typeof setTimeout> | undefined;
+      const { signal } = listening;
+      const end = () => {
+        clearTimeout(lapse);
+        listening.abort();
+        current = undefined;
+      };
+      const giveBack = () => {
+        end();
+        if (drew && !options.unfinished()) {
+          restore(before);
+        }
+      };
+
+      signal.addEventListener('abort', () => clearTimeout(lapse));
+      window.addEventListener(
+        'pointerdown',
+        (event) => {
+          if (draws(event)) {
+            clearTimeout(lapse);
+            contact = event.pointerId;
+            drew = true;
+          }
+        },
+        { capture: true, signal }
+      );
+      for (const type of ['pointerup', 'pointercancel'] as const) {
+        window.addEventListener(
+          type,
+          (event) => {
+            if (event.pointerId !== contact) {
+              return;
+            }
+
+            contact = undefined;
+            if (returning) {
+              // Once the canvas has ended the stroke, which it does on this very event.
+              lapse = setTimeout(giveBack);
+            }
+          },
+          { capture: true, signal }
+        );
+      }
+
+      return {
+        giveBack() {
+          returning = true;
+          if (contact === undefined) {
+            giveBack();
+          }
+        },
+        lose() {
+          returning = true;
+          if (contact === undefined) {
+            lapse = setTimeout(drew ? giveBack : end, lostFor);
+          }
+        },
+        keep: end
+      };
+    }
+  };
+
+  /** Whether `event` starts drawing: a finger on the canvas moves the view. */
+  function draws(event: PointerEvent) {
+    return event.pointerType !== 'touch' && event.target instanceof Node && !!options.stage()?.contains(event.target);
+  }
+
+  function inUse() {
+    return untrack(() => ({
+      tool: latest(options.tool),
+      preset: latest(options.preset),
+      clear: latest(options.paintsClear)
+    }));
+  }
+
+  function restore(before: ReturnType<typeof inUse>) {
+    if (inUse().tool !== before.tool) {
+      options.dispatch('tool.choose', { tool: before.tool });
+      flush();
+    }
+
+    if (inUse().preset !== before.preset) {
+      options.dispatch('brush.selectPreset', { id: before.preset, slot: before.tool === 'eraser' ? 'eraser' : 'brush' });
+      flush();
+    }
+
+    if (inUse().clear !== before.clear) {
+      options.dispatch('color.setClear', { on: before.clear });
+    }
+  }
+}
+
+/** A tool in use only while its control is held. */
+export type ToolLoan = {
+  /** The control was let go: the tool in use before comes back, after a stroke still being drawn. */
+  giveBack: () => void;
+  /**
+   * The system took the control's touch away, as Android does where a pen comes near: nothing will tell when the finger
+   * lifts, so the next stroke is the last with the borrowed tool, if it comes soon.
+   */
+  lose: () => void;
+  /** Ends the loan and leaves the borrowed tool in use. */
+  keep: () => void;
+};
+
+/** Milliseconds a stroke may still start in after the control's touch was taken away. */
+const lostFor = 2000;

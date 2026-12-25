@@ -112,6 +112,8 @@ export function definePart<N extends object, P extends object = N>(spec: {
   property?: PartProperty;
   /** Whether a press on the part ends the pen menu: it is a choice after which the pen draws, not an adjustment. */
   endsMenu?: boolean;
+  /** The part chooses a tool: held while the pen draws, it lends the tool only for so long; see `createPartHold`. */
+  lends?: boolean;
   /** Composition supplied once when a new owner is taken from the box or spawn menu. */
   owned?: Pick<Panel, 'parts'>;
   /** The looks the part can take and the one it takes by itself in a part with `room`. */
@@ -163,6 +165,7 @@ export type PartDefinition = Pick<
   | 'owned'
   | 'property'
   | 'endsMenu'
+  | 'lends'
   | 'hasPopup'
   | 'popupAside'
   | 'render'

@@ -2,6 +2,7 @@ import { documentOperations } from '@app-game/paint-core/operations/document';
 import { editable, keyboardFocused } from '@app-game/paint-core/input';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { untrack } from 'solid-js';
+import type { ToolLoan } from '../tool-loan';
 import type { OperatorDispatcher } from './createOperatorRegistry';
 
 /** Normalized key press passed to declarative shortcut matchers. */
@@ -30,6 +31,8 @@ export type ShortcutBinding = {
    * with Ctrl+C when no selection tool is active) stay intact.
    */
   readonly requireEnabled?: boolean;
+  /** Chooses a tool only for as long as the key is held, where something is drawn meanwhile; see `createToolLoan`. */
+  readonly lends?: boolean;
 };
 
 /**
@@ -133,13 +136,13 @@ export const paintKeymap: readonly ShortcutBinding[] = [
     preventDefault: true
   },
   { match: ({ modifier, key }) => modifier && key === '0', operator: 'camera.resetZoom', preventDefault: true },
-  { match: ({ plain, key }) => plain && key === 'b', operator: 'tool.choose', params: { tool: 'brush' } },
-  { match: ({ plain, key }) => plain && key === 'e', operator: 'tool.choose', params: { tool: 'eraser' } },
-  { match: ({ plain, key }) => plain && key === 'l', operator: 'tool.choose', params: { tool: 'lasso' } },
+  { match: ({ plain, key }) => plain && key === 'b', operator: 'tool.choose', params: { tool: 'brush' }, lends: true },
+  { match: ({ plain, key }) => plain && key === 'e', operator: 'tool.choose', params: { tool: 'eraser' }, lends: true },
+  { match: ({ plain, key }) => plain && key === 'l', operator: 'tool.choose', params: { tool: 'lasso' }, lends: true },
   { match: ({ plain, key }) => plain && key === 'g', operator: 'tool.choose', params: { tool: 'fill' } },
   // Y is Photoshop's History Brush, the nearest relative of the local undo.
   { match: ({ plain, key }) => plain && key === 'y', operator: 'tool.choose', params: { tool: 'local-undo' } },
-  { match: ({ plain, key }) => plain && key === 'w', operator: 'tool.chooseWand' },
+  { match: ({ plain, key }) => plain && key === 'w', operator: 'tool.chooseWand', lends: true },
   { match: ({ plain, event, key }) => plain && !event.repeat && key === 'x', operator: 'color.swap' },
   { match: ({ plain, key }) => plain && key === 'd', operator: 'color.reset' },
   {
@@ -156,7 +159,7 @@ export const paintKeymap: readonly ShortcutBinding[] = [
     requireEnabled: true
   },
   // As Clip Studio's transparent color.
-  { match: ({ plain, event, key }) => plain && !event.repeat && key === 'c', operator: 'color.setClear' },
+  { match: ({ plain, event, key }) => plain && !event.repeat && key === 'c', operator: 'color.setClear', lends: true },
   { match: ({ event }) => event.key === 'Escape', operator: 'session.cancel' },
   { match: ({ plain, key }) => plain && key === '[', operator: 'brush.scaleSize', params: { factor: 0.8 } },
   { match: ({ plain, key }) => plain && key === ']', operator: 'brush.scaleSize', params: { factor: 1.25 } }
@@ -166,7 +169,8 @@ export const paintKeymap: readonly ShortcutBinding[] = [
  * Editor keyboard shortcuts on `window`, backed by the operator dispatcher. Escape closes an open menu or panel, even
  * from its own controls, and then does nothing else; only an Escape with no panel open cancels work in progress.
  * Shortcuts, including that cancel, are ignored in open dialogs and text or form fields. Single-key tool and brush
- * shortcuts ignore presses with Ctrl, Cmd or Alt and IME composition. Letters and brackets typed on non-Latin layouts
+ * shortcuts ignore presses with Ctrl, Cmd or Alt and IME composition; those marked `lends` give the tool back when a
+ * key held while drawing is let go. Letters and brackets typed on non-Latin layouts
  * match by physical key. Ctrl or Cmd with `=`/`+`, `-` and `0` zoom the canvas instead of the page. Must be created
  * within a Solid owner, which removes the listener on disposal.
  */
@@ -175,10 +179,14 @@ export function createPaintShortcuts(options: {
   closePanel: () => boolean;
   /** Operator dispatcher executing matched shortcuts with source `'shortcut'`. */
   operators: Pick<OperatorDispatcher<never>, 'canRun' | 'dispatch'>;
+  /** Starts lending the tool a held key chooses; without it every choice stays. */
+  borrowTool?: () => ToolLoan | undefined;
   /** Declarative bindings in priority order; defaults to `paintKeymap`. */
   keymap?: readonly ShortcutBinding[];
 }) {
   const keymap = options.keymap ?? paintKeymap;
+  /** The key held down for the tool it lends. */
+  let held: { code: string; loan: ToolLoan } | undefined;
 
   createEventListener(window, 'keydown', (event) => {
     // The browser closes an open menu, such as a selection bar's, on Escape; nothing else happens then.
@@ -208,7 +216,29 @@ export function createPaintShortcuts(options: {
       event.preventDefault();
     }
 
+    if (binding.lends) {
+      if (event.repeat) {
+        return;
+      }
+
+      const loan = options.borrowTool?.();
+      if (loan) {
+        held = { code: event.code, loan };
+      }
+    }
+
     void options.operators.dispatch(binding.operator, binding.params, { source: 'shortcut' });
+  });
+  createEventListener(window, 'keyup', (event) => {
+    if (held && event.code === held.code) {
+      held.loan.giveBack();
+      held = undefined;
+    }
+  });
+  // The page misses a key let go in another window.
+  createEventListener(window, 'blur', () => {
+    held?.loan.keep();
+    held = undefined;
   });
 }
 

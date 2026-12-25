@@ -162,6 +162,7 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
       },
       pressureCalibration, developer, library
     },
+    stage,
     guards,
     setError
   });

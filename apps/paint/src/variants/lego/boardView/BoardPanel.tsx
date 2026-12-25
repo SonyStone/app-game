@@ -1,6 +1,7 @@
 import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import { For, Show, untrack } from 'solid-js';
 import type { BrushPreset } from '../../../features/brush-library';
+import type { ToolLoan } from '../../../features/tool-loan';
 import { partData, type Panel, type Rect } from '../board';
 import { registerSemanticNode, semanticBoardId, semanticPanelId, semanticPartId } from '../debug/semanticTree';
 import { FloatingGrip } from '../FloatingGrip';
@@ -11,6 +12,7 @@ import { kindLabel, lookOf, partDefinition } from '../parts';
 import type { Popup } from '../parts/definition';
 import type { VisiblePanelEntry } from '../windows';
 import { rectStyle } from './boardGeometry';
+import { createPartHold } from './createPartHold';
 import { Plate, hasCutout } from './Plate';
 
 /** Stable semantic groups and widget mounts. Only true containers draw a local surface. */
@@ -29,8 +31,11 @@ export function BoardPanel(props: {
   onEndMenu?: () => void;
   onPopup: (anchor: Element, popup: Popup, control?: Element | null) => void;
   presets: () => BrushPreset[];
+  /** Lends the tool of a part while it is held; see `createToolLoan`. */
+  borrowTool?: (drawing?: PointerEvent) => ToolLoan | undefined;
 }) {
   const grid = useGrid();
+  const hold = createPartHold((drawing) => props.borrowTool?.(drawing));
   const panel = () => props.entry.panel;
   const frame = () => props.entry.frame;
   const relative = (r: Rect) => rectStyle({ ...r, left: r.left - frame().rect.left, top: r.top - frame().rect.top });
@@ -210,6 +215,11 @@ export function BoardPanel(props: {
               data-open={props.chain.has(part().id) ? '' : undefined}
               data-selected={isSelected() ? '' : undefined}
               style={relative(rect())}
+              onPointerDown={(event) => {
+                if (!props.editing && !called() && partDefinition(part().kind)?.lends) {
+                  hold(event);
+                }
+              }}
               onClick={(event) => {
                 if (called() && partDefinition(part().kind)?.endsMenu && event.target.closest('button')) {
                   props.onEndMenu?.();

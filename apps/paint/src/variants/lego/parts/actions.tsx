@@ -30,6 +30,9 @@ const symmetryLooks: readonly LookSpec[] = [
  */
 const repeatedActions: ReadonlySet<string> = new Set(['undo', 'redo', 'quickshape', 'mixing']);
 
+/** Tools worth a moment between strokes of another. */
+const lentTools: ReadonlySet<string> = new Set(['eraser', 'lasso']);
+
 /** Single-command definitions. Each binding reads only the capability needed by its button. */
 export const actionParts = [
   action(
@@ -400,6 +403,7 @@ function action<N extends object, P extends object = N>(
     icon,
     defaultSpan,
     endsMenu: !repeatedActions.has(id),
+    lends: lentTools.has(id),
     popup,
     needs: (services, frame) =>
       merge(
