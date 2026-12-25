@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createRendererDouble, createStorageDouble } from '../tests/fixtures/rendererDouble';
 import { startStudioRuntime } from '../tests/fixtures/studioRuntime';
 import { defaultBrush } from './brush';
+import { defaultCamera } from './camera';
 import type { RendererFactory } from './composition/contracts';
 import type { TileChange } from './document';
 import type { SavedDocument } from './storage';
@@ -226,3 +227,51 @@ it('reports device loss as a recoverable session error and Recover restarts the 
     { kind: 'stroke', opId: 4, status: 'committed', revision: 2, dirtyLayers: ['layer-1'] }
   ]);
 });
+
+it.each(['the frame', 'its fence'] as const)(
+  'reports a device lost during %s once, so the notice that offers Restore stays',
+  async (failureAt) => {
+    let lose!: Parameters<RendererFactory>[1];
+    let failing: typeof failureAt | undefined;
+    // Chrome reports the loss first and then rejects the work the device still had.
+    const drop = async () => {
+      failing = undefined;
+      lose('Device was destroyed.', { kind: 'gpu', code: 'lost', message: 'Device was destroyed.' });
+      throw new Error('A valid external Instance reference no longer exists.');
+    };
+    const renderer = createRendererDouble({
+      render: vi.fn(async () => {
+        if (failing === 'the frame') {
+          await drop();
+        }
+      }),
+      submitted: vi.fn(async () => {
+        if (failing === 'its fence') {
+          await drop();
+        }
+      })
+    });
+    const { send, init, next, events } = startStudioRuntime({
+      renderer: async (_canvas, lost) => {
+        lose = lost;
+        return renderer;
+      },
+      storage: createStorageDouble()
+    });
+
+    await init();
+    // A frame long after the last one waits for its own fence.
+    await vi.advanceTimersByTimeAsync(1000);
+    failing = failureAt;
+    send({ type: 'view', camera: { ...defaultCamera(), zoom: 2 }, size: { width: 256, height: 256 }, dpr: 1 });
+    await vi.advanceTimersByTimeAsync(100);
+
+    expect(failing).toBeUndefined();
+    expect(events.filter((event) => event.type === 'error')).toEqual([
+      expect.objectContaining({ code: 'lost', recoverable: true })
+    ]);
+
+    send({ type: 'recover' });
+    await next((event) => event.type === 'ready');
+  }
+);

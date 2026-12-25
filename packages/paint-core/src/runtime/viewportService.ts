@@ -245,7 +245,10 @@ function syncBlending(runtime: Pick<RuntimeState, 'document' | 'emit' | 'frame' 
 
 type DrawRuntime = StatusRuntime & Pick<RuntimeState, 'batch' | 'edit' | 'failure' | 'runClock' | 'selection'>;
 
-/** Presents the primary frame before secondary targets and keeps at most two frames on their way. */
+/**
+ * Presents the primary frame before secondary targets and keeps at most two frames on their way. A frame cut short by
+ * device loss ends quietly, since the loss itself was reported; an exact frame still fails, as its caller reads it back.
+ */
 export async function draw(runtime: DrawRuntime, exact = false) {
   const { clock, document, failure, lifetime, post } = runtime;
   const frameState = runtime.frame;
@@ -267,6 +270,7 @@ export async function draw(runtime: DrawRuntime, exact = false) {
   const revision = document.revision;
   const epoch = frameState.rendererEpoch;
   const frameRenderer = frameState.renderer;
+  const lossReported = () => frameState.lost || epoch !== frameState.rendererEpoch;
   const primary: PrimarySubmission | undefined = viewState.primaryAttached && lifecycle?.needsPresentation
     ? { canvas: viewState.canvas!, revision, epoch }
     : undefined;
@@ -276,6 +280,9 @@ export async function draw(runtime: DrawRuntime, exact = false) {
       await frameRenderer.render(layers, viewState.camera, viewState.size, viewState.dpr, exact, viewState.canvas);
     } catch (error) {
       lifecycle?.noPresentation(frameState.lost ? 'device-lost' : 'failed', revision);
+      if (!exact && lossReported()) {
+        return;
+      }
       throw error;
     } finally {
       frameState.primarySubmission = undefined;
@@ -331,7 +338,9 @@ export async function draw(runtime: DrawRuntime, exact = false) {
     void completion.then((result) => {
       if (!result.ok && frameState.previousFrame === completion) {
         frameState.previousFrame = undefined;
-        failure(result.error, false, undefined, true);
+        if (!lossReported()) {
+          failure(result.error, false, undefined, true);
+        }
       }
     });
   }
@@ -339,6 +348,9 @@ export async function draw(runtime: DrawRuntime, exact = false) {
   if (ready) {
     const result = await ready;
     if (!result.ok) {
+      if (!exact && lossReported()) {
+        return;
+      }
       throw result.error;
     }
   }
