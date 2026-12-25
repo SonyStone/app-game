@@ -4,7 +4,7 @@ import { defaultBrush } from '@app-game/paint-core/brush';
 import { defaultStrokeSettings } from '@app-game/paint-core/strokeSettings';
 import { supportsPaintSymmetry } from '@app-game/paint-core/symmetry';
 import 'fake-indexeddb/auto';
-import { createMemo, createRoot, flush } from 'solid-js';
+import { createEffect, createMemo, createRoot, flush } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { builtInPresets, type BrushPreset } from './brushPresets';
 import { createBrushLibrary } from './createBrushLibrary';
@@ -52,6 +52,32 @@ it('stores user presets and loads them lazily, one at a time or as a list, witho
   expect(resources.map(({ id, pixels }) => [id, [...pixels]])).toEqual([['tip', [1, 2, 3, 4]]]);
   expect(readResources).toHaveBeenCalledExactlyOnceWith(['tip']);
   expect(await second.library.load(marker.id)).toBeUndefined();
+});
+
+it('publishes all stored presets as one change and keeps the list between changes', async () => {
+  const name = crypto.randomUUID();
+  const first = open(name);
+  for (const label of ['One', 'Two', 'Three']) {
+    first.library.add(preset(label));
+  }
+
+  await first.storage.idle();
+  const { library } = open(name);
+  const seen: number[] = [];
+  createRoot((dispose) => {
+    disposers.push(dispose);
+    const count = createMemo(() => library.presets().length - builtInPresets.length);
+    createEffect(count, (value) => void seen.push(value));
+  });
+  flush();
+  await library.loadAll();
+  flush();
+  expect(seen).toEqual([0, 3]);
+  expect(library.presets()).toBe(library.presets());
+
+  const before = library.presets();
+  library.remove(library.presets().at(-1)!.id);
+  expect(library.presets()).toHaveLength(before.length - 1);
 });
 
 it('shows commands a preset added in the same event and tracking readers created then the published list', () => {

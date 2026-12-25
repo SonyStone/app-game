@@ -44,12 +44,21 @@ export function createBrushLibrary(options: {
   const migrations = new Map<string, Promise<void>>();
   let importQueue: Promise<unknown> = Promise.resolve();
   let listing: Promise<void> | undefined;
+  /** What `presets` answers for the staged and the published presets: every change makes another object of them. */
+  const lists = new WeakMap<ReturnType<typeof known>, readonly BrushPreset[]>();
 
   return {
     /** Built-in presets, then the user's presets loaded so far, in creation order; see `loadAll`. */
-    presets(): BrushPreset[] {
-      const user = Object.values(known()).sort((left, right) => left.created - right.created);
-      return [...builtInPresets, ...user.map(withoutCreated)];
+    presets(): readonly BrushPreset[] {
+      const loaded = known();
+      let list = lists.get(loaded);
+      if (!list) {
+        const user = Object.values(loaded).sort((left, right) => left.created - right.created);
+        list = [...builtInPresets, ...user.map(withoutCreated)];
+        lists.set(loaded, list);
+      }
+
+      return list;
     },
     find,
     /** Loads one preset without its images; `undefined` when it does not exist or was deleted. */
@@ -128,7 +137,7 @@ export function createBrushLibrary(options: {
       for (const preset of presets) {
         removed.delete(preset.id);
       }
-      setKnown((current) => Object.assign(Object.create(null), current, ...presets.map((p) => ({ [p.id]: p }))));
+      remember(...presets);
     },
     /**
      * Adds an imported preset with its images, replacing the earlier import of the same `source` in place, so that
@@ -313,9 +322,14 @@ export function createBrushLibrary(options: {
   /** Reads every stored preset, without images, once; later calls share the first read. */
   function loadAll(): Promise<void> {
     listing ??= (async () => {
-      for (const preset of (await options.storage?.readPresets()) ?? []) {
-        if (!removed.has(preset.id) && !Object.hasOwn(known(), preset.id)) {
-          await loadStored(preset);
+      const wanted = ({ id }: StoredPreset) => !removed.has(id) && !Object.hasOwn(known(), id);
+      const stored = ((await options.storage?.readPresets()) ?? []).filter(wanted);
+      // Everything that lists brushes follows each change of the library: a thousand presets must come as one.
+      const ready = new Map(stored.map((record) => [record, readStored(record)]));
+      remember(...[...ready.values()].filter((preset) => preset !== undefined));
+      for (const [record, preset] of ready) {
+        if (!preset && wanted(record)) {
+          await convertStored(record);
         }
       }
     })();
@@ -350,19 +364,29 @@ export function createBrushLibrary(options: {
   }
 
   async function loadStored(record: StoredPreset) {
+    const preset = readStored(record);
+    if (preset) {
+      remember(preset);
+    } else {
+      await convertStored(record);
+    }
+  }
+
+  /** The preset a stored `record` holds, or `undefined` for a legacy one that `convertStored` has to convert first. */
+  function readStored(record: StoredPreset): StoredPreset | undefined {
     if (record.sampledDocument || record.abrDocument) {
       const preset = materializeSampled(record);
       try {
-        remember(restoreSampledProjection(preset));
+        return restoreSampledProjection(preset);
       } catch (cause) {
         reportConversion(preset, cause);
-        remember({ ...preset, unavailable: String(cause) });
+        return { ...preset, unavailable: String(cause) };
       }
-      return;
     }
+
     if (record.nativeDocument) {
       try {
-        remember(readNativePreset(record, record.nativeDocument));
+        return readNativePreset(record, record.nativeDocument);
       } catch (cause) {
         reportConversion(record, cause);
         const fallback = { ...record };
@@ -370,29 +394,32 @@ export function createBrushLibrary(options: {
         if (fallback.settings.engine?.id === legacySampledId) {
           fallback.unavailable = String(cause);
         }
-        remember(fallback);
+
+        return fallback;
       }
-      return;
     }
-    if (
+
+    const legacy =
       record.abrSource ||
       isNative(record) ||
       record.settings.engine?.id === 'abr' ||
-      record.settings.engine?.id === legacySampledId
-    ) {
-      const pending = migrations.get(record.id);
-      if (pending) {
-        return pending;
-      }
-      const converting = migrate(record);
-      migrations.set(record.id, converting);
-      try {
-        await converting;
-      } finally {
-        migrations.delete(record.id);
-      }
-    } else {
-      remember(record);
+      record.settings.engine?.id === legacySampledId;
+    return legacy ? undefined : record;
+  }
+
+  /** Converts a legacy `record` once, writes it back and publishes it. */
+  async function convertStored(record: StoredPreset) {
+    const pending = migrations.get(record.id);
+    if (pending) {
+      return pending;
+    }
+
+    const converting = migrate(record);
+    migrations.set(record.id, converting);
+    try {
+      await converting;
+    } finally {
+      migrations.delete(record.id);
     }
   }
 
@@ -466,8 +493,8 @@ export function createBrushLibrary(options: {
     return { ...original, ...sampledDocument };
   }
 
-  function remember(preset: StoredPreset) {
-    setKnown((current) => Object.assign(Object.create(null), current, { [preset.id]: preset }));
+  function remember(...presets: readonly StoredPreset[]) {
+    setKnown((current) => Object.assign(Object.create(null), current, ...presets.map((p) => ({ [p.id]: p }))));
   }
 
   /** Replaces the loaded presets with what `next` makes of the staged ones. */

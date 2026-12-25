@@ -162,7 +162,10 @@ export function createLegoServices(
     /** Brush presets, drawn stroke previews, recent history, and user-brush management. */
     presets: {
       /** The brushes that can be chosen: the library's, less those being deleted. */
-      all: () => library.presets().filter((entry) => !own.deleting().has(entry.id)),
+      all: (): readonly BrushPreset[] => {
+        const deleting = own.deleting();
+        return deleting.size ? library.presets().filter(({ id }) => !deleting.has(id)) : library.presets();
+      },
       /** The library's brushes, those being deleted included, as the brush library lists them. */
       listed: library.presets,
       /** A preset's images for its sample as it draws now, the images of its edit in the studio included. */

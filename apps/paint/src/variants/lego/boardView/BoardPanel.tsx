@@ -30,7 +30,7 @@ export function BoardPanel(props: {
   /** A part of the pen menu that ends it was used; see `definePart`'s `endsMenu`. */
   onEndMenu?: () => void;
   onPopup: (anchor: Element, popup: Popup, control?: Element | null) => void;
-  presets: () => BrushPreset[];
+  presets: () => readonly BrushPreset[];
   /** Lends the tool of a part while it is held; see `createToolLoan`. */
   borrowTool?: (drawing?: PointerEvent) => ToolLoan | undefined;
 }) {

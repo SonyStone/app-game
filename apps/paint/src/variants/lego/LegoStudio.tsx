@@ -979,7 +979,7 @@ function popupRole(open: Popup | undefined): 'group' | 'dialog' {
 }
 
 /** Accessible label for the transient `.popup` dialog container. */
-function popupLabel(open: Popup | undefined, presets: BrushPreset[]): string {
+function popupLabel(open: Popup | undefined, presets: readonly BrushPreset[]): string {
   if (!open) {
     return 'Popup';
   }
