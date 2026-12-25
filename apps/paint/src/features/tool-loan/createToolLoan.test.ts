@@ -104,6 +104,18 @@ it('puts back the preset and the clear color, and starts only one loan, with a c
   expect(loans.borrow()).toBeDefined();
 });
 
+it('leaves a tool or brush chosen after the first stroke, while the control is still held', () => {
+  const { loans, state, stage } = setup();
+  const loan = loans.borrow()!;
+  state.setTool('eraser');
+  contact(stage, 'pointerdown');
+  contact(stage, 'pointerup');
+  state.setTool('lasso');
+  loan.giveBack();
+  flush();
+  expect(state.tool()).toBe('lasso');
+});
+
 it('keeps the tool of an edit left open, such as a polygon selection', () => {
   const { loans, state, stage } = setup({ unfinished: true });
   const loan = loans.borrow()!;

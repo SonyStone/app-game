@@ -235,9 +235,9 @@ export function createPaintShortcuts(options: {
       held = undefined;
     }
   });
-  // The page misses a key let go in another window.
+  // The page misses a key let go in another window, so it counts as let go.
   createEventListener(window, 'blur', () => {
-    held?.loan.keep();
+    held?.loan.giveBack();
     held = undefined;
   });
 }

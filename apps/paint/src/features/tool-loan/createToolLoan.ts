@@ -6,8 +6,8 @@ import type { PaintTool } from '../brush';
  * tool in use, the caller then chooses another, and once it is let go the tool in use before comes back, provided that
  * a pen or mouse drew on the canvas meanwhile. Held without drawing, the choice stays, as after a tap.
  *
- * The tool, the preset it draws with and the clear color come back; settings changed meanwhile stay changed. One loan
- * runs at a time. Must be created within a Solid owner, which ends the loan with it.
+ * The tool, the preset it draws with and the clear color come back; settings changed meanwhile stay changed, and so does
+ * a tool or brush chosen after the first stroke, which is a choice of its own. One loan runs at a time. Must be created within a Solid owner, which ends the loan with it.
  */
 export function createToolLoan(options: {
   /** The element whose contacts draw. */
@@ -38,6 +38,8 @@ export function createToolLoan(options: {
       const before = inUse();
       let contact = drawing?.pointerId;
       let drew = drawing !== undefined;
+      /** What the control lent, as the first stroke found it. */
+      let lent: ReturnType<typeof inUse> | undefined;
       /** The control was let go, or will not tell: the tool goes back after the contact that draws. */
       let returning = false;
       let lapse: ReturnType<typeof setTimeout> | undefined;
@@ -49,7 +51,9 @@ export function createToolLoan(options: {
       };
       const giveBack = () => {
         end();
-        if (drew && !options.unfinished()) {
+        const { tool, preset, clear } = inUse();
+        const chosen = lent && (tool !== lent.tool || preset !== lent.preset || clear !== lent.clear);
+        if (drew && !chosen && !options.unfinished()) {
           restore(before);
         }
       };
@@ -62,6 +66,7 @@ export function createToolLoan(options: {
             clearTimeout(lapse);
             contact = event.pointerId;
             drew = true;
+            lent ??= inUse();
           }
         },
         { capture: true, signal }
@@ -75,6 +80,8 @@ export function createToolLoan(options: {
             }
 
             contact = undefined;
+            // A loan that began with this contact had not been taken up yet when it came down.
+            lent ??= inUse();
             if (returning) {
               // Once the canvas has ended the stroke, which it does on this very event.
               lapse = setTimeout(giveBack);
