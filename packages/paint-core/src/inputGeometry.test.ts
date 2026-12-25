@@ -3,7 +3,7 @@ import { createRoot } from 'solid-js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { defaultBrush } from './brush';
 import { defaultCamera } from './camera';
-import { attachInput } from './input';
+import { attachInput, uprightNear } from './input';
 
 const disposers: (() => void)[] = [];
 afterEach(() => {
@@ -95,4 +95,21 @@ it.each([false, true])('shares one fresh rect across real, coalesced and predict
     expect.objectContaining({ type: 'samples', samples: [expect.objectContaining({ x: 30, y: 0, pressure: 0.5 })] })
   );
   expect(cursor).toHaveBeenLastCalledWith({ x: 430, y: 300 });
+});
+
+it('rests a twist at quarter turns and leaves them without a jump', () => {
+  const degrees = (angle: number) => (uprightNear((angle * Math.PI) / 180) * 180) / Math.PI;
+  for (const angle of [0, 3.9, -3.9]) {
+    expect(degrees(angle)).toBe(0);
+  }
+
+  expect(degrees(93)).toBeCloseTo(90);
+  expect(degrees(-181)).toBeCloseTo(-180);
+  expect(degrees(8)).toBeCloseTo(8);
+  expect(degrees(45)).toBeCloseTo(45);
+  for (let angle = -100; angle < 100; angle += 0.25) {
+    const step = degrees(angle + 0.25) - degrees(angle);
+    expect(step).toBeGreaterThanOrEqual(-1e-9);
+    expect(step).toBeLessThanOrEqual(0.5 + 1e-9);
+  }
 });

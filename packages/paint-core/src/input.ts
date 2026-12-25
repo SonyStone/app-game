@@ -731,12 +731,20 @@ function canvasContact(event: PointerEvent): CanvasContact {
 }
 
 /**
- * The angle a twist of two fingers gives the view, in radians: `angle`, or the quarter turn it is a few degrees from.
- * Fingers that only zoom twist a little, and none finds its way back to an upright view exactly.
+ * The angle a twist of two fingers gives the view, in radians: `angle`, but the quarter turn itself within a few
+ * degrees of it. Fingers that only zoom twist a little, and none finds its way back to an upright view exactly. Beyond
+ * that reach the view catches up with the fingers over as much again, so that it never jumps.
  */
 export function uprightNear(angle: number) {
-  const quarter = (Math.round(angle / (Math.PI / 2)) * Math.PI) / 2;
-  return Math.abs(angle - quarter) < uprightReach ? quarter : angle;
+  // Adding zero keeps a view turned a little back from upright from resting at minus zero.
+  const quarter = (Math.round(angle / (Math.PI / 2)) * Math.PI) / 2 + 0;
+  const off = angle - quarter;
+  const beyond = Math.abs(off) - uprightReach;
+  if (beyond <= 0) {
+    return quarter;
+  }
+
+  return beyond < uprightReach ? quarter + Math.sign(off) * beyond * 2 : angle;
 }
 
 const uprightReach = (4 * Math.PI) / 180;
