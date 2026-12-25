@@ -226,3 +226,52 @@ test('the storage keeps no more overviews than the drawing and its recent past n
   expect(await hash()).toBe(edited);
   await paint.assertNoUnexpectedErrors();
 });
+
+test('deep undo, redo and reloads show the drawing right while its overviews are collected', async ({ paint }) => {
+  test.setTimeout(120_000);
+  const { page } = paint;
+  await paint.goto();
+  const dispatch = (id: string, params?: unknown) =>
+    page.evaluate(([id, params]) => window.__paintDebug!.dispatch(id as string, params), [id, params] as const);
+  /** The picture from far away, which overviews make, and what it holds. */
+  const far = async () => {
+    await dispatch('camera.navigate', { x: 0, y: 0, zoom: 0.05, angle: 0, mirrored: false });
+    await paint.waitSettled({ persisted: false });
+    const shown = await page.evaluate(async () => (await window.__paintDebug!.readComposedPixels()).data);
+    await dispatch('camera.navigate', { x: 0, y: 0, zoom: 1, angle: 0, mirrored: false });
+    return { shown, hash: await page.evaluate(() => window.__paintDebug!.getDocumentHash()) };
+  };
+  const states: Awaited<ReturnType<typeof far>>[] = [];
+
+  await dispatch('brush.setSize', { size: 90 });
+  for (let count = 0; count < 16; count += 1) {
+    const y = 160 + (count % 8) * 55;
+    await page.mouse.move(420, y);
+    await page.mouse.down();
+    await page.mouse.move(800, y + 30, { steps: 4 });
+    await page.mouse.up();
+    await paint.waitSettled({ persisted: count % 5 === 4 });
+    states.push(await far());
+  }
+
+  const at = async (index: number) => {
+    await paint.waitSettled({ persisted: true });
+    expect(await far()).toEqual(states[index]);
+  };
+  for (let step = 0; step < 12; step += 1) {
+    await page.keyboard.press('ControlOrMeta+z');
+  }
+
+  await at(3);
+  // Long enough for the collection after the save.
+  await page.waitForFunction((from) => performance.now() - from > 7000, await page.evaluate(() => performance.now()));
+  await at(3);
+  for (let step = 0; step < 9; step += 1) {
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+  }
+
+  await at(12);
+  await page.reload();
+  await at(12);
+  await paint.assertNoUnexpectedErrors();
+});

@@ -403,6 +403,60 @@ it('keeps the overviews of the saved drawing and few of its past, however long i
   }
 });
 
+it('keeps every overview right through deep undo and redo, repeated saves and another session', async () => {
+  const name = 'overview-undo';
+  const document = createDocument({ paged: true });
+  const page = { layerId: document.active.id, level: 6, x: 0, y: 0 };
+  const collect = async (store: Awaited<ReturnType<typeof createTileStore>>) => {
+    await store.save(snapshotDocument(document.nodes, document.active.id, defaultCamera()));
+    await store.collect(() => document.snapshots());
+  };
+  /** The page as the stored overviews give it, and as the tiles alone do. */
+  const check = async (store: Awaited<ReturnType<typeof createTileStore>>, pages: ReturnType<typeof createVirtualPages>) => {
+    const layers = [...document.layers];
+    pages.sync(layers);
+    const plain = createVirtualPages(store.read);
+    plain.sync(layers);
+    expect(Buffer.compare(await pages.pagePixels(page), await plain.pagePixels(page))).toBe(0);
+  };
+
+  const store = await createTileStore(name, 0);
+  const pages = createVirtualPages(store.read, undefined, store.overviews);
+  for (let version = 1; version <= 40; version++) {
+    const pixels = new Uint8Array(TILE_BYTES).fill(version * 5);
+    const key = `${version % 3},0`;
+    const after = store.capture(packTile(pixels));
+    document.commit([{ layerId: page.layerId, key, before: document.active.tiles.get(key), after }]);
+    await check(store, pages);
+    if (version % 7 === 0) {
+      await Promise.all([collect(store), collect(store)]);
+    }
+  }
+
+  for (const steps of [30, -12, 5, -23]) {
+    for (let step = 0; step < Math.abs(steps); step++) {
+      if (steps > 0) {
+        document.undo();
+      } else {
+        document.redo();
+      }
+
+      await check(store, pages);
+    }
+
+    await collect(store);
+    await check(store, createVirtualPages(store.read, undefined, store.overviews));
+  }
+
+  await store.close();
+  const reopened = await createTileStore(name, 0);
+  await reopened.load();
+  await reopened.collect(() => []);
+  await check(reopened, createVirtualPages(reopened.read, undefined, reopened.overviews));
+  expect(reopened.stats().missingTiles).toBe(0);
+  await reopened.close();
+});
+
 it('tells overviews that can still be read from those that cannot', () => {
   const page = (key: string, parts?: string[], bytes = 1, touched = 0) => ({ key, bytes, touched, parts });
   const useless = (pages: ReturnType<typeof page>[], pinned: string[] = []) =>
