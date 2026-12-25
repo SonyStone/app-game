@@ -166,9 +166,10 @@ export function createCanvasInput(options: {
    * pressure calibration applied. Two- and three-finger taps undo and redo unless `extra` replaces the touch gestures;
    * `extra.puckPicker` adds controls chosen around the navigation puck, and `extra.puck: false` leaves the puck out for
    * a variant that does not show one: the right button and a pen's side button are then free, and Space pans.
+   * `extra.tapCloses` keeps a tap that puts a variant's menu away from painting.
    */
   return function canvasInput(
-    extra: Pick<CanvasInput, 'touchGestures' | 'puckPicker'> & { puck?: false } = {}
+    extra: Pick<CanvasInput, 'touchGestures' | 'puckPicker' | 'tapCloses'> & { puck?: false } = {}
   ): CanvasInput {
     return {
       camera: camera.current,
@@ -213,6 +214,7 @@ export function createCanvasInput(options: {
       touchGestures: extra.touchGestures ?? { tap: options.touchHistory },
       puck: extra.puck === false ? undefined : camera.navigation,
       puckPicker: extra.puckPicker,
+      tapCloses: extra.tapCloses,
       // Overlays such as the transform box sit over the canvas; the puck opens over them too.
       puckSurface: stage,
       selection: {

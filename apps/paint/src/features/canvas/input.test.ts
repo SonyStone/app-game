@@ -640,6 +640,45 @@ describe('input to worker contract', () => {
     pointer('pointercancel', 400, 300);
     expect(adjust.end).toHaveBeenCalledTimes(2);
   });
+  it('leaves the drawing alone when a tap closes a menu, and keeps every sample of a stroke that does', () => {
+    let closes = true;
+    const tap = { tapCloses: () => closes };
+    const { commands, pointer } = setup(undefined, defaultBrush, undefined, defaultCamera, ...noOptions, tap);
+    pointer('pointerdown', 400, 300, { pointerType: 'pen' });
+    pointer('pointermove', 403, 302, { pointerType: 'pen' });
+    pointer('pointerup', 403, 302, { pointerType: 'pen' });
+    pointer('pointerdown', 400, 300, { pointerType: 'pen' });
+    pointer('pointercancel', 400, 300, { pointerType: 'pen' });
+    expect(commands).toEqual([]);
+
+    pointer('pointerdown', 400, 300, { pointerType: 'pen', pressure: 0.2 });
+    pointer('pointermove', 404, 300, { pointerType: 'pen', pressure: 0.4 });
+    pointer('pointermove', 410, 300, { pointerType: 'pen', pressure: 0.6 });
+    pointer('pointermove', 420, 300, { pointerType: 'pen', pressure: 0.8 });
+    pointer('pointerup', 420, 300, { pointerType: 'pen' });
+    expect(commands.map((command) => command.type)).toEqual(['begin', 'samples', 'samples', 'samples', 'end']);
+    expect(commands.flatMap((command) => ('samples' in command ? command.samples : [])).map(({ x, pressure }) => [x, pressure])).toEqual(
+      [[0, 0.2], [4, 0.4], [10, 0.6], [20, 0.8]]
+    );
+
+    commands.length = 0;
+    closes = false;
+    pointer('pointerdown', 400, 300, { pointerType: 'pen' });
+    pointer('pointerup', 400, 300, { pointerType: 'pen' });
+    expect(commands.map((command) => command.type)).toEqual(['begin', 'end']);
+  });
+  it('holds a fill or a selection back from the tap that closes a menu', () => {
+    const action = { enabled: () => true, run: vi.fn(), end: vi.fn() };
+    const { pointer } = setup(undefined, defaultBrush, action, defaultCamera, ...noOptions, { tapCloses: () => true });
+    pointer('pointerdown', 400, 300);
+    pointer('pointerup', 400, 300);
+    expect(action.run).not.toHaveBeenCalled();
+    pointer('pointerdown', 400, 300);
+    pointer('pointermove', 420, 300);
+    expect(action.run).toHaveBeenCalledOnce();
+    pointer('pointerup', 420, 300);
+    expect(action.end).toHaveBeenCalledOnce();
+  });
   it('keeps CSS coordinates independent of canvas backing resolution', () => {
     const { canvas, commands, pointer } = setup();
     canvas.width = 1600;

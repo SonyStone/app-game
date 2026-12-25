@@ -49,6 +49,12 @@ export function attachInput(
      */
     mapPressure?: (raw: number) => number;
     /**
+     * Whether the press of a pen or a mouse at this moment puts something away that lay over the drawing, as a press
+     * beside an open menu does. Such a contact draws, selects or acts only once it moves: a tap does nothing more than
+     * close, while a stroke begins where it was pressed and loses none of its samples. Off when absent.
+     */
+    tapCloses?: (event: PointerEvent) => boolean;
+    /**
      * Optional contact action, e.g. sampling canvas paint. Consumes the contact without a stroke or touch pan: `run`
      * receives the document point of the contact, `move` the points it is dragged to and `end` its release, or a
      * cancellation with `cancelled` set. Both receive the pen pressure and modifier keys; see `CanvasContact`.
@@ -142,6 +148,8 @@ export function attachInput(
       }
     | { kind: 'select'; id: number; camera: Camera; size: ViewSize }
     | { kind: 'pan'; id: number; previous: Point }
+    /** A press that closed something, held back with its movement until it turns out to be a stroke; see `tapCloses`. */
+    | { kind: 'closing'; id: number; press: PointerEvent; moves: PointerEvent[] }
     | { kind: 'action'; id: number }
     | { kind: 'adjust'; id: number }
     | undefined;
@@ -375,212 +383,228 @@ export function attachInput(
       }
     }
   };
-  canvas.addEventListener(
-    'pointerdown',
-    (event) => {
-      if (!options.ready()) return;
-      const point = local(event);
-      canvas.focus({ preventScroll: true });
-      if (hand && !gesture && !touches.size && event.button === 0 && event.pointerType !== 'touch') {
-        capture(event);
-        gesture = { kind: 'pan', id: event.pointerId, previous: point };
-        event.preventDefault();
-        return;
-      }
-      if (!gesture && !touches.size && event.button === 0 && options.adjust?.enabled(event)) {
-        capture(event);
-        gesture = { kind: 'adjust', id: event.pointerId };
-        options.cursor(undefined);
-        options.adjust.begin(point);
-        event.preventDefault();
-        return;
-      }
-      if (!gesture && !touches.size && event.button === 0 && options.canvasAction?.enabled(event)) {
-        capture(event);
-        gesture = { kind: 'action', id: event.pointerId };
-        options.canvasAction.run(screenToWorld(point, options.camera(), options.size()), canvasContact(event));
-        event.preventDefault();
-        return;
-      }
-      if (event.pointerType === 'touch') {
-        if (gesture?.kind === 'draw' && gesture.held) {
-          heldFingers.add(event.pointerId);
-          gesture.held.fingers(heldFingers.size);
-        }
-
-        if (gesture?.kind === 'draw' || gesture?.kind === 'select' || gesture?.kind === 'action') return;
-        capture(event);
-        if (!touches.size) {
-          stopHold();
-          touchSession = {
-            start: event.timeStamp,
-            camera: options.camera(),
-            origins: new Map(),
-            fingers: 0,
-            moved: false,
-            held: false
-          };
-        }
-        touches.set(event.pointerId, point);
-        if (touchSession) {
-          touchSession.origins.set(event.pointerId, point);
-          touchSession.fingers = Math.max(touchSession.fingers, touches.size);
-          stopHold();
-          const hold = options.touchGestures?.hold;
-          const session = touchSession;
-          if (hold && touches.size === 1 && !session.held)
-            clearHold = makeTimer(
-              () => {
-                clearHold = undefined;
-                if (touchSession !== session || session.moved || touches.size !== 1) return;
-                session.held = true;
-                const drag = hold(screenToWorld(point, options.camera(), options.size()));
-                if (drag) holdDrag = { ...drag, id: event.pointerId };
-              },
-              touchHoldMs,
-              setTimeout
-            );
-        }
-        resetTouch();
-        return;
-      }
-      if (gesture || event.button === 2) return;
-      const eraser = event.pointerType === 'pen' && event.button === 5 ? options.eraser : undefined;
+  /** Starts what a press begins; `held` for a press that waited in a `closing` gesture until it moved. */
+  const press = (event: PointerEvent, held = false) => {
+    if (!options.ready()) return;
+    const point = local(event);
+    canvas.focus({ preventScroll: true });
+    if (hand && !gesture && !touches.size && event.button === 0 && event.pointerType !== 'touch') {
       capture(event);
-      if (event.button === 1) {
-        gesture = { kind: 'pan', id: event.pointerId, previous: point };
-        return;
+      gesture = { kind: 'pan', id: event.pointerId, previous: point };
+      event.preventDefault();
+      return;
+    }
+    if (!gesture && !touches.size && event.button === 0 && options.adjust?.enabled(event)) {
+      capture(event);
+      gesture = { kind: 'adjust', id: event.pointerId };
+      options.cursor(undefined);
+      options.adjust.begin(point);
+      event.preventDefault();
+      return;
+    }
+    if (
+      !held && !gesture && !touches.size && event.pointerType !== 'touch' &&
+      (event.button === 0 || (event.button === 5 && options.eraser)) && options.tapCloses?.(event)
+    ) {
+      capture(event);
+      gesture = { kind: 'closing', id: event.pointerId, press: event, moves: [] };
+      event.preventDefault();
+      return;
+    }
+    if (!gesture && !touches.size && event.button === 0 && options.canvasAction?.enabled(event)) {
+      capture(event);
+      gesture = { kind: 'action', id: event.pointerId };
+      options.canvasAction.run(screenToWorld(point, options.camera(), options.size()), canvasContact(event));
+      event.preventDefault();
+      return;
+    }
+    if (event.pointerType === 'touch') {
+      if (gesture?.kind === 'draw' && gesture.held) {
+        heldFingers.add(event.pointerId);
+        gesture.held.fingers(heldFingers.size);
       }
-      if (event.button !== 0 && !eraser) return;
-      touches.clear();
-      touchStart = undefined;
-      const camera = options.camera();
-      if (options.selection?.enabled() && !eraser) {
-        gesture = { kind: 'select', id: event.pointerId, camera, size: { ...options.size() } };
-        options.selection.begin(screenToWorld(point, camera, gesture.size), {
-          shiftKey: event.shiftKey,
-          altKey: event.altKey
-        });
-        return;
-      }
-      const pressure = pressureOf(event.pointerType, event.pressure);
-      const latest = {
-        ...tabletAxes(event),
-        ...screenToWorld(point, camera, options.size()),
-        pressure,
-        time: event.timeStamp
-      };
-      const brush = eraser ? eraser() : options.brush();
-      gesture = {
-        kind: 'draw',
-        id: event.pointerId,
-        camera,
-        size: { ...options.size() },
-        latest,
-        raw: false,
-        inputTime: event.timeStamp,
-        brush,
-        predicting: false,
-        samples: [latest]
-      };
-      cursorAt(event, point);
-      watchStrokeHold(point);
-      options.send({
-        type: 'begin',
-        brush,
-        modifiers: { altKey: event.altKey },
-        zoom: camera.zoom,
-        samples: [latest]
-      });
-      options.drawn?.(event, brush);
-      if (usesBuildUp(brush)) {
-        stopBuildUp?.();
-        const startedAt = performance.now(),
-          eventStart = latest.time;
-        stopBuildUp = makeTimer(
-          () => {
-            if (gesture?.kind !== 'draw') return;
-            const time = eventStart + performance.now() - startedAt;
-            if (time - gesture.latest.time < 30) return;
-            gesture.latest = { ...gesture.latest, time };
-            options.send({ type: 'samples', samples: [gesture.latest] });
-          },
-          30,
-          setInterval
-        );
-      }
-    },
-    { signal }
-  );
-  canvas.addEventListener(
-    'pointermove',
-    (event) => {
-      const rect = canvas.getBoundingClientRect();
-      const point = local(event, rect);
-      cursorAt(event, point);
-      if (event.pointerType === 'pen' && event.buttons === 0 && !gesture) options.hover?.(event);
-      if (touches.has(event.pointerId)) {
-        touches.set(event.pointerId, point);
-        const origin = touchSession?.origins.get(event.pointerId);
-        if (touchSession && origin && Math.hypot(point.x - origin.x, point.y - origin.y) > touchSlop) {
-          touchSession.moved = true;
-          stopHold();
-        }
-        if (holdDrag?.id === event.pointerId) holdDrag.move(screenToWorld(point, options.camera(), options.size()));
-        if (touchSession?.held) return;
-        const metrics = touchMetrics();
-        if (!metrics || !touchStart) return;
-        const zoom =
-          touchStart.distance > 0
-            ? (touchStart.camera.zoom * metrics.distance) / touchStart.distance
-            : touchStart.camera.zoom;
-        const angle = uprightNear(
-          touchStart.camera.angle +
-            (touchStart.distance > 0
-              ? Math.atan2(Math.sin(metrics.angle - touchStart.angle), Math.cos(metrics.angle - touchStart.angle))
-              : 0)
-        );
-        const next = transformAt(touchStart.camera, options.size(), touchStart.center, zoom, angle);
-        options.navigate(
-          panCamera(next, options.size(), {
-            x: metrics.center.x - touchStart.center.x,
-            y: metrics.center.y - touchStart.center.y
-          })
-        );
-        return;
-      }
-      if (!gesture || gesture.id !== event.pointerId) return;
-      if (gesture.kind === 'action') {
-        options.canvasAction?.move?.(screenToWorld(point, options.camera(), options.size()), canvasContact(event));
-        return;
-      }
-      if (gesture.kind === 'adjust') {
-        options.adjust?.move(point);
-        return;
-      }
-      if (gesture.kind === 'pan') {
-        options.navigate(
-          panCamera(options.camera(), options.size(), {
-            x: point.x - gesture.previous.x,
-            y: point.y - gesture.previous.y
-          })
-        );
-        gesture.previous = point;
-        return;
-      }
-      const coalesced = event.getCoalescedEvents?.() ?? [];
-      if (gesture.kind === 'select') {
-        for (const sample of coalesced.length ? coalesced : [event]) {
-          options.selection?.move(screenToWorld(local(sample, rect), gesture.camera, gesture.size));
-        }
 
-        return;
+      if (gesture?.kind === 'draw' || gesture?.kind === 'select' || gesture?.kind === 'action') return;
+      capture(event);
+      if (!touches.size) {
+        stopHold();
+        touchSession = {
+          start: event.timeStamp,
+          camera: options.camera(),
+          origins: new Map(),
+          fingers: 0,
+          moved: false,
+          held: false
+        };
       }
-      // Raw updates and pointermove contain the same physical samples. Never feed both to the filter.
-      collect(event, !gesture.raw, rect);
-    },
-    { signal }
-  );
+      touches.set(event.pointerId, point);
+      if (touchSession) {
+        touchSession.origins.set(event.pointerId, point);
+        touchSession.fingers = Math.max(touchSession.fingers, touches.size);
+        stopHold();
+        const hold = options.touchGestures?.hold;
+        const session = touchSession;
+        if (hold && touches.size === 1 && !session.held)
+          clearHold = makeTimer(
+            () => {
+              clearHold = undefined;
+              if (touchSession !== session || session.moved || touches.size !== 1) return;
+              session.held = true;
+              const drag = hold(screenToWorld(point, options.camera(), options.size()));
+              if (drag) holdDrag = { ...drag, id: event.pointerId };
+            },
+            touchHoldMs,
+            setTimeout
+          );
+      }
+      resetTouch();
+      return;
+    }
+    if (gesture || event.button === 2) return;
+    const eraser = event.pointerType === 'pen' && event.button === 5 ? options.eraser : undefined;
+    capture(event);
+    if (event.button === 1) {
+      gesture = { kind: 'pan', id: event.pointerId, previous: point };
+      return;
+    }
+    if (event.button !== 0 && !eraser) return;
+    touches.clear();
+    touchStart = undefined;
+    const camera = options.camera();
+    if (options.selection?.enabled() && !eraser) {
+      gesture = { kind: 'select', id: event.pointerId, camera, size: { ...options.size() } };
+      options.selection.begin(screenToWorld(point, camera, gesture.size), {
+        shiftKey: event.shiftKey,
+        altKey: event.altKey
+      });
+      return;
+    }
+    const pressure = pressureOf(event.pointerType, event.pressure);
+    const latest = {
+      ...tabletAxes(event),
+      ...screenToWorld(point, camera, options.size()),
+      pressure,
+      time: event.timeStamp
+    };
+    const brush = eraser ? eraser() : options.brush();
+    gesture = {
+      kind: 'draw',
+      id: event.pointerId,
+      camera,
+      size: { ...options.size() },
+      latest,
+      raw: false,
+      inputTime: event.timeStamp,
+      brush,
+      predicting: false,
+      samples: [latest]
+    };
+    cursorAt(event, point);
+    watchStrokeHold(point);
+    options.send({
+      type: 'begin',
+      brush,
+      modifiers: { altKey: event.altKey },
+      zoom: camera.zoom,
+      samples: [latest]
+    });
+    options.drawn?.(event, brush);
+    if (usesBuildUp(brush)) {
+      stopBuildUp?.();
+      const startedAt = performance.now(),
+        eventStart = latest.time;
+      stopBuildUp = makeTimer(
+        () => {
+          if (gesture?.kind !== 'draw') return;
+          const time = eventStart + performance.now() - startedAt;
+          if (time - gesture.latest.time < 30) return;
+          gesture.latest = { ...gesture.latest, time };
+          options.send({ type: 'samples', samples: [gesture.latest] });
+        },
+        30,
+        setInterval
+      );
+    }
+  };
+  canvas.addEventListener('pointerdown', (event) => press(event), { signal });
+  const move = (event: PointerEvent) => {
+    const rect = canvas.getBoundingClientRect();
+    const point = local(event, rect);
+    cursorAt(event, point);
+    if (event.pointerType === 'pen' && event.buttons === 0 && !gesture) options.hover?.(event);
+    if (touches.has(event.pointerId)) {
+      touches.set(event.pointerId, point);
+      const origin = touchSession?.origins.get(event.pointerId);
+      if (touchSession && origin && Math.hypot(point.x - origin.x, point.y - origin.y) > touchSlop) {
+        touchSession.moved = true;
+        stopHold();
+      }
+      if (holdDrag?.id === event.pointerId) holdDrag.move(screenToWorld(point, options.camera(), options.size()));
+      if (touchSession?.held) return;
+      const metrics = touchMetrics();
+      if (!metrics || !touchStart) return;
+      const zoom =
+        touchStart.distance > 0
+          ? (touchStart.camera.zoom * metrics.distance) / touchStart.distance
+          : touchStart.camera.zoom;
+      const angle = uprightNear(
+        touchStart.camera.angle +
+          (touchStart.distance > 0
+            ? Math.atan2(Math.sin(metrics.angle - touchStart.angle), Math.cos(metrics.angle - touchStart.angle))
+            : 0)
+      );
+      const next = transformAt(touchStart.camera, options.size(), touchStart.center, zoom, angle);
+      options.navigate(
+        panCamera(next, options.size(), {
+          x: metrics.center.x - touchStart.center.x,
+          y: metrics.center.y - touchStart.center.y
+        })
+      );
+      return;
+    }
+    if (!gesture || gesture.id !== event.pointerId) return;
+    if (gesture.kind === 'closing') {
+      const closing = gesture;
+      const origin = local(closing.press, rect);
+      closing.moves.push(event);
+      if (Math.hypot(point.x - origin.x, point.y - origin.y) > closingTapSlop) {
+        gesture = undefined;
+        press(closing.press, true);
+        closing.moves.forEach(move);
+      }
+
+      return;
+    }
+    if (gesture.kind === 'action') {
+      options.canvasAction?.move?.(screenToWorld(point, options.camera(), options.size()), canvasContact(event));
+      return;
+    }
+    if (gesture.kind === 'adjust') {
+      options.adjust?.move(point);
+      return;
+    }
+    if (gesture.kind === 'pan') {
+      options.navigate(
+        panCamera(options.camera(), options.size(), {
+          x: point.x - gesture.previous.x,
+          y: point.y - gesture.previous.y
+        })
+      );
+      gesture.previous = point;
+      return;
+    }
+    const coalesced = event.getCoalescedEvents?.() ?? [];
+    if (gesture.kind === 'select') {
+      for (const sample of coalesced.length ? coalesced : [event]) {
+        options.selection?.move(screenToWorld(local(sample, rect), gesture.camera, gesture.size));
+      }
+
+      return;
+    }
+    // Raw updates and pointermove contain the same physical samples. Never feed both to the filter.
+    collect(event, !gesture.raw, rect);
+  };
+  canvas.addEventListener('pointermove', move, { signal });
   canvas.addEventListener(
     'pointerup',
     (event) => {
@@ -754,6 +778,9 @@ const touchTapMs = 350;
 
 /** How long one finger must stay still, in milliseconds, to count as a hold. */
 const touchHoldMs = 500;
+
+/** Distance in CSS pixels a pen or mouse may move in a tap that only closes something; see `tapCloses`. */
+const closingTapSlop = 6;
 
 /** Distance in CSS pixels a finger may move during a tap or hold. */
 const touchSlop = 10;
