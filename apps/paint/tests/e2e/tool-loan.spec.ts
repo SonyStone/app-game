@@ -36,6 +36,36 @@ test('a part held by a finger lends its tool to the strokes drawn meanwhile', as
   await expect(clear).toHaveAttribute('aria-pressed', 'false');
 });
 
+test('in Zen mode the edge button held by the free hand erases, and tapped calls the menu', async ({ paint }) => {
+  await paint.goto();
+  const { page } = paint;
+  const finger = await touch(page);
+  const paintsClear = () => page.locator('[data-side] span[class*="clearColor"]').count();
+  await page.keyboard.press('Tab');
+  const box = (await page.getByRole('button', { name: 'Pen menu' }).boundingBox())!;
+  const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+
+  await stroke(page, 300);
+  const painted = await page.evaluate(() => window.__paintDebug!.getLayerTileHashes());
+  await finger.down(at);
+  await expect.poll(paintsClear).toBe(1);
+  await stroke(page, 300);
+  await finger.up();
+  await expect.poll(paintsClear).toBe(0);
+  expect(await page.evaluate(() => window.__paintDebug!.getLayerTileHashes())).not.toEqual(painted);
+
+  // Held without drawing it changes nothing, and it does not call the menu.
+  await finger.down(at);
+  await expect.poll(paintsClear).toBe(1);
+  await finger.up();
+  await expect.poll(paintsClear).toBe(0);
+  await expect(page.locator('[data-pen-menu]')).toHaveCount(0);
+
+  await finger.down(at);
+  await finger.up();
+  await expect(page.locator('[data-pen-menu]')).toBeVisible();
+});
+
 test('a tool key held while drawing gives the tool back, and a tap of it keeps the tool', async ({ paint }) => {
   await paint.goto();
   const { page } = paint;

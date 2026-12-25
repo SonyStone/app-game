@@ -164,6 +164,27 @@ export class UxScenarioTracer {
     }
   }
 
+  /** Holds a key with the free hand while `draw` runs: one step without travel, the pen staying where it works. */
+  async holdKey(label: string, key: string, draw: () => Promise<void>): Promise<void> {
+    await this.key(label);
+    await this.page.keyboard.down(key);
+    await draw();
+    await this.page.keyboard.up(key);
+  }
+
+  /** Holds `locator` with a finger of the free hand while `draw` runs, likewise one step. */
+  async hold(label: string, locator: Locator, draw: () => Promise<void>): Promise<void> {
+    const at = centerOf(await requireBox(locator, label));
+    const client = await this.page.context().newCDPSession(this.page);
+    await this.key(label);
+    await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] });
+    // The free hand rests on the control before the pen comes down.
+    await this.page.waitForTimeout(250);
+    await draw();
+    await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await client.detach();
+  }
+
   /**
    * Calls the pen menu to the work point, or another place of the drawing, with the pen's side button, or puts the open one away: a step of the pen hand
    * without travel, the palm staying down.

@@ -110,12 +110,10 @@ export async function runZenScenarios(
     await settled();
   });
   await scenario(['erase-same-brush', 'Erase with the SAME brush', 'workflow', 1], async (t) => {
-    await t.callPenMenu();
-    await t.click('Clear color', 'tap', button('clear'));
-    await t.canvasGesture(stroke(origin.y));
-    await settled();
-    await t.callPenMenu();
-    await t.click('Back to the color', 'tap', button('clear'));
+    await t.hold('Hold the edge button', page.getByRole('button', { name: 'Pen menu' }), async () => {
+      await t.canvasGesture(stroke(origin.y));
+      await settled();
+    });
   });
   await scenario(['erase-other-brush', 'Erase with a different brush', 'workflow', 2], async (t) => {
     await t.callPenMenu();

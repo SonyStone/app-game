@@ -85,8 +85,9 @@ export function createToolLoan(options: {
       }
 
       return {
-        giveBack() {
+        giveBack(always = false) {
           returning = true;
+          drew ||= always;
           if (contact === undefined) {
             giveBack();
           }
@@ -134,8 +135,11 @@ export function createToolLoan(options: {
 
 /** A tool in use only while its control is held. */
 export type ToolLoan = {
-  /** The control was let go: the tool in use before comes back, after a stroke still being drawn. */
-  giveBack: () => void;
+  /**
+   * The control was let go: the tool in use before comes back, after a stroke still being drawn. With `always` it does
+   * so even if nothing was drawn, for a control that chooses nothing by itself.
+   */
+  giveBack: (always?: boolean) => void;
   /**
    * The system took the control's touch away, as Android does where a pen comes near: nothing will tell when the finger
    * lifts, so the next stroke is the last with the borrowed tool, if it comes soon.

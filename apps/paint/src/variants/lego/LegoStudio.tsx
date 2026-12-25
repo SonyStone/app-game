@@ -625,6 +625,8 @@ export function LegoStudio(
                     clear={session.tools.brushTools.paintsClear()}
                     open={ui().penMenu !== undefined}
                     onToggle={() => services.operators.dispatch('studio.togglePenMenu', undefined, { source: 'part' })}
+                    borrow={session.commands.borrowTool}
+                    onHold={() => services.operators.dispatch('color.setClear', { on: true }, { source: 'part' })}
                   />
                 </Show>
                 {paintDebugEnabled && (

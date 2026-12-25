@@ -511,21 +511,23 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
       par: 1,
       origin
     });
-    // Erasing with the brush in use is painting with the clear color, which lies where the colors do.
-    const chooseClear = async (label: string) => {
-      if (workspace === 'procreate') {
-        await t.click('Color', 'menu', part('color').getByRole('button'));
-      }
-
-      await t.click(label, 'tap', page.getByRole('button', { name: 'Clear color', exact: true }).last());
+    // Erasing with the brush in use is painting with the clear color, held by the free hand: its key at a desk, its
+    // tile between the sliders on a tablet.
+    const erase = async () => {
+      await t.canvasGesture([
+        { x: origin.x - 40, y: origin.y },
+        { x: origin.x + 40, y: origin.y }
+      ]);
+      await waitSettled(page);
     };
-    await chooseClear('Clear color');
-    await t.canvasGesture([
-      { x: origin.x - 40, y: origin.y },
-      { x: origin.x + 40, y: origin.y }
-    ]);
-    await waitSettled(page);
-    await chooseClear('Back to the color');
+    const before = await docHash(page);
+    if (workspace === 'photoshop') {
+      await t.holdKey('Hold C', 'c', erase);
+    } else {
+      await t.hold('Hold Clear color', part('clear').getByRole('button'), erase);
+    }
+
+    expect(await docHash(page)).not.toBe(before);
     results.push(t.finish());
   }
 
@@ -539,17 +541,23 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
       par: 2,
       origin
     });
-    await t.click('Eraser', 'tap', part('eraser').getByRole('button'));
-    await t.click('Brushes (eraser list)', 'menu', part('brushes').getByRole('button'));
-    const eraserPreset = page.locator('[role="listbox"] [role="option"][aria-selected="false"]').first();
-    await t.click('Pick eraser brush', 'tap', eraserPreset);
-    await page.keyboard.press('Escape');
-    await t.canvasGesture([
-      { x: origin.x - 40, y: origin.y + 20 },
-      { x: origin.x + 40, y: origin.y + 20 }
-    ]);
-    await waitSettled(page);
-    await t.click('Back to brush', 'tap', part('eraser').getByRole('button'));
+    // The eraser keeps a brush of its own, chosen once.
+    const erase = async () => {
+      await t.canvasGesture([
+        { x: origin.x - 40, y: origin.y + 20 },
+        { x: origin.x + 40, y: origin.y + 20 }
+      ]);
+      await waitSettled(page);
+    };
+    if (workspace === 'photoshop') {
+      await t.holdKey('Hold E', 'e', erase);
+    } else {
+      await t.click('Eraser', 'tap', part('eraser').getByRole('button'));
+      await erase();
+      await t.click('Back to brush', 'tap', part('eraser').getByRole('button'));
+    }
+
+    await expect.poll(() => page.evaluate(() => window.__paintDebug!.getState().tool)).toBe('brush');
     results.push(t.finish());
   }
 

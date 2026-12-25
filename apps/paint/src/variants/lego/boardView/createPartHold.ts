@@ -5,9 +5,10 @@ import { flush, onCleanup } from 'solid-js';
  * Press handling of the parts that choose a tool, beside their own click: a part held down is pressed at once, without
  * waiting for the lift, so that the other hand can draw with its tool meanwhile; the lift then gives the tool back, as
  * `borrow`'s loan does. A short press is the part's own click, and so is a long one that nothing was drawn under, but
- * for the wait. Must be created within a Solid owner.
+ * for the wait. With `take` a hold does that instead of the part's click, and its tool always goes back. Must be created
+ * within a Solid owner.
  */
-export function createPartHold(borrow: (drawing?: PointerEvent) => ToolLoan | undefined) {
+export function createPartHold(borrow: (drawing?: PointerEvent) => ToolLoan | undefined, take?: () => void) {
   let holding: AbortController | undefined;
   onCleanup(() => holding?.abort());
 
@@ -21,7 +22,7 @@ export function createPartHold(borrow: (drawing?: PointerEvent) => ToolLoan | un
     holding = controller;
     const { signal } = controller;
     let loan: ToolLoan | undefined;
-    const take = (drawing?: PointerEvent) => {
+    const start = (drawing?: PointerEvent) => {
       if (loan) {
         return;
       }
@@ -29,11 +30,16 @@ export function createPartHold(borrow: (drawing?: PointerEvent) => ToolLoan | un
       loan = borrow(drawing);
       if (loan) {
         clearTimeout(timer);
-        button.click();
+        if (take) {
+          take();
+        } else {
+          button.click();
+        }
+
         flush();
       }
     };
-    const timer = setTimeout(take, holdAfter);
+    const timer = setTimeout(start, holdAfter);
     const end = () => {
       controller.abort();
       holding = undefined;
@@ -43,7 +49,7 @@ export function createPartHold(borrow: (drawing?: PointerEvent) => ToolLoan | un
     window.addEventListener(
       'pointerdown',
       // The pen may come down before the press counts as a hold: its stroke is drawn with this tool already.
-      take,
+      start,
       { capture: true, signal }
     );
     window.addEventListener(
@@ -53,7 +59,7 @@ export function createPartHold(borrow: (drawing?: PointerEvent) => ToolLoan | un
           end();
           if (loan) {
             skipClick(button);
-            loan.giveBack();
+            loan.giveBack(take !== undefined);
           }
         }
       },
