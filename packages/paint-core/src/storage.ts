@@ -378,7 +378,8 @@ export function toBase64(pixels: Uint8Array | Uint8ClampedArray): string {
   return btoa(text);
 }
 
-function fromBase64(text: string): Uint8Array {
+/** The bytes {@link toBase64} encoded. */
+export function fromBase64(text: string): Uint8Array {
   return Uint8Array.from(atob(text), (character) => character.charCodeAt(0));
 }
 

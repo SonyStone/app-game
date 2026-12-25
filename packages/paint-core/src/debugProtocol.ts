@@ -1,3 +1,4 @@
+import type { AdjustmentSettings } from './adjustments';
 import type { LayerEffect } from './layerEffects';
 import type { GroupBlendMode } from './document';
 import type { HalfRounding } from './layerStack';
@@ -190,6 +191,13 @@ export type PixelReproLayer = {
   mask: { id: string; enabled: boolean; linked: boolean; inverted: boolean; outside: number; coverage: number } | null;
   /** The layer effects that show, bottom first, each with its coverage at the pixel, 0–255. */
   effects?: { effect: LayerEffect; coverage: number }[];
+  /** Present when set; see `Layer.alphaFills`. */
+  alphaFills?: true;
+  /**
+   * What an adjustment layer recolors with: its settings where Paint can edit them, else its `ColorTable`, bytes in
+   * base64.
+   */
+  adjustment?: { settings: AdjustmentSettings } | { ramp: string; cube?: { side: number; colors: string } };
 };
 
 /**

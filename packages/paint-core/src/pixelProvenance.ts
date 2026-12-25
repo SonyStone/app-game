@@ -1,4 +1,6 @@
+import { adjustmentTable, type AdjustmentSettings } from './adjustments';
 import { TILE_SIZE } from './brush';
+import type { ColorTable } from './colorTable';
 import type {
   PixelProvenance,
   PixelProvenanceLayer,
@@ -11,6 +13,7 @@ import type { BlendMode, DocumentNode, Layer, LayerGroup } from './document';
 import { effectiveCoverage, maskCoverageAt, newMask, type LayerMask } from './layerMask';
 import { composeStack, quantized, type HalfRounding, type StackEvent } from './layerStack';
 import { clipBases, shownLayers, type EffectCoverage } from './layerTree';
+import { fromBase64, toBase64 } from './storage';
 import { leafHash } from './tileHash';
 import { pixelAt, type TileData } from './tilePixels';
 
@@ -55,7 +58,8 @@ export async function inspectPixel(
   const inBounds = Number.isSafeInteger(point.x) && Number.isSafeInteger(point.y);
   const tile = tileAt(point.x, point.y);
   const { slices, hashes } = inBounds ? await readNodes(nodes, effectCoverage, tile, read) : { slices: [], hashes: [] };
-  const { composite, steps } = await composeSlices(slices, linearBlending, halfRounding, point);
+  const tables = new Map(nodes.flatMap((node) => (node.kind !== 'group' && node.adjustment ? [[node.id, node.adjustment]] : [])));
+  const { composite, steps } = await composeSlices(slices, tables, linearBlending, halfRounding, point);
   const clips = clipBases(nodes);
   const byId = new Map(nodes.map((node) => [node.id, node]));
   /** Whether `node` and every folder around it are visible. */
@@ -123,9 +127,17 @@ export async function deviceHalfRounding(
  * probe that made it. Shows what a bug report's stack does without the document it came from.
  */
 export async function replayPixelRepro(repro: PixelRepro): Promise<Rgba8> {
+  const tables = new Map<string, ColorTable>();
+  for (const { id, adjustment } of repro.layers) {
+    if (adjustment) {
+      tables.set(id, await adjustmentOf(adjustment));
+    }
+  }
+
   return rgba8(
     (await composeSlices(
       repro.layers,
+      tables,
       repro.document.linearBlending,
       repro.document.halfRounding ?? 'nearest-even',
       repro.point
@@ -195,7 +207,9 @@ async function readNodes(
             coverage: maskCoverageAt(maskBytes, node.mask.outside, offset)
           }
         : null,
-      ...(effects ? { effects } : {})
+      ...(effects ? { effects } : {}),
+      ...(node.kind !== 'group' && node.alphaFills ? { alphaFills: true as const } : {}),
+      ...(node.kind !== 'group' && node.adjustment ? { adjustment: adjustmentSlice(node.adjustment, node.adjustmentSettings) } : {})
     });
     hashes.push({
       tile: tileHash,
@@ -215,11 +229,13 @@ type Step = { effective: Float32Array; image: Float32Array; drawn: boolean };
  */
 async function composeSlices(
   slices: readonly PixelReproLayer[],
+  /** The tables of the adjustment layers among them, by ID. */
+  tables: ReadonlyMap<string, ColorTable>,
   linear: boolean,
   halfRounding: HalfRounding,
   origin: { x: number; y: number }
 ) {
-  const nodes = slices.map(sliceNode);
+  const nodes = slices.map((slice) => sliceNode(slice, tables.get(slice.id)));
   const values = new Map(slices.map((slice) => [slice.id, slice]));
   const coverage = new Map(slices.flatMap(({ mask }) => (mask ? [[mask.id, mask.coverage] as const] : [])));
   const effectCoverage = new Map(
@@ -248,13 +264,33 @@ async function composeSlices(
   return { composite, steps: levelSteps(nodes, events) };
 }
 
+/** What a repro keeps of an adjustment, small enough to print where its settings say it all. */
+function adjustmentSlice(table: ColorTable, settings?: AdjustmentSettings): NonNullable<PixelReproLayer['adjustment']> {
+  return settings
+    ? { settings }
+    : {
+        ramp: toBase64(table.ramp),
+        ...(table.cube ? { cube: { side: table.cube.side, colors: toBase64(table.cube.colors) } } : {})
+      };
+}
+
+/** The table {@link adjustmentSlice} was made of. */
+async function adjustmentOf(slice: NonNullable<PixelReproLayer['adjustment']>): Promise<ColorTable> {
+  return 'settings' in slice
+    ? adjustmentTable(slice.settings)
+    : {
+        ramp: fromBase64(slice.ramp),
+        ...(slice.cube ? { cube: { side: slice.cube.side, colors: fromBase64(slice.cube.colors) } } : {})
+      };
+}
+
 /** The coverage of an effect, `coverage` everywhere. */
 function effectMask(id: string, coverage: number): LayerMask {
   return { ...newMask(id), outside: coverage };
 }
 
 /** A node of the stack with no tiles; its mask is looked up by id. */
-function sliceNode(slice: PixelReproLayer): DocumentNode {
+function sliceNode(slice: PixelReproLayer, adjustment?: ColorTable): DocumentNode {
   const mask: LayerMask | undefined = slice.mask
     ? { ...slice.mask, tiles: new Map() }
     : undefined;
@@ -278,6 +314,8 @@ function sliceNode(slice: PixelReproLayer): DocumentNode {
     ...common,
     blend: slice.blendMode as BlendMode,
     ...(slice.alphaLock ? { alphaLock: true } : {}),
+    ...(slice.alphaFills ? { alphaFills: true as const } : {}),
+    ...(adjustment ? { adjustment } : {}),
     tiles: new Map()
   } satisfies Layer;
 }

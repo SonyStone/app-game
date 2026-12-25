@@ -3,7 +3,8 @@ import type { LayerEffect } from './layerEffects';
 import { describe, expect, it } from 'vitest';
 import { debugLayerTileHashes } from './debugDocument';
 import type { PixelProvenance, Rgba8 } from './debugProtocol';
-import { createDocument, TILE_BYTES, type BlendMode } from './document';
+import { adjustmentTable, newAdjustmentSettings, type AdjustmentSettings } from './adjustments';
+import { createDocument, TILE_BYTES, type BlendMode, type DocumentNode, type Layer } from './document';
 import { MASK_TILE_PIXELS, packMaskTile } from './layerMask';
 import { composeStack, quantized, tileSources, type HalfRounding } from './layerStack';
 import { checkPixelPoint, deviceHalfRounding, inspectPixel, replayPixelRepro } from './pixelProvenance';
@@ -44,6 +45,37 @@ describe('deviceHalfRounding', () => {
 });
 
 describe('inspectPixel', () => {
+  it('recolors through adjustments as the canvas does, and replays them from the repro alone', async () => {
+    const doc = createDocument();
+    fill(doc, doc.activeId, [40, 80, 160, 255]);
+    const settings: AdjustmentSettings = { ...newAdjustmentSettings('hueSaturation'), master: [-120, -40, 10] } as AdjustmentSettings;
+    const table = await adjustmentTable(settings);
+    const [base] = doc.layers;
+    const adjusted = (adjustmentSettings?: AdjustmentSettings): DocumentNode[] => [
+      base!,
+      { ...base!, id: 'hue', name: 'Hue/Saturation', tiles: new Map(), adjustment: table, adjustmentSettings }
+    ];
+    const probe = (nodes: DocumentNode[]) =>
+      inspectPixel(
+        { nodes, linearBlending: false, halfRounding: 'nearest-even', revision: 0, documentHash: 'h', transient: null },
+        { x: 3, y: 3 },
+        load
+      );
+    const expected = quantized(
+      await composeStack(adjusted(settings) as Layer[], 1, async (layer) => (layer.id === base!.id ? Uint8Array.of(40, 80, 160, 255) : undefined), false)
+    );
+
+    const editable = await probe(adjusted(settings));
+    expect(editable.finalRgba).toEqual([...expected]);
+    expect(editable.finalRgba).not.toEqual([40, 80, 160, 255]);
+    expect(editable.repro.layers[1]!.adjustment).toEqual({ settings });
+    // An adjustment of Photoshop's that Paint cannot edit has only its table.
+    const foreign = await probe(adjusted());
+    for (const { repro } of [editable, foreign]) {
+      expect(await replayPixelRepro(JSON.parse(JSON.stringify(repro)))).toEqual([...expected]);
+    }
+  });
+
   it('lists every layer bottom to top with its stored pixel and the running composite', async () => {
     const doc = createDocument();
     const base = doc.activeId;
