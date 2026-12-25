@@ -14,7 +14,7 @@ import { compareBrushPerformance } from './compare-brush-performance.mjs';
 /*
  * Brush timing benchmark.
  *
- * Without --cdp it launches headless Chromium with WebGPU and, unless --url is given, its own Paint Vite dev server:
+ * Without --cdp it launches headless Chromium (or the browser PAINT_BROWSER_CHANNEL names) with WebGPU and, unless --url is given, its own Paint Vite dev server:
  * useful for local A/B comparisons, not comparable with tablet baselines. With --cdp it attaches to a tablet's Chrome
  * and expects the Paint dev server at --url (default http://localhost:3030).
  *
@@ -189,6 +189,8 @@ async function launchHeadless(url, fixture) {
   try {
     const browser = await chromium.launch({
       headless: true,
+      // As in the other browser checks: an installed Chrome where Playwright's own browser is not.
+      channel: process.env.PAINT_BROWSER_CHANNEL,
       args: ['--enable-unsafe-webgpu', ...(process.platform === 'darwin' ? ['--use-angle=metal'] : [])]
     });
     // Chrome blocks the loopback fixture fetch unless local network access is granted.
