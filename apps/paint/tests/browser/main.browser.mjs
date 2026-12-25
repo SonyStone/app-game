@@ -97,9 +97,7 @@ async function legoReady(page) {
   await page.getByRole('button', { name: 'Done', exact: true }).click();
 }
 
-/** Opens the default desktop workspace's File commands through its Options part. */
+/** Opens the default desktop workspace's File commands. */
 async function openFile(page) {
-  await page.locator('[data-part-kind="action:options"] button').first().click();
-  await page.getByRole('button', { name: 'Edit layout', exact: true }).waitFor();
-  await page.getByRole('button', { name: 'File', exact: true }).click();
+  await page.locator('[data-part-kind="action:file"] button').first().click();
 }

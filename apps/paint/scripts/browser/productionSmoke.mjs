@@ -15,8 +15,7 @@ try {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(server.url);
-  await page.locator('[data-part-kind="action:options"] button').first().click();
-  await page.getByRole('button', { name: 'File', exact: true }).click();
+  await page.locator('[data-part-kind="action:file"] button').first().click();
   await expect(page.getByRole('menuitem', { name: /Save drawing/ })).toBeEnabled();
   await page.keyboard.press('Escape');
   await page.locator('[data-part-kind="action:brushes"] button').first().click();
