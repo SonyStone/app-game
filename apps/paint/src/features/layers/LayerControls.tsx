@@ -107,7 +107,7 @@ export type LayerCommand = 'add' | 'duplicate' | 'delete' | 'merge-down' | 'up' 
 /**
  * Resolves a layer command's availability, toggle state and undoable action from the current document. Commands act on
  * the supplied node or default to the active node. Duplicate, delete and moves on a folder take its contents along.
- * Merge down, lock and clip need a raster layer. Moves stay among the node's siblings.
+ * Merge down, lock and clip need a raster layer, and merging and locking pixels to merge into or lock. Moves stay among the node's siblings.
  */
 export function layerCommand(command: LayerCommand, state: DocumentState, ready: boolean, id = state.activeId) {
   const selected = state.layers.find((layer) => layer.id === id);
@@ -116,7 +116,12 @@ export function layerCommand(command: LayerCommand, state: DocumentState, ready:
   const position = siblings.findIndex((candidate) => candidate.id === id);
   /** The raster layer right below the target in its folder, which Merge down merges into. */
   const sibling = siblingBelow(state.nodes, id);
-  const below = state.layers.find((layer) => layer.id === sibling?.id);
+  const below = state.layers.find((layer) => layer.id === sibling?.id && !layer.isAdjustment);
+  /** Whether a node and every folder it is in are visible. */
+  const shows = (shown: string | undefined): boolean => {
+    const found = state.nodes.find((candidate) => candidate.id === shown);
+    return !found || (found.visible && shows(found.parentId));
+  };
   const removed = new Set(subtreeIds(state.nodes, id));
   const details = {
     add: { label: 'Add layer', icon: 'plus', disabled: !ready, action: { type: 'add' } },
@@ -136,7 +141,7 @@ export function layerCommand(command: LayerCommand, state: DocumentState, ready:
     'merge-down': {
       label: 'Merge down',
       icon: 'mergeDown',
-      disabled: !ready || !selected?.visible || !below?.visible,
+      disabled: !ready || !selected || !below || !shows(selected.id) || !shows(below.id),
       action: { type: 'merge-down', id }
     },
     up: {
@@ -154,7 +159,7 @@ export function layerCommand(command: LayerCommand, state: DocumentState, ready:
     lock: {
       label: 'Lock transparent pixels',
       icon: selected?.alphaLock ? 'alphaLock' : 'alphaUnlock',
-      disabled: !selected,
+      disabled: !selected || !!selected.isAdjustment,
       pressed: !!selected?.alphaLock,
       action: { type: 'update', id, patch: { alphaLock: !selected?.alphaLock } }
     },
