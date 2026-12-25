@@ -1027,7 +1027,8 @@ function buildDispatchCandidates(
       return false;
     }
 
-    if (spec.selection && (!state.activePaintable || (spec.selection === 'clipboard' && !state.hasClipboard))) {
+    // Pixels are cut, copied and pasted on layers alone; a mask refuses them with a notice.
+    if (spec.selection && (!state.activePaintable || state.activeTarget === 'mask' || (spec.selection === 'clipboard' && !state.hasClipboard))) {
       return false;
     }
 

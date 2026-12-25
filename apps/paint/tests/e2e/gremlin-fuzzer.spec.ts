@@ -25,9 +25,12 @@ import { assetId, encodePng } from '@app-game/paint-core/paintbrush/asset';
 import { TILE_BYTES } from '@app-game/paint-core/tilePixels';
 import type { PaintTraceError } from '../../src/features/debug/paintTrace';
 import { expect, test, type PaintPage } from './support/fixtures';
+import { craftGremlinOperators, dispatchCraftGremlin, pictureMismatch, readPicture } from './support/craftGremlins';
 import { prepareRecordingReplay, readRecording } from './support/recordingReplay';
 
 const gremlinSeeds = [1001, 2002] as const;
+/** Seeds of the craft sessions; PAINT_GREMLIN_SEEDS, separated by commas, searches others. */
+const craftSeeds = process.env.PAINT_GREMLIN_SEEDS?.split(',').map(Number) ?? [3003, 4004];
 // Opt into longer sessions with PAINT_GREMLIN_STEPS and Playwright's --timeout.
 const gremlinSteps = Number(process.env.PAINT_GREMLIN_STEPS ?? 30);
 if (!Number.isSafeInteger(gremlinSteps) || gremlinSteps < 30) {
@@ -145,6 +148,64 @@ for (const seed of gremlinSeeds) {
       points: [{ x: Math.round(canvas.width / 2), y: Math.round(canvas.height / 2), pressure: 0.7, time: 0 }]
     });
     expect(unknownEngine).toMatchObject({ applied: false });
+    await paint.assertNoUnexpectedErrors();
+  });
+}
+
+for (const seed of craftSeeds) {
+  test(`flats, adjustments, folders and picks keep every invariant and the picture (seed=${seed})`, async ({ paint }, testInfo) => {
+    testInfo.setTimeout(240_000);
+    await paint.goto('worker');
+    await paint.page.evaluate((seed) => window.__paintDebug!.startIntents({ seed }), seed);
+    const setup = await setupBrowserEngines(paint);
+    const browser = await createBrowserGremlinTarget(paint, setup.presets, { crafts: true });
+    /** What came of each action, by operator and status: a session that only bounces off refusals proves nothing. */
+    const outcomes: Record<string, number> = {};
+    const target: GremlinTarget = {
+      ...browser,
+      async dispatch(id, params, meta) {
+        // Applying a mask bakes it in: nothing changes on the screen.
+        const before = id === 'layer.applyMask' ? await readPicture(paint.page) : undefined;
+        const answer = await browser.dispatch(id, params, meta);
+        // An area without paint is refused with a notice, which only the pixels can tell beforehand.
+        const outcome: GremlinDispatchOutcome =
+          answer.status === 'rolled-back' && answer.reason?.includes('contains no pixels')
+            ? { status: 'refused', code: 'disabled', reason: answer.reason, requestId: answer.requestId }
+            : answer;
+        if (before && outcome.status === 'committed') {
+          const after = await readPicture(paint.page);
+          const worst = after.reduce((most, value, index) => Math.max(most, Math.abs(value - before[index]!)), 0);
+          expect(worst, `${id} changed the picture`).toBeLessThanOrEqual(2);
+        }
+
+        const key = `${id} ${outcome.status}`;
+        outcomes[key] = (outcomes[key] ?? 0) + 1;
+        return outcome;
+      },
+      captureIntents: () => paint.page.evaluate(() => window.__paintDebug!.exportIntents())
+    };
+    const canvas = await paint.page.evaluate(() => window.__paintDebug!.getState().canvas);
+    const result = await runGremlinSession(target, {
+      seed,
+      steps: gremlinSteps,
+      engines: setup.engines,
+      canvas,
+      initialActions: generateGremlinSequence({ seed, length: 2, canvas, operators: [], engines: setup.engines }),
+      strokeProbability: 0.25,
+      includeFaults: true,
+      faultProbability: 0.03,
+      requireNonZeroUndo: true,
+      customCheck: () => pictureMismatch(paint.page)
+    });
+
+    await mkdir(testInfo.outputDir, { recursive: true });
+    await writeFile(testInfo.outputPath('actions.json'), JSON.stringify(result.actions, null, 1));
+    console.info(`[gremlin crafts seed=${seed} steps=${gremlinSteps}] undo=${result.undoSteps} ${JSON.stringify(outcomes)} ${JSON.stringify(result.violations)}`);
+    expect(result.violations).toEqual([]);
+    expect(Object.keys(outcomes).filter((key) => key.startsWith('craft.') && key.endsWith('committed'))).not.toEqual([]);
+    expect(result.redoSteps).toBe(result.undoSteps);
+    const replay = await paint.page.evaluate((json) => window.__paintDebug!.replayIntents(JSON.parse(json)), JSON.stringify(result.tape));
+    expect(replay.documentHash).toBe(result.documentHash);
     await paint.assertNoUnexpectedErrors();
   });
 }
@@ -788,6 +849,8 @@ type BrowserTargetOptions = {
    * 2 expected trace rows scoped to that checkpoint's sequence window.
    */
   readonly expectFaults?: boolean;
+  /** Offers {@link craftGremlinOperators} beside the editor's own operators. */
+  readonly crafts?: boolean;
 };
 
 type ExpectedTraceRow = {
@@ -935,13 +998,23 @@ async function createBrowserGremlinTarget(
     };
   };
 
-  const listOperators = () => page.evaluate(() => window.__paintDebug!.listOperators());
+  const listOperators = async () => [
+    ...(await page.evaluate(() => window.__paintDebug!.listOperators())),
+    ...(options.crafts ? craftGremlinOperators : [])
+  ];
 
   const dispatch = async (
     id: string,
     params?: unknown,
     meta?: { readonly layerIndex?: number }
   ): Promise<GremlinDispatchOutcome> => {
+    if (id.startsWith('craft.')) {
+      const outcome = await dispatchCraftGremlin(page, id, params);
+      lastMutationDirty ||= outcome.status === 'committed';
+      await settle(storageFaultArmed && lastMutationDirty);
+      return outcome;
+    }
+
     const preflight = await page.evaluate(
       async ({ operatorId, rawParams, layerIndex }) => {
         const debug = window.__paintDebug!;
