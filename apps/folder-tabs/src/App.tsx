@@ -17,6 +17,16 @@ export function App(props: { routing?: Parameters<typeof createScreenRoute>[2] }
   const [screen, setScreen] = createSignal<HTMLDivElement>();
   // This motion demo keeps its choreography independent of OS motion preferences.
   const route = createScreenRoute(() => false, screen, props.routing);
+
+  // The stack reads this from a ref callback, where a conditional written in the JSX would create a memo and throw.
+  function geometryUnit() {
+    if (!route.fullscreen()) {
+      return undefined;
+    }
+
+    return narrow() ? 6 : 9;
+  }
+
   return (
     <main
       class={`${styles.app} ${route.fullscreen() ? styles.isFullscreen : 'is-preview'}`}
@@ -62,7 +72,7 @@ export function App(props: { routing?: Parameters<typeof createScreenRoute>[2] }
           </div>
           <FolderStack
             items={folders}
-            geometryUnit={route.fullscreen() ? (narrow() ? 6 : 9) : undefined}
+            geometryUnit={geometryUnit()}
             initiallyCollapsed={route.fullscreen()}
             scrollableContent={route.fullscreen()}
           >
