@@ -98,9 +98,11 @@ export function reduceLegoUi(state: LegoUi, event: LegoUiEvent): LegoUi {
       return { ...(event.owner !== undefined && state.popup?.kept ? withoutPopup(state) : state), openPanel: event.owner };
 
     case 'togglePenMenu':
-      return state.penMenu
-        ? withoutPenMenu(withoutPanel(state))
-        : { ...withoutPanel(state.popup?.kept ? state : withoutPopup(state)), penMenu: event.at };
+      if (state.penMenu) {
+        return state.openPanel === undefined ? withoutPenMenu(state) : withoutPanel(state);
+      }
+
+      return { ...withoutPanel(state.popup?.kept ? state : withoutPopup(state)), penMenu: event.at };
 
     case 'closePenMenu':
       return withoutPenMenu(state);
@@ -153,6 +155,8 @@ export type LegoPopup = {
    * opened without a control, such as by the debug host.
    */
   opener?: Element;
+  /** Lies over this point, in board pixels, instead of beside `rect`: the popup takes the place of the pen menu. */
+  at?: Point;
   /** Stays open while the user draws or uses the board, as a companion of the drawing. */
   kept?: boolean;
 };
@@ -184,7 +188,7 @@ export type LegoUiEvent =
   /** Closes the popup, as Done, an outside press or its region boundary does. */
   | { type: 'closePopup' }
   | { type: 'setOpenPanel'; owner: string | undefined }
-  /** Calls the pen menu to `at`, in board pixels, or puts the open one away. */
+  /** Calls the pen menu to `at`, in board pixels, puts the open one away, or goes back to it from its folder. */
   | { type: 'togglePenMenu'; at: Point }
   | { type: 'closePenMenu' }
   | { type: 'toggleZen' }

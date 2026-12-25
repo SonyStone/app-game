@@ -64,12 +64,17 @@ test('profiles core artist UX scenarios across Photoshop and Procreate workspace
     report.results.push(...(await runZenScenarios(page, origin, { copyPng, clipboardImageWidth, createSampleImagePng })));
   });
 
+  await withWorkspace(browser, 'procreate', async (page) => {
+    await page.keyboard.press('Tab');
+    report.results.push(...(await runKitbashScenarios(page, 'zen', origin)));
+  });
+
   const outDir = resolve(process.cwd(), 'test-results/ux-scenarios');
   const { jsonPath, htmlPath } = await writeUxAuditArtifacts(outDir, report);
   console.log('\n' + formatUxSummaryTable(report));
   console.log(`\nUX audit artifacts:\n- JSON: ${jsonPath}\n- Poster: ${htmlPath}\n`);
 
-  expect(report.results.length).toBe(workspaces.length * 25 + zenScenarioCount);
+  expect(report.results.length).toBe(workspaces.length * 25 + zenScenarioCount + 6);
   for (const r of report.results) {
     expect(r.bimanualPenPx, `${r.workspace}:${r.id} bimanual <= single-hand`).toBeLessThanOrEqual(r.roundTripPx + 2);
   }
@@ -459,8 +464,7 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
       category: 'workflow',
       workspace,
       par: 5,
-      origin,
-      missingCapabilities: ['No single-param revert']
+      origin
     });
 
     if (workspace === 'photoshop') {
@@ -480,7 +484,8 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
       { x: padBox.x + 40, y: padBox.y + padBox.height / 2 },
       { x: padBox.x + padBox.width - 40, y: padBox.y + padBox.height / 2 }
     ]);
-    await t.dragBy('Manual revert param', 'drag', firstSlider, -45, 0);
+    await t.click("Back to the preset's value", 'tap', firstSlider.locator('[data-saved-mark]'));
+    await expect(firstSlider.locator('[data-saved-mark]')).toHaveCount(0);
     const pinGrip = studio.locator('button[aria-label^="Put "][aria-pressed="false"]').first();
     await t.click('Pin setting to board', 'tap', pinGrip);
     await expect.poll(() => page.locator('[data-part]').count()).toBeGreaterThan(partsBefore);

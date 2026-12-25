@@ -23,7 +23,7 @@ import { boundsOf, safeArea } from '../layout';
 import { currentKind, kindLabel, partDefaultSpan, partDefinition, partLooks, partStretch } from '../parts';
 import type { CatalogTarget } from '../PartsTray';
 import { withoutPenMenu } from '../penMenu';
-import { openChain, penMenuEntries, visiblePanels, type VisiblePanelEntry } from '../windows';
+import { openChain, visiblePanels, type VisiblePanelEntry } from '../windows';
 import type { BoardStore, WorkspaceControls } from '../workspaces';
 import {
   bandRect,
@@ -128,7 +128,7 @@ export function createBoardInteraction(options: BoardInteractionOptions) {
   const [drag, setDrag] = createSignal<Gesture>();
   const previewDrag = createMemo(() => (drag()?.carried ? drag() : undefined));
   const visible = createMemo(() =>
-    options.zen?.() && !options.editing() && !previewDrag() ? penMenuEntries(laidOut()) : laidOut()
+    options.zen?.() && !options.editing() && !previewDrag() ? laidOut().filter((entry) => entry.called) : laidOut()
   );
   const band = createMemo(() => {
     const d = previewDrag();
@@ -506,7 +506,7 @@ export function createBoardInteraction(options: BoardInteractionOptions) {
       }
 
       const point = local(e);
-      const away = Math.min(...penMenuEntries(laidOut()).map(({ frame }) => distanceTo(point, frame.rect)));
+      const away = Math.min(...laidOut().filter((entry) => entry.called).map(({ frame }) => distanceTo(point, frame.rect)));
       const over = e.target instanceof Element && e.target.closest('[data-keeps-panel]');
       entered ||= away === 0;
 

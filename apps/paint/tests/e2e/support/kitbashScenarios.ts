@@ -6,19 +6,39 @@ import { UxScenarioTracer, type UxScenarioResult } from './uxProfiler';
  * Loops of a kitbash and overpaint landscape process, after a published breakdown by the artist Tohad (Sylvain
  * Sarrailh): a faded sketch, elements lifted off an asset sheet, clipped shade layers, haze between planes, and textures
  * warped in a blend mode. The artist repeats each of them 5–20 times per picture, so one extra step costs more here
- * than in a single command. Runs on a page of its own whose active layer already holds a stroke at `origin`.
+ * than in a single command. Runs on a page of its own whose active layer already holds a stroke at `origin`. In `zen`
+ * the page is in Zen mode, and a part comes with a call of the pen menu to `origin`, or with a step back from its folder.
  */
 export async function runKitbashScenarios(
   page: Page,
-  workspace: 'photoshop' | 'procreate',
+  workspace: 'photoshop' | 'procreate' | 'zen',
   origin: { x: number; y: number }
 ): Promise<UxScenarioResult[]> {
   const results: UxScenarioResult[] = [];
-  const prefix = workspace === 'photoshop' ? 'ps' : 'pc';
+  const prefix = { photoshop: 'ps', procreate: 'pc', zen: 'pen' }[workspace];
   const part = (suffix: string) => page.locator(`[data-part="${prefix}-${suffix}"]`);
-  const transformPart = part(workspace === 'photoshop' ? 'move' : 'transform').getByRole('button');
   const scenario = (id: string, title: string, par: number, missingCapabilities: string[] = []) =>
     new UxScenarioTracer(page, { id, title, category: 'process', workspace, par, origin, missingCapabilities });
+  /** Presses a part of the board, or of the pen menu, which it calls unless it is open. */
+  const press = async (t: UxScenarioTracer, label: string, kind: 'tap' | 'menu', id: string) => {
+    if (workspace === 'zen' && (await part(id).count()) === 0) {
+      await t.callPenMenu();
+    }
+
+    await t.click(label, kind, part(id).getByRole('button').first());
+  };
+  const transform = (t: UxScenarioTracer) => press(t, 'Transform', 'tap', workspace === 'photoshop' ? 'move' : 'transform');
+  /** Paints from the work point, where Zen mode's menu may still lie: the pen leaves it first. */
+  const paint = async (t: UxScenarioTracer, y: number) => {
+    const menu = page.locator('[data-pen-menu]');
+    if ((await menu.count()) > 0) {
+      await t.leavePenMenu(menu);
+      await expect(menu).toHaveCount(0);
+    }
+
+    await t.canvasGesture(stroke(y));
+    await settled();
+  };
   const layers = () =>
     page.evaluate(() => {
       const { activeId, layers } = window.__paintDebug!.getState();
@@ -30,8 +50,8 @@ export async function runKitbashScenarios(
   };
   /** Opens the layers where the workspace keeps them behind a button. */
   const openLayers = async (t: UxScenarioTracer) => {
-    if (workspace === 'procreate' && (await page.locator('[data-owned]').count()) === 0) {
-      await t.click('Layers', 'menu', part('layers').getByRole('button'));
+    if (workspace !== 'photoshop' && (await page.locator('[data-owned]').count()) === 0) {
+      await press(t, 'Layers', 'menu', 'layers');
     }
   };
   const openProperties = async (t: UxScenarioTracer) => {
@@ -40,10 +60,17 @@ export async function runKitbashScenarios(
     await t.click('Layer properties', 'menu', page.getByRole('button', { name: `Layer properties for ${name}`, exact: true }));
     return page.getByRole('dialog', { name: `Layer properties: ${name}` });
   };
+  /** The parts over the layers: the active layer's blend mode and opacity. */
+  const layerPart = (id: 'blend' | 'opacity') =>
+    part({ photoshop: { blend: 'blend', opacity: 'layer-opacity' }, procreate: undefined, zen: undefined }[workspace]?.[id] ?? `layers-${id}`);
+  const fade = async (t: UxScenarioTracer) => {
+    await openLayers(t);
+    await t.dragBy('Layer opacity', 'drag', layerPart('opacity'), -30, 0);
+  };
   const chooseBlend = async (t: UxScenarioTracer, mode: string) => {
-    const properties = page.getByRole('dialog', { name: /^Layer properties/ });
-    await t.click('Blend modes', 'menu', properties.getByRole('button', { name: 'Open blend modes' }));
-    await t.click(mode, 'tap', properties.getByRole('option', { name: mode }));
+    await openLayers(t);
+    await t.click('Blend modes', 'menu', layerPart('blend').getByRole('button').first());
+    await t.click(mode, 'tap', page.getByRole('option', { name: mode }));
   };
   const settled = () => page.evaluate(() => window.__paintDebug!.waitSettled());
   const stroke = (y: number) => [
@@ -64,13 +91,11 @@ export async function runKitbashScenarios(
   // Fade the sketch and paint over it.
   {
     const t = scenario('sketch-underlay', 'Fade the sketch, paint above it', 3);
-    const properties = await openProperties(t);
-    await t.dragBy('Layer opacity', 'drag', properties.getByRole('slider', { name: 'Opacity' }), -40, 0);
+    await fade(t);
     await expect.poll(async () => (await activeLayer()).opacity).toBeLessThan(1);
     await t.click('New layer', 'tap', page.getByRole('button', { name: 'New layer', exact: true }));
     await expect.poll(async () => (await layers()).nodes.length).toBe(2);
-    await t.canvasGesture(stroke(origin.y));
-    await settled();
+    await paint(t, origin.y);
     results.push(t.finish());
     await rest();
   }
@@ -82,8 +107,7 @@ export async function runKitbashScenarios(
     await t.click('New shade layer', 'tap', page.getByRole('button', { name: 'New shade layer' }));
     await expect.poll(async () => (await layers()).nodes.length).toBe(3);
     await expect.poll(async () => (await activeLayer()).blend).toBe('multiply');
-    await t.canvasGesture(stroke(origin.y + 4));
-    await settled();
+    await paint(t, origin.y + 4);
     results.push(t.finish());
     await rest();
   }
@@ -92,7 +116,7 @@ export async function runKitbashScenarios(
   {
     const count = (await layers()).nodes.length;
     const t = scenario('lift-asset', 'Lift an asset off the sheet & place it', 4);
-    await t.click('Lasso', 'tap', part('lasso').getByRole('button'));
+    await press(t, 'Lasso', 'tap', 'lasso');
     await t.canvasGesture(square(origin, 45));
     await t.click('Copy to new layer', 'tap', page.getByRole('button', { name: 'Copy to new layer' }));
     await expect.poll(async () => (await layers()).nodes.length).toBe(count + 1);
@@ -112,7 +136,7 @@ export async function runKitbashScenarios(
     await t.click('Duplicate', 'tap', properties.getByRole('button', { name: 'Dup' }));
     await expect.poll(async () => (await layers()).nodes.length).toBe(count + 1);
     await settled();
-    await t.click('Transform', 'tap', transformPart);
+    await transform(t);
     const bar = page.getByRole('toolbar', { name: 'Transform actions' });
     await t.click('Flip', 'tap', bar.getByRole('button', { name: 'Flip horizontal' }));
     await placeTransform(page, t, origin);
@@ -131,10 +155,8 @@ export async function runKitbashScenarios(
     await expect.poll(async () => (await layers()).activeId).toBe(below.id);
     await t.click('New layer', 'tap', page.getByRole('button', { name: 'New layer', exact: true }));
     await expect.poll(async () => (await layers()).nodes.length).toBe(nodes.length + 1);
-    await t.canvasGesture(stroke(origin.y - 6));
-    await settled();
-    const properties = await openProperties(t);
-    await t.dragBy('Layer opacity', 'drag', properties.getByRole('slider', { name: 'Opacity' }), -40, 0);
+    await paint(t, origin.y - 6);
+    await fade(t);
     await expect.poll(async () => (await activeLayer()).opacity).toBeLessThan(1);
     results.push(t.finish());
     await rest();
@@ -143,10 +165,9 @@ export async function runKitbashScenarios(
   // Bend a texture over a form while it shows in its blend mode.
   {
     const t = scenario('warp-overlay', 'Warp a texture in Overlay', 5);
-    await openProperties(t);
     await chooseBlend(t, 'Overlay');
     await expect.poll(async () => (await activeLayer()).blend).toBe('overlay');
-    await t.click('Transform', 'tap', transformPart);
+    await transform(t);
     const bar = page.getByRole('toolbar', { name: 'Transform actions' });
     await t.click('Warp', 'tap', bar.getByRole('button', { name: 'Warp', exact: true }));
     await placeTransform(page, t, origin);

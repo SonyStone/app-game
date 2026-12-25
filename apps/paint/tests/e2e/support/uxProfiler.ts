@@ -179,6 +179,27 @@ export class UxScenarioTracer {
     await this.page.mouse.click(x, y, { button: 'right' });
   }
 
+  /**
+   * Moves the pen off the open menu at `menu`, which puts it away, and back to the work point: travel without a step.
+   */
+  async leavePenMenu(menu: Locator): Promise<void> {
+    const box = await requireBox(menu, 'Pen menu');
+    const { x, y } = this.meta.origin;
+    const out = { x: Math.round(box.x - leaveMenuPx), y };
+    await this.page.mouse.move(this.#cursor.x, this.#cursor.y);
+    await this.page.mouse.move(out.x, out.y, { steps: 4 });
+    const travel = Math.hypot(out.x - this.#cursor.x, out.y - this.#cursor.y);
+    this.#canvasReturnDistance += travel;
+    this.#bimanualPenDistance += travel;
+    if (this.#penOnCanvas && x - out.x > palmReachPx) {
+      this.#palmLifts += 1;
+      this.#penOnCanvas = false;
+    }
+
+    this.#cursor = out;
+    this.#penCursor = out;
+  }
+
   /** Clicks an explicit relative point inside `locator` (for example on a color wheel). */
   async clickAt(
     label: string,
@@ -354,7 +375,7 @@ export class UxScenarioTracer {
       this.#bimanualPenDistance += penHopPx + extraTravelPx;
       const distFromCanvas = Math.hypot(to.x - this.meta.origin.x, to.y - this.meta.origin.y);
 
-      if (this.#penOnCanvas && distFromCanvas > 140) {
+      if (this.#penOnCanvas && distFromCanvas > palmReachPx) {
         this.#palmLifts += 1;
         this.#penOnCanvas = false;
       }
@@ -381,6 +402,12 @@ export class UxScenarioTracer {
     return step;
   }
 }
+
+/** How far from its edge the pen has left the menu, in CSS pixels; see `leaveDistance` in LEGO's board interaction. */
+const leaveMenuPx = 44;
+
+/** How far the pen reaches from the work point without lifting the palm, in CSS pixels. */
+const palmReachPx = 140;
 
 /** Writes both `report.json` and the interactive Flight-Path `poster.html` into `outDir`. */
 export async function writeUxAuditArtifacts(

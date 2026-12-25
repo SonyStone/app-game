@@ -132,7 +132,7 @@ export async function runZenScenarios(
     await t.callPenMenu();
     await t.dragBy('Tune Smoothing slider', 'drag', part('smoothing'), 40, 0);
     // The menu lies over the very place the stroke goes to.
-    await t.callPenMenu();
+    await t.leavePenMenu(menu);
     await expect(menu).toHaveCount(0);
     await t.canvasGesture(stroke(origin.y - 20));
     await settled();
@@ -157,7 +157,7 @@ export async function runZenScenarios(
     await t.callPenMenu();
     await t.click('Color', 'menu', button('color'));
     await t.clickAt('Pick red', 'tap', part('color-disc'), { x: 0.92, y: 0.5 });
-    await t.callPenMenu();
+    await t.leavePenMenu(menu);
     await expect(menu).toHaveCount(0);
     await t.canvasGesture(stroke(origin.y - 30));
     await settled();

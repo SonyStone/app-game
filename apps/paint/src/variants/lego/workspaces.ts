@@ -3,6 +3,7 @@ import { createTransactionalStore } from '../../shared/createTransactionalStore'
 import { decodeSetting, jsonSetting, settingsKeys, settingsStore, workspaceBoardKey } from '../../shared/settings/settingsStore';
 import type { Board, Panel, Part, StretchResolver } from './board';
 import { createBoard, defaultBoard, type InitialGrid } from './createBoard';
+import { layersPanelParts } from './layersPanelParts';
 import { penMenuBoard, withoutPenMenu } from './penMenu';
 import { swatchPanelParts } from './swatchPanelParts';
 
@@ -175,7 +176,7 @@ export type WorkspaceControls = Pick<Workspaces, 'list' | 'active' | 'boardOf' |
  * Photoshop's options bar has them (the brush library, Brush settings, then size and opacity as numbers that a drag
  * scrubs, as Photoshop's fields are) with undo and redo; the view's
  * zoom, rotation, full screen and Zen mode at the bottom left, where Photoshop shows the zoom; and on the right edge, docked, the
- * color (fore/back, the clear color, hex and a picker) over the layers in their wide tree look, which take every row left. The right
+ * color (fore/back, the clear color, hex and a picker) over the active layer's blend mode and opacity and the layers in their wide tree look, which take every row left. The right
  * column is six cells wide, so the tree has its 160 px from a 24 px cell up. Free panels lie at fractions of the view's
  * corners, so they keep their corners as the view turns; the top strip has room between the docked columns of an
  * upright 909 px tablet at a 44 px cell.
@@ -227,7 +228,9 @@ export const photoshopBoard: Board = {
         part('ps-clear', 'color:clear', 2, 0),
         part('ps-hex', 'color:hex', 3, 0, 3),
         part('ps-picker', 'color:wheel', 0, 1, 6, 6),
-        part('ps-layers', 'layers:strip', 0, 7, 6, 8)
+        part('ps-blend', 'layers:blend', 0, 7, 3),
+        part('ps-layer-opacity', 'value:layer-opacity', 3, 7, 3),
+        part('ps-layers', 'layers:strip', 0, 8, 6, 8)
       ]
     }
   ]
@@ -276,7 +279,7 @@ export const procreateBoard: Board = {
       at: { x: 0, y: 0.22 },
       parts: [part('pc-size', 'value:size', 0, 0, 1, 6), part('pc-opacity', 'value:opacity', 0, 6, 1, 6)]
     },
-    ownedPanel('pc-layers', [part('strip', 'layers:strip', 0, 0, 6, 12)], dropDown),
+    ownedPanel('pc-layers', layersPanelParts, dropDown),
     ownedPanel('pc-color', swatchPanelParts, dropDown)
   ]
 };

@@ -4,7 +4,7 @@ import { createEventListener } from '@solid-primitives/event-listener';
  * Calls a menu to the pointer with the right mouse button or a pen's side button, on the drawing surface or on the open
  * menu itself. The press that calls it can go on as a drag: `point` follows it over the menu, and a release over an item
  * chooses it, so a practised hand does it in one stroke; a release where it was pressed leaves the menu open for
- * ordinary presses. A second press of the button puts the menu away.
+ * ordinary presses. A second press of the button puts the menu away, or takes a step back in it, as `toggle` decides.
  *
  * Android Chrome reports a hovering pen's side buttons only as a change of `buttons` on `pointermove`, without
  * `pointerdown`, so a hovering pen whose `buttons` become nonzero counts as a press and their return to 0 as its release.
@@ -15,7 +15,7 @@ export function createSideButtonMenu(options: {
   surface: () => Element | undefined;
   /** The open menu's element, or `undefined` while it is closed. */
   menu: () => Element | null | undefined;
-  /** Opens the menu at a point in client CSS pixels, or closes the open one. */
+  /** Opens the menu at a point in client CSS pixels, or takes the press on the open one. */
   toggle: (at: MenuPoint) => void;
 }) {
   /** Where a pen or a mouse last was over the drawing. A finger that pans is no place to work at. */

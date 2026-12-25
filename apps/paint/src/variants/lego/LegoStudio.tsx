@@ -25,7 +25,7 @@ import {
 } from '../../features/session';
 import { NoticeBar } from '../../shared/ui/FloatingBar';
 import { SketchIcon } from '../../shared/ui/SketchIcon';
-import { besideRect, findPart, type Board, type Rect, type Span } from './board';
+import { besideRect, clamp, findPart, type Board, type Rect, type Span } from './board';
 import { BoardView, type BoardControls } from './BoardView';
 import type { InitialGrid } from './createBoard';
 import { installLegoDebugSurface } from './debug/legoDebug';
@@ -387,12 +387,13 @@ export function LegoStudio(
 
     // Placed by its measured size inside `safeArea`; it stays hidden until measured.
     const size = session.host.size();
-    return besideRect(
-      open.rect,
-      { width: popupSize.width ?? 0, height: popupSize.height ?? 0 },
-      size,
-      canvasArea()
-    );
+    const box = { width: popupSize.width ?? 0, height: popupSize.height ?? 0 };
+    return open.at
+      ? {
+          x: clamp(open.at.x - box.width / 2, size.width - box.width),
+          y: clamp(open.at.y - box.height / 2, size.height - box.height)
+        }
+      : besideRect(open.rect, box, size, canvasArea());
   };
 
   if (paintDebugEnabled && semanticTree) {
@@ -566,7 +567,11 @@ export function LegoStudio(
                         // Only a part's own control asks for the same popup again; a note's control may do something
                         // else, and a looks popup's anchor is the whole part, which a press starts dragging.
                         const opener = next.kind === 'part' ? control ?? undefined : undefined;
-                        send({ type: 'showPopup', popup: { popup: next, rect: anchor.getBoundingClientRect(), opener } });
+                        const at = anchor.closest('[data-pen-menu]') ? latestUi().penMenu : undefined;
+                        send({
+                          type: 'showPopup',
+                          popup: { popup: next, rect: anchor.getBoundingClientRect(), opener, ...(at && { at }) }
+                        });
                       }}
                       ref={setBoardControls}
                     />

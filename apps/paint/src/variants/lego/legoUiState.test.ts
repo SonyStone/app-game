@@ -252,9 +252,11 @@ it('calls the pen menu over a clear board and puts it away with edit mode, a mod
   const at = { x: 10, y: 20 };
   const called = reduceLegoUi({ ...initialLegoUi, openPanel: 'color' }, { type: 'togglePenMenu', at });
   expect(called).toMatchObject({ penMenu: at, openPanel: undefined });
-  // A folder opened from the menu closes before it.
+  // From a folder of the menu, Escape and the side button go back to it.
   const folder = reduceLegoUi(called, { type: 'setOpenPanel', owner: 'pen-color' });
-  expect(reduceLegoUi(folder, { type: 'closeTopmost' })).toMatchObject({ penMenu: at, openPanel: undefined });
+  for (const type of ['closeTopmost', 'togglePenMenu'] as const) {
+    expect(reduceLegoUi(folder, { type, at }), type).toMatchObject({ penMenu: at, openPanel: undefined });
+  }
 
   const closing: LegoUiEvent[] = [
     { type: 'togglePenMenu', at },

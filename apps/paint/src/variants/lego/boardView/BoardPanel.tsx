@@ -34,8 +34,8 @@ export function BoardPanel(props: {
   const panel = () => props.entry.panel;
   const frame = () => props.entry.frame;
   const relative = (r: Rect) => rectStyle({ ...r, left: r.left - frame().rect.left, top: r.top - frame().rect.top });
-  /** The pen menu as it is called, not its plate in Edit layout. */
-  const called = () => !!panel().pen && !props.editing;
+  /** The pen menu as it is called, not its plate in Edit layout, or the folder in its place. */
+  const called = () => !!props.entry.called;
   let panelElement: HTMLDivElement | undefined;
 
   if (paintDebugEnabled) {

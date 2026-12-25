@@ -3,7 +3,7 @@ import type { Board, Part } from './board';
 import { overlap } from './boardView/boardGeometry';
 import { penMenuBoard, penStand, withoutPenMenu } from './penMenu';
 import { partDefinition } from './parts';
-import { penMenuEntries, visiblePanels } from './windows';
+import { visiblePanels } from './windows';
 
 const pitch = 36;
 const view = { width: 1280, height: 720 };
@@ -14,7 +14,7 @@ const board: Board = {
 it('offers known parts that do not overlap, all but the sliders around the pen', () => {
   const { parts } = penMenuBoard.panels[0]!;
   expect(parts.map(({ kind }) => partDefinition(kind)?.kind)).toEqual(parts.map(({ kind }) => kind));
-  const [entry] = penMenuEntries(shown({ x: 640, y: 360 }));
+  const entry = shown({ x: 640, y: 360 }).at(-1);
   const tiles = [...entry!.frame.tiles.values()];
   expect(tiles.flatMap((a, index) => tiles.slice(index + 1).filter((b) => overlap(a, b) > 0))).toEqual([]);
 });
@@ -44,11 +44,21 @@ it('shows the menu only where it is called, with its gap at the pen and no grip'
   expect(edited({ x: 0, y: 0 })!.frame.grip).toBeDefined();
 });
 
-it('opens a folder of the menu beside the whole menu, and keeps both without the board', () => {
+it('puts a folder of the menu in its place, over the pen', () => {
   const entries = visiblePanels(pitch, board, 'pen-color', false, view, undefined, { x: 400, y: 360 });
-  expect(entries.map(({ panel }) => panel.id)).toEqual(['bar', 'pen-menu', 'pen-color-panel']);
-  const [menu, color] = penMenuEntries(entries);
-  expect(color!.panel.owner).toBe('pen-color');
+  expect(entries.map(({ panel, called }) => [panel.id, called])).toEqual([
+    ['bar', undefined],
+    ['pen-color-panel', true]
+  ]);
+  const { rect } = entries[1]!.frame;
+  // Within the gap that a tile leaves at its cell's end.
+  expect(Math.abs(rect.left + rect.width / 2 - 400)).toBeLessThan(4);
+  expect(Math.abs(rect.top + rect.height / 2 - 360)).toBeLessThan(4);
+
+  // In Edit layout the plate stays, and the folder lies beside it.
+  const edited = visiblePanels(pitch, board, 'pen-color', true, view, undefined, { x: 0, y: 0 });
+  const [, menu, color] = edited;
+  expect(menu!.panel.pen).toBe(true);
   expect(overlap(menu!.frame.rect, color!.frame.rect)).toBe(0);
 });
 

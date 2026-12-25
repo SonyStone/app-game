@@ -1,4 +1,5 @@
 import { partsBounds, type Board, type Panel, type Part, type Point } from './board';
+import { layersPanelParts } from './layersPanelParts';
 import { swatchPanelParts } from './swatchPanelParts';
 
 /**
@@ -40,13 +41,13 @@ export const penMenuPanels: readonly Panel[] = [
     id: 'pen-color-panel',
     at: { x: 0, y: 0 },
     owner: 'pen-color',
-    parts: swatchPanelParts.map((child) => ({ ...child, id: `pen-color-${child.id}` }))
+    parts: folder('pen-color', swatchPanelParts)
   },
   {
     id: 'pen-layers-panel',
     at: { x: 0, y: 0 },
     owner: 'pen-layers',
-    parts: [part('layers-strip', 'layers:strip', 0, 0, 6, 10)]
+    parts: folder('pen-layers', layersPanelParts)
   }
 ];
 
@@ -116,6 +117,11 @@ function covers({ cell, span }: Part, column: number, row: number) {
   return (
     column >= cell.column && column < cell.column + span.columns && row >= cell.row && row < cell.row + span.rows
   );
+}
+
+/** The parts of the folder `owner` opens, their ids prefixed with the owner's to keep them unique. */
+function folder(owner: string, parts: readonly Part[]): Part[] {
+  return parts.map((child) => ({ ...child, id: `${owner}-${child.id}` }));
 }
 
 /** A part of the default menu, one cell unless `columns` and `rows` say more. */
