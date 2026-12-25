@@ -20,6 +20,8 @@ afterEach(() => {
 it('shows the layer painted where the menu was called and goes down through them, press by press', async () => {
   const { button, call, find, ids } = mount();
   call({ x: 40, y: 50 });
+  // Until the answer comes a press does nothing, rather than arm the canvas.
+  expect(button().disabled).toBe(true);
   await settled();
   expect(find).toHaveBeenLastCalledWith({ x: 40, y: 50 });
   // The topmost is active already, so the next one is offered.
