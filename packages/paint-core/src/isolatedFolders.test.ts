@@ -260,11 +260,10 @@ describe('the CPU composite', () => {
     const red = [0.6 + 0.4 * b[0]!, 0.4 * b[1]!, 0.4 * b[2]!];
     expectPixel(await composite(doc), [0.4 * red[0]!, 0.4 * red[1]! + 0.6, 0.4 * red[2]!, 1]);
 
-    // Isolated at half opacity: the green covers 0.6 of the folder's own 0.6, and the folder's opacity fades both.
+    // Isolated at half opacity: the green replaces the red within the folder's 0.6, which stays as dense as it was.
     doc.changeLayer({ type: 'update', id: group, patch: { blend: 'normal', opacity: 0.5 } });
-    const own = [0.4 * 0.6, 0.6, 0];
-    const alpha = 0.6 + 0.4 * 0.6;
-    expectPixel(await composite(doc), [...b.map((value, index) => value * (1 - alpha / 2) + own[index]! / 2), 1]);
+    const own = [0, 0.6, 0];
+    expectPixel(await composite(doc), [...b.map((value, index) => value * (1 - 0.6 / 2) + own[index]! / 2), 1]);
 
     // A hidden base, one at zero opacity and an empty one hide the clipped layer.
     const backdrop = opaque(B);
@@ -292,10 +291,8 @@ describe('the CPU composite', () => {
     doc.changeLayer({ type: 'update', id: outer, patch: { blend: 'normal', opacity: 0.5 } });
     doc.setLinearBlending(false);
 
-    // Inside the outer folder: green over red through the red's 0.6, together screened onto the blue.
-    const own = [0.4 * 0.6, 0.6, 0];
-    const alpha = 0.6 + 0.4 * 0.6;
-    const inside = [own[0]!, own[1]!, 1 - alpha + alpha];
+    // Inside the outer folder: green in place of red within the red's 0.6, together screened onto the blue.
+    const inside = [0, 0.6, 1];
     expectPixel(await composite(doc), [...b.map((value, index) => 0.5 * value + 0.5 * inside[index]!), 1]);
   });
 

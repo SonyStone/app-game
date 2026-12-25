@@ -90,6 +90,28 @@ function* scenarios(): Generator<[string, (Layer | LayerGroup)[]]> {
     ]
   ];
   yield [
+    'a soft Normal base with clipped layers',
+    [
+      noise('base', 11),
+      { ...noise('clipped', 12), clipping: true },
+      { ...noise('top', 13), clipping: true, blend: 'screen', opacity: 0.7, mask: gradientMask }
+    ]
+  ];
+  yield [
+    'a clipped layer at Fill 50% on a soft Multiply base',
+    [
+      { ...noise('base', 14), blend: 'multiply', opacity: 0.6 },
+      { ...noise('clipped', 15), clipping: true, blend: 'linear-light', fill: 0.5 }
+    ]
+  ];
+  yield [
+    'a clipping base that blends apart',
+    [
+      { ...noise('base', 16), clipsApart: true },
+      { ...noise('clipped', 17), clipping: true, blend: 'multiply' }
+    ]
+  ];
+  yield [
     'a Luminosity folder',
     [
       { ...noise('inside', 9), parentId: 'folder' },

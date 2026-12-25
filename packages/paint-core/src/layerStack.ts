@@ -219,7 +219,8 @@ export async function composeStack(
       const mask = shownMask(layer);
       const k = mask && (await factors(mask));
       const coverage = clip ? (clip.type === 'layer' ? level.rasterBase : level.kept) : undefined;
-      const options = { how: { ...blendHow(layer), adjustment }, clip: coverage, linear, origin, width };
+      const within = !!clip && !!layer.group?.clipRun;
+      const options = { how: { ...blendHow(layer), adjustment }, clip: coverage, within, linear, origin, width };
       if (!own) {
         level.image = stored(compositePixels(level.image, undefined, { ...options, factors: k }));
         if (emit && !coverageDepth) {
@@ -452,7 +453,9 @@ const HALF_MAX = 65504;
 /**
  * `source` composited onto `base` as `how` says, its alpha first multiplied by the alpha of `clip` and by `factors`,
  * one 0–1 value per pixel, where given, as `compositeFragment` does it: with `linear`, both are decoded from sRGB
- * before blending and the result is encoded again. An adjustment in `how` recolors `base` and takes no `source`. All
+ * before blending and the result is encoded again. With `within`, the alpha of `clip` is instead the shape that `base`
+ * fills and `source` stays inside: the two are composited as if the shape were opaque and take its alpha after. An
+ * adjustment in `how` recolors `base` and takes no `source`. All
  * images are premultiplied 0–1 RGBA of the same size, `width` pixels wide with the first pixel at document pixel
  * `origin`; returns a new one.
  */
@@ -463,12 +466,13 @@ export function compositePixels(
     how: BlendHow & { adjustment?: ColorTable };
     linear: boolean;
     clip?: Float32Array;
+    within?: boolean;
     factors?: Float32Array;
     origin?: { x: number; y: number };
     width?: number;
   }
 ): Float32Array {
-  const { how, linear, clip, factors, origin = { x: 0, y: 0 }, width = TILE_SIZE } = options;
+  const { how, linear, clip, within, factors, origin = { x: 0, y: 0 }, width = TILE_SIZE } = options;
   const { adjustment } = how;
   const straight: [number, number, number] = [0, 0, 0];
   const out = new Float32Array(base.length);
@@ -476,9 +480,17 @@ export function compositePixels(
     s = [0, 0, 0, 0];
   for (let index = 0; index < base.length; index += 4) {
     const at = index / 4;
-    const k = (clip ? clip[index + 3]! : 1) * (factors ? factors[at]! : 1);
+    const shape = clip ? clip[index + 3]! : 1;
+    if (within && shape <= 0) {
+      out.set(base.subarray(index, index + 4), index);
+      continue;
+    }
+
+    const k = (within ? 1 : shape) * (factors ? factors[at]! : 1);
+    /** What `base` is scaled by to have the shape opaque; rounding must not take it past that. */
+    const lift = within ? 1 / Math.max(shape, base[index + 3]!) : 1;
     for (let channel = 0; channel < 4; channel++) {
-      b[channel] = base[index + channel]!;
+      b[channel] = base[index + channel]! * lift;
       s[channel] = source ? source[index + channel]! : 0;
     }
 
@@ -499,7 +511,7 @@ export function compositePixels(
         encode(b);
       }
 
-      out.set(b, index);
+      out.set(b.map((value) => value / lift), index);
       continue;
     }
 
@@ -513,7 +525,7 @@ export function compositePixels(
       encode(b);
     }
 
-    out.set(b, index);
+    out.set(lift === 1 ? b : b.map((value) => value / lift), index);
   }
 
   return out;

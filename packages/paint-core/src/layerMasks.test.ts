@@ -826,10 +826,10 @@ describe('masks on the CPU composite', () => {
       const base = opaqueLayer(doc, C);
       maskWith(doc, base);
       opaqueLayer(doc, D, undefined, { clipping: true });
-      // The base shows by k over the backdrop, and the clipped layer by k over that.
+      // The clipped layer replaces the base within its shape, which shows by k over the backdrop.
       expectPixels(
         await firstPixels(doc, linear),
-        K.map((k) => mix(mix(B, C, k / 255, linear), D, k / 255, linear))
+        K.map((k) => mix(B, D, k / 255, linear))
       );
     });
 

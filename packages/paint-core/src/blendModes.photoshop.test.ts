@@ -40,16 +40,24 @@ describe('blend modes as Photoshop composites them', () => {
     }
   });
 
-  it('blends a clipping base and its clipped layers as one', async () => {
-    await compare(
-      [
-        noise('Back', 5, () => 255),
-        { ...noise('Base', 6, (value) => (value > 128 ? 255 : 0)), blend: 'multiply', opacity: 0.6 },
-        { ...noise('Clipped', 7, (value) => value), clipping: true, blend: 'screen', opacity: 0.7 }
-      ],
-      3
-    );
-  });
+  it.each(['normal', 'multiply', 'linear-dodge'] as const)(
+    'keeps layers clipped to a soft-edged %s base within its shape',
+    async (blend) => {
+      for (const opaque of [true, false]) {
+        for (const clipped of [{}, { blend: 'screen', opacity: 0.7 }] as const) {
+          const base = { ...noise('Base', 6, (value) => value), blend, opacity: blend === 'normal' ? 1 : 0.6 };
+          await compare(
+            [
+              noise('Back', 5, opaque ? () => 255 : (value) => value),
+              base,
+              { ...noise('Clipped', 7, (value) => value), clipping: true, ...clipped }
+            ],
+            4
+          );
+        }
+      }
+    }
+  );
 });
 
 type TestLayer = Omit<PsdLayer, 'blend'> & { blend: BlendMode };

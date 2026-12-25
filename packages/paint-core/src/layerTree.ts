@@ -143,10 +143,8 @@ export function shownLayers(nodes: readonly DocumentNode[]): readonly ShownLayer
   const runBases = new Set<string>();
   for (const node of nodes) {
     const base = bases.get(node.id);
-    // An adjustment clipped to a base must see the base alone, not what it is blended with.
-    const alone = isAdjustment(node) && !base?.clipsApart && base?.blend !== 'pass-through';
     const shows = node.visible && node.opacity > 0 && folderShown(node.parentId);
-    if (base?.visible && shows && !isAdjustment(base) && (alone || blendsWithClipped(base))) {
+    if (base?.visible && shows && blendsWithClipped(base)) {
       runBases.add(base.id);
     }
   }
@@ -307,17 +305,13 @@ export function isFlatStack(layers: readonly ShownLayer[]): boolean {
 
 /**
  * Whether clipping base `base` and the layers clipped to it are composited together first and then blended once, with
- * the base's mode and opacity, as Photoshop's "Blend Clipped Layers as Group" does. A Normal base at full opacity looks
- * the same either way, a Pass Through folder has no composite of its own to blend, and a base with `clipsApart` keeps
- * the older rule, where each clipped layer blends with the canvas by itself.
+ * the base's mode and opacity, as Photoshop's "Blend Clipped Layers as Group" does. Clipped layers then lie within the
+ * base's shape: they color its soft edges without making them denser. A Pass Through folder has no composite of its
+ * own to blend, and a base with `clipsApart` keeps the older rule, where each clipped layer blends with the canvas by
+ * itself, its alpha multiplied by the base's.
  */
 export function blendsWithClipped(base: DocumentNode): boolean {
-  return (
-    !base.clipsApart &&
-    !isAdjustment(base) &&
-    base.blend !== 'pass-through' &&
-    (base.blend !== 'normal' || base.opacity < 1)
-  );
+  return !base.clipsApart && !isAdjustment(base) && base.blend !== 'pass-through';
 }
 
 function isAdjustment(node: DocumentNode) {

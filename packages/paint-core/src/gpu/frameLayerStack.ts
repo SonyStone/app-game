@@ -117,7 +117,7 @@ export function createFrameLayerStack(root: TgpuRoot, stats: { folderLevels: num
     slot: number,
     textures: { base: ViewTexture; source: ViewTexture; clip: ViewTexture; mask?: ViewTexture },
     how: BlendHow & { adjustment?: ColorTable },
-    { clipped, inverted }: { clipped: boolean; inverted: boolean },
+    { clipped, within, inverted }: { clipped: boolean; within?: boolean; inverted: boolean },
     linear: number,
     { origin, stepX, stepY }: PixelPlacement
   ) {
@@ -125,7 +125,7 @@ export function createFrameLayerStack(root: TgpuRoot, stats: { folderLevels: num
     const flags = (clipped ? 1 : 0) + (inverted ? 2 : 0);
     const { base, source, clip, mask } = textures;
     const { adjustment } = how;
-    if (!isBasicBlend(mode) || adjustment) {
+    if (!isBasicBlend(mode) || adjustment || within) {
       const { pipeline, noise, table } = (extended ??= createExtendedBlend(root));
       const alphaFills = how.alphaFills && fillShapesBlend(how.mode);
       const bound = view.bindBlend(slot, { base, source, clip, mask: mask ?? clip, table: table(adjustment) }, noise);
@@ -137,7 +137,8 @@ export function createFrameLayerStack(root: TgpuRoot, stats: { folderLevels: num
           (mask ? 4 : 0) +
           (alphaFills ? 8 : 0) +
           (adjustment ? 16 : 0) +
-          (adjustment?.cube ? 32 : 0),
+          (adjustment?.cube ? 32 : 0) +
+          (within ? 64 : 0),
         linear,
         origin: d.vec2f(origin.x, origin.y),
         stepX: d.vec2f(stepX.x, stepX.y),
@@ -306,14 +307,15 @@ export function createFrameLayerStack(root: TgpuRoot, stats: { folderLevels: num
     };
     /**
      * Composites `source` onto the top level's result as `how` says, clipped by `clip` when given and scaled by a mask
-     * drawn into `mask`.
+     * drawn into `mask`. `within` is the shape rule of a clipping base that blends with its clipped layers.
      */
     const blendOnto = (
       source: ViewTexture,
       how: Parameters<typeof bindBlend>[3],
       clip?: ViewTexture,
       mask?: ViewTexture,
-      inverted = false
+      inverted = false,
+      within = false
     ) =>
       replaceTop((base) =>
         bindBlend(
@@ -321,7 +323,7 @@ export function createFrameLayerStack(root: TgpuRoot, stats: { folderLevels: num
           slot++,
           { base, source, clip: clip ?? view.entries.clip, mask },
           how,
-          { clipped: !!clip, inverted },
+          { clipped: !!clip, within, inverted },
           linear,
           placement
         )
@@ -372,7 +374,7 @@ export function createFrameLayerStack(root: TgpuRoot, stats: { folderLevels: num
         }
 
         const clipTexture = clip && (clip.type === 'group' ? level.kept! : view.entries.clip);
-        blendOnto(view.entries.layer, howOf(layer), clipTexture, masked, mask?.inverted);
+        blendOnto(view.entries.layer, howOf(layer), clipTexture, masked, mask?.inverted, !!clip && !!layer.group?.clipRun);
         return true;
       },
       enter(_group, mode) {

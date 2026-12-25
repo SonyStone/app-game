@@ -68,10 +68,10 @@ export type Layer = {
   /** Painting keeps the alpha of the layer's pixels: it recolors them and leaves transparent pixels transparent. */
   alphaLock?: boolean;
   /**
-   * The layer shows only where its clipping base, the nearest unclipped layer below, has pixels: its alpha is
-   * multiplied by the base's own pixel alpha. The base and its clipped layers then blend as one, with the base's mode
-   * and opacity (see `blendsWithClipped`). A hidden base hides its clipped layers; a
-   * clipped layer with no layer below shows as an ordinary layer.
+   * The layer shows only within the shape of its clipping base, the nearest unclipped layer below: it colors the
+   * base's pixels and leaves their alpha. The base and its clipped layers then blend as one, with the base's mode and
+   * opacity (see `blendsWithClipped`, which also names the bases that work otherwise). A hidden base hides its clipped
+   * layers; a clipped layer with no layer below shows as an ordinary layer.
    */
   clipping?: boolean;
   /** The layer's raster mask, if it has one; see `LayerMask`. */
@@ -834,8 +834,8 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID(), 
      * the lower layer, since the merge bakes enabled masks into the pixels. Both layers' masks go, enabled or not; their
      * tiles stay in the step for undo. The lower layer keeps its name, visibility and blend mode and becomes active,
      * painting its pixels. Its opacity and Fill are in the merged pixels, so they reset, except for a base merged with a
-     * layer that blends as one with it (`blendsWithClipped`), which keeps its opacity. Throws when no raster sibling is right below, as for the bottom layer of a folder or
-     * a folder below.
+     * layer that blends as one with it (`blendsWithClipped`), which keeps its opacity. Throws when no raster sibling
+     * is right below, as for the bottom layer of a folder or a folder below.
      */
     mergeDown(upperId: string, merged: ReadonlyMap<string, TileData | undefined>) {
       const upper = node(upperId),

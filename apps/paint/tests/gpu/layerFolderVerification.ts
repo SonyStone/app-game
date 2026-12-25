@@ -55,8 +55,17 @@ function drawings(variant: 'visible folder' | 'hidden folder') {
   }
 
   const flat = createDocument();
+  const shown = new Map(grouped.layers.map((layer) => [layer.id, layer]));
   flat.replace(
-    grouped.layers.map(({ parentId: _parentId, ...layer }) => ({ ...layer, tiles: new Map(layer.tiles) })),
+    grouped.nodes.flatMap((node) => {
+      if (node.kind === 'group') {
+        return [];
+      }
+
+      // A layer's own mode and opacity: the shown ones of a clipping base are those of the group it blends as.
+      const { parentId: _parentId, ...layer } = node;
+      return [{ ...layer, visible: shown.get(node.id)!.visible, tiles: new Map(layer.tiles) }];
+    }),
     top
   );
   return { grouped, flat };

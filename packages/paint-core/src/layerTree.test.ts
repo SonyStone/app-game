@@ -44,10 +44,14 @@ describe('layer tree', () => {
 
 describe('shown layers', () => {
   it('are the same list without folders, and the same rasters in folders that change nothing', () => {
-    const flat = [raster('a'), raster('b', undefined, { clipping: true })];
+    const flat = [raster('a', undefined, { clipsApart: true }), raster('b', undefined, { clipping: true })];
     expect(shownLayers(flat)).toBe(flat);
 
-    const wrapped = orderLayerTree([group('g'), raster('a', 'g'), raster('b', 'g', { clipping: true })]);
+    const wrapped = orderLayerTree([
+      group('g'),
+      raster('a', 'g', { clipsApart: true }),
+      raster('b', 'g', { clipping: true })
+    ]);
     const shown = shownLayers(wrapped);
     expect(shown.map((layer) => [layer.id, layer.visible, !!layer.clipping])).toEqual([
       ['a', true, false],

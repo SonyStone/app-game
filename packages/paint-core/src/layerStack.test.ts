@@ -97,6 +97,12 @@ describe('composeStack with gpuStorage', () => {
     const clipped = addLayer(doc);
     fill(doc, clipped, [0, 0, 0, 255]);
     doc.changeLayer({ type: 'update', id: clipped, patch: { clipping: true } });
+    // Blending apart, the clipped layer adds its own alpha to the base's.
+    doc.replace(
+      doc.nodes.map((node) => (node.id === base ? { ...node, clipsApart: true as const } : node)),
+      base,
+      doc.linearBlending()
+    );
 
     const exact = await compose(doc);
     const gpu = await compose(doc, { gpuStorage: {} });

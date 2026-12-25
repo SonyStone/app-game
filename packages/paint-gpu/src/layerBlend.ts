@@ -11,8 +11,11 @@ import { decodePremultiplied, encodePremultiplied } from './colorMixing';
 /**
  * How a layer blends. `flags` adds 1 for a layer clipped by `clip`'s alpha, 2 for an inverted mask, 4 for a layer
  * scaled by `mask`, 8 for one whose own transparency joins Fill inside the blend (in the modes `fillShapesBlend`
- * names), 16 for an adjustment, which has no pixels but recolors `base` through `table`, and 32 for a table with a cube. `linear` blends in linear light, as `compositeLayout` says. A backing pixel's document position is
- * `origin + x * stepX + y * stepY`, which keeps Dissolve's grain on the drawing.
+ * names), 16 for an adjustment, which has no pixels but recolors `base` through `table`, 32 for a table with a cube,
+ * and 64 for a clipped layer that lies within the shape `base` fills, `clip`'s alpha, rather than being multiplied by
+ * it: the two are composited as if the shape were opaque and take its alpha after. `linear` blends in linear light, as
+ * `compositeLayout` says. A backing pixel's document position is `origin + x * stepX + y * stepY`, which keeps
+ * Dissolve's grain on the drawing.
  */
 export const BlendSettings = d.struct({
   opacity: d.f32,
@@ -50,7 +53,9 @@ export const blendFragment = tgpu.fragmentFn({ in: { position: d.builtin.positio
   const pixel = d.vec2i(input.position.xy);
   const settings = blendLayout.$.settings;
   const flags = d.u32(settings.flags);
-  const encodedBase = std.textureLoad(blendLayout.$.base, pixel, 0);
+  const stored = std.textureLoad(blendLayout.$.base, pixel, 0);
+  /** The alpha of the shape a clipped layer lies within; 1 elsewhere. */
+  let shape = d.f32(1);
   let coverage = d.f32(1);
   if ((flags & 4) !== 0) {
     coverage = std.textureLoad(blendLayout.$.mask, pixel, 0).x;
@@ -59,8 +64,18 @@ export const blendFragment = tgpu.fragmentFn({ in: { position: d.builtin.positio
     }
   }
   if ((flags & 1) !== 0) {
-    coverage *= std.textureLoad(blendLayout.$.clip, pixel, 0).a;
+    const clip = std.textureLoad(blendLayout.$.clip, pixel, 0).a;
+    if ((flags & 64) !== 0) {
+      if (clip <= 0) {
+        return stored;
+      }
+      // Rounding must not take the base past an opaque shape.
+      shape = std.max(clip, stored.a);
+    } else {
+      coverage *= clip;
+    }
   }
+  const encodedBase = std.div(stored, shape);
 
   let encodedSource = std.textureLoad(blendLayout.$.layer, pixel, 0);
   if ((flags & 16) !== 0) {
@@ -71,7 +86,7 @@ export const blendFragment = tgpu.fragmentFn({ in: { position: d.builtin.positio
     }
   }
   if (encodedSource.a * coverage <= 0 || settings.opacity <= 0 || settings.fill <= 0) {
-    return encodedBase;
+    return stored;
   }
 
   const linear = settings.linear > 0.5;
@@ -97,7 +112,7 @@ export const blendFragment = tgpu.fragmentFn({ in: { position: d.builtin.positio
       grain(cell, 181, 43) > settings.opacity * 255 + 0.5 ||
       grain(cell, 0, 0) > settings.fill * 255 + 0.5
     ) {
-      return encodedBase;
+      return stored;
     }
     weight = 1;
     fill = 1;
@@ -106,7 +121,7 @@ export const blendFragment = tgpu.fragmentFn({ in: { position: d.builtin.positio
   if ((flags & 16) !== 0) {
     // An adjustment recolors what is there and leaves its coverage.
     const recolored = d.vec4f(std.mul(std.mix(cb, blend, weight), base.a), base.a);
-    return std.select(recolored, encodePremultiplied(recolored), linear);
+    return std.mul(std.select(recolored, encodePremultiplied(recolored), linear), shape);
   }
   const rgb = std.add(
     std.mul(base.rgb, 1 - weight),
@@ -114,7 +129,7 @@ export const blendFragment = tgpu.fragmentFn({ in: { position: d.builtin.positio
   );
   const total = base.a + fill * (1 - base.a);
   const result = d.vec4f(rgb, base.a * (1 - weight) + total * weight);
-  return std.select(result, encodePremultiplied(result), linear);
+  return std.mul(std.select(result, encodePremultiplied(result), linear), shape);
 });
 
 /** What the adjustment table makes of straight encoded `color`. */

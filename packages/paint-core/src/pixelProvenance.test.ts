@@ -237,6 +237,12 @@ describe('inspectPixel', () => {
     const clipped = addLayer(doc, 'Clipped');
     fill(doc, clipped, [0, 0, 0, 255]);
     doc.changeLayer({ type: 'update', id: clipped, patch: { clipping: true } });
+    // Blending apart, the clipped layer adds its own alpha to the base's.
+    doc.replace(
+      doc.nodes.map((node) => (node.id === base ? { ...node, clipsApart: true as const } : node)),
+      base,
+      doc.linearBlending()
+    );
 
     const result = await inspect(doc, 6, 6);
 

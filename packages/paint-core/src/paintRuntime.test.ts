@@ -529,6 +529,26 @@ it('merges a layer down from its pixels, reloading only the merged tiles, and re
   ]);
 });
 
+it.each([1, 0])('merges a layer at opacity %s into its translucent clipping base, which keeps its opacity', async (opacity) => {
+  const { runtime, document, storage, waitFor } = await start();
+  const filled = (rgba: number[]) => Uint8Array.from({ length: TILE_BYTES }, (_, index) => rgba[index % 4]!);
+  const base = document.active.id;
+  document.commit([{ layerId: base, key: '0,0', before: undefined, after: filled([0, 0, 128, 128]) }]);
+  document.changeLayer({ type: 'update', id: base, patch: { opacity: 0.5 } });
+  document.changeLayer({ type: 'add' });
+  const clipped = document.active.id;
+  document.commit([{ layerId: clipped, key: '0,0', before: undefined, after: filled([255, 0, 0, 255]) }]);
+  document.changeLayer({ type: 'update', id: clipped, patch: { clipping: true, opacity } });
+
+  runtime.send({ type: 'layer', action: { type: 'merge-down', id: clipped } });
+  await waitFor(() => document.layers.length === 1);
+
+  expect(document.active).toMatchObject({ id: base, opacity: 0.5 });
+  const merged = document.active.tiles.get('0,0')!;
+  const pixels = unpackTile(merged instanceof Uint8Array ? merged : await storage.read(merged));
+  expect([...pixels.subarray(0, 4)]).toEqual(opacity ? [128, 0, 0, 128] : [0, 0, 128, 128]);
+});
+
 it('applies document feature commands and keeps the data of features it does not have', async () => {
   const openStorage = createMemoryStorage();
   const mandala = { ...defaultPaintSymmetry(), mode: 'mandala' as const, segments: 6, x: 40 };

@@ -8,7 +8,7 @@ import type { Layer, TileChange } from '../document';
 import { canonicalJson } from '../documentFeatures';
 import { coverageReader } from '../layerMask';
 import { appliedMaskTiles, mergeDownTiles } from '../layerMerge';
-import { siblingBelow } from '../layerTree';
+import { blendsWithClipped, siblingBelow } from '../layerTree';
 import type { OperationSettlement } from '../operations/documentOperations';
 import { commandModalOperation, modalEditPolicy, type EditInterrupt } from '../operations/modalPolicy';
 import { unpackTile } from '../tilePixels';
@@ -715,8 +715,12 @@ async function mergeDown(runtime: Pick<RuntimeState, 'document' | 'edit' | 'save
     throw new Error('Show both layers before merging them.');
   }
   // Layers clipped to the same base merge unclipped; the merged layer stays clipped to that base.
-  const merged = await mergeDownTiles(upper, lower, {
-    clipped: !!upper.clipping && !lower.clipping,
+  const clipped = !!upper.clipping && !lower.clipping;
+  const within = clipped && !!below && blendsWithClipped(below);
+  // A base that blends as one with its clipped layer keeps its opacity, so the pixels do not take it as well.
+  const merged = await mergeDownTiles(upper, within ? { ...lower, opacity: 1 } : lower, {
+    clipped,
+    within,
     linear: document.linearBlending(),
     read: (tile) => loadTile(runtime, tile),
     stage: (pixels) => stageLayerTile(runtime, pixels)

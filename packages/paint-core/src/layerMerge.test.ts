@@ -42,6 +42,18 @@ describe('mergeTilePixels', () => {
     expect(first(mergeTilePixels(base, upper, 'normal', 0.5, { base }))).toEqual([128, 0, 128, 255]);
   });
 
+  it('keeps the upper layer within the shape of a base it blends as one with', () => {
+    const base = tile([0, 0, 128, 128]);
+    // The half-transparent base takes the red and stays half transparent.
+    expect(
+      first(mergeTilePixels(base, tile([255, 0, 0, 255]), 'normal', 1, { base }, false, { within: true }))
+    ).toEqual([128, 0, 0, 128]);
+    const outside = mergeTilePixels(undefined, tile([255, 0, 0, 255]), 'normal', 1, { base: undefined }, false, {
+      within: true
+    });
+    expect(outside).toBeUndefined();
+  });
+
   it('returns undefined for a fully transparent result', () => {
     expect(mergeTilePixels(undefined, new Uint8Array(TILE_BYTES), 'normal', 1)).toBeUndefined();
     expect(mergeTilePixels(undefined, tile([255, 0, 0, 255]), 'normal', 0)).toBeUndefined();

@@ -42,7 +42,7 @@ import { packTile, unpackTile, type TileData, type TileReference } from './tileP
  * Version 7 has the shape of version 6 with all of `blendModes`, Fill, `clipsApart`, `alphaFills`, adjustments, and
  * what an opened Photoshop document keeps: each node's `psd` and `psdSource`, whose pieces are saved as tiles are. In it a clipping base blends as
  * one with the layers clipped to it (see `blendsWithClipped`); before it each clipped layer blended by itself, so older
- * versions open with `clipsApart` set where that shows. Written only for a drawing that looks different in older builds.
+ * versions open with `clipsApart` set on every base. Written only for a drawing that looks different in older builds.
  */
 export type SavedDocument = ReturnType<typeof snapshotDocument>;
 

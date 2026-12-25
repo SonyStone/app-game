@@ -22,7 +22,8 @@ import { TILE_BYTES, packTile, unpackTile, type TileData } from './tilePixels';
  * layer's own tile (`undefined` where the base is transparent), as the shader does with its `clip` texture. With
  * `linear`, the document's `linearBlending`, both colors are decoded from sRGB before blending and the result encoded
  * again, as the shader does for every mode. `extra` holds the upper layer's `fill` and `alphaFills`, and `origin`,
- * the document pixel of the tile's corner, which places Dissolve's grain.
+ * the document pixel of the tile's corner, which places Dissolve's grain. `within` keeps the upper layer inside the
+ * shape of `clip.base`, as `compositePixels` does.
  */
 export function mergeTilePixels(
   lower: Uint8Array | undefined,
@@ -31,8 +32,20 @@ export function mergeTilePixels(
   opacity: number,
   clip?: { base: Uint8Array | undefined },
   linear = false,
-  extra: Pick<Layer, 'fill' | 'alphaFills'> & { origin?: { x: number; y: number } } = {}
+  extra: Pick<Layer, 'fill' | 'alphaFills'> & { origin?: { x: number; y: number }; within?: boolean } = {}
 ): Uint8Array | undefined {
+  if (extra.within && clip) {
+    const image = compositePixels(lower ? normalized(lower) : new Float32Array(TILE_BYTES), normalized(upper), {
+      how: blendHow({ blend, opacity, fill: extra.fill, alphaFills: extra.alphaFills }),
+      linear,
+      clip: clip.base ? normalized(clip.base) : new Float32Array(TILE_BYTES),
+      within: true,
+      origin: extra.origin
+    });
+    const pixels = quantized(image);
+    return hasAlpha(pixels) ? pixels : undefined;
+  }
+
   const result = new Uint8Array(TILE_BYTES);
   const how: BlendHow = blendHow({ blend, opacity, fill: extra.fill, alphaFills: extra.alphaFills });
   const { x, y } = extra.origin ?? { x: 0, y: 0 };
@@ -68,14 +81,20 @@ export function mergeTilePixels(
  * The lower layer's new tiles when raster `upper` merges down into raster `lower`, for `mergeDown` of the document.
  * Each layer's enabled mask is baked into its pixels first (`maskPixels`), so the merged layer, which has no mask,
  * looks as the two did; a disabled mask had no effect and is dropped. The upper layer is then composited with
- * `mergeTilePixels`, clipped to the lower layer's masked pixels when `clipped`. Covers every tile of the upper layer
- * and, when the lower layer has an enabled mask or the upper one is an adjustment, every tile of the lower layer; `undefined` removes a tile. `read`
+ * `mergeTilePixels`, clipped to the lower layer's masked pixels when `clipped`, and `within` their shape when the two
+ * also blend as one (`blendsWithClipped`). Covers every tile of the upper layer and, when the lower layer has an enabled mask or the upper one is an adjustment, every tile of the lower layer; `undefined` removes a tile. `read`
  * loads a tile version that may be in storage. Each packed result is staged before the next read.
  */
 export async function mergeDownTiles<T extends TileData>(
   upper: Pick<Layer, 'tiles' | 'blend' | 'opacity' | 'fill' | 'alphaFills' | 'adjustment' | 'mask'>,
   lower: Pick<Layer, 'tiles' | 'mask' | 'opacity' | 'fill'>,
-  options: { clipped: boolean; linear: boolean; read: (data: TileData) => Promise<Uint8Array>; stage: (packed: Uint8Array) => Promise<T> }
+  options: {
+    clipped: boolean;
+    within?: boolean;
+    linear: boolean;
+    read: (data: TileData) => Promise<Uint8Array>;
+    stage: (packed: Uint8Array) => Promise<T>;
+  }
 ): Promise<Map<string, T | undefined>> {
   const { adjustment } = upper;
   const keys = new Set(upper.tiles.keys());
@@ -110,7 +129,7 @@ export async function mergeDownTiles<T extends TileData>(
             upper.opacity,
             options.clipped ? { base: clippingBase } : undefined,
             options.linear,
-            { fill: upper.fill, alphaFills: upper.alphaFills, origin: tileOrigin(key) }
+            { fill: upper.fill, alphaFills: upper.alphaFills, origin: tileOrigin(key), within: options.within }
           )
         : base;
     merged.set(key, pixels && await options.stage(packTile(pixels)));
