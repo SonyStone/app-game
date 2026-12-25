@@ -162,7 +162,18 @@ export const paintKeymap: readonly ShortcutBinding[] = [
   { match: ({ plain, event, key }) => plain && !event.repeat && key === 'c', operator: 'color.setClear', lends: true },
   { match: ({ event }) => event.key === 'Escape', operator: 'session.cancel' },
   { match: ({ plain, key }) => plain && key === '[', operator: 'brush.scaleSize', params: { factor: 0.8 } },
-  { match: ({ plain, key }) => plain && key === ']', operator: 'brush.scaleSize', params: { factor: 1.25 } }
+  { match: ({ plain, key }) => plain && key === ']', operator: 'brush.scaleSize', params: { factor: 1.25 } },
+  // As in Photoshop: the brushes before and after, and the lock of transparent pixels.
+  { match: ({ plain, key }) => plain && key === ',', operator: 'brush.step', params: { by: -1 } },
+  { match: ({ plain, key }) => plain && key === '.', operator: 'brush.step', params: { by: 1 } },
+  {
+    match: ({ plain, event, key }) => plain && !event.repeat && key === '/',
+    operator: 'layer.toggleAlphaLock',
+    preventDefault: true,
+    requireEnabled: true
+  },
+  // As in Krita.
+  { match: ({ plain, event, key }) => plain && !event.repeat && key === 'm', operator: 'camera.toggleMirror' }
 ];
 
 /**
@@ -270,12 +281,12 @@ function matchShortcut(
 }
 
 /**
- * The lower-case key a shortcut matches. A letter or bracket typed on a non-Latin layout (`я` on the Z key) falls back
+ * The lower-case key a shortcut matches. A letter, bracket or punctuation mark typed on a non-Latin layout (`я` on the Z key) falls back
  * to the physical key, so shortcuts keep working; Latin layouts such as AZERTY or Dvorak keep the typed letter.
  */
 function shortcutKey(event: KeyboardEvent) {
   const typed = event.key.toLowerCase();
-  if (typed.length !== 1 || /[a-z[\]]/.test(typed)) {
+  if (typed.length !== 1 || /[a-z[\],./]/.test(typed)) {
     return typed;
   }
 
@@ -294,4 +305,10 @@ function openMenu() {
   }
 }
 
-const physicalKeys: Record<string, string> = { BracketLeft: '[', BracketRight: ']' };
+const physicalKeys: Record<string, string> = {
+  BracketLeft: '[',
+  BracketRight: ']',
+  Comma: ',',
+  Period: '.',
+  Slash: '/'
+};

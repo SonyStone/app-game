@@ -8,9 +8,9 @@ import { swatchPanelParts } from './swatchPanelParts';
  * the pen's side button, the right mouse button or a key calls it to where the pen is. Every workspace has the same
  * one, kept apart from their boards: the hand learns one menu.
  *
- * As made here it holds what a drawing with nothing else on the screen needs: the active layer's blend mode, opacity
- * and adjustments, a row of small commands with the layer under the pen, eight tiles around a gap where the pen stands,
- * and the brush's sliders under them.
+ * As made here it holds what a drawing with nothing else on the screen needs: how the active layer blends, a row of
+ * layer commands that starts with the layer under the pen, a row of small commands that ends with the color under it,
+ * eight tiles around a gap where the pen stands, two of them the brushes used last, and the brush's sliders.
  */
 export const penMenuPanels: readonly Panel[] = [
   {
@@ -22,23 +22,31 @@ export const penMenuPanels: readonly Panel[] = [
       part('blend', 'layers:blend', 0, 0, 3),
       { ...part('layer-opacity', 'value:layer-opacity', 3, 0, 2), looks: { '2x1': 'number' } },
       part('adjust', 'layers:adjust', 5, 0),
-      part('file', 'action:file', 0, 1),
-      part('brush-settings', 'action:brush-editor', 1, 1),
-      part('layer-here', 'layers:here', 2, 1),
-      part('clear', 'color:clear', 3, 1),
-      part('new-layer', 'layer:add', 4, 1),
-      part('zen', 'action:zen', 5, 1),
-      part('undo', 'action:undo', 0, 2, 2, 2),
-      part('brushes', 'action:brushes', 2, 2, 2, 2),
-      part('color', 'color:swatch', 4, 2, 2, 2),
-      part('eraser', 'action:eraser', 0, 4, 2, 2),
-      part('layers', 'layers:opener', 4, 4, 2, 2),
-      part('lasso', 'action:lasso', 0, 6, 2, 2),
-      part('transform', 'action:transform', 2, 6, 2, 2),
-      part('redo', 'action:redo', 4, 6, 2, 2),
-      part('size', 'value:size', 0, 8, 6),
-      part('opacity', 'value:opacity', 0, 9, 6),
-      part('smoothing', 'value:brush:smoothing', 0, 10, 6)
+      part('layer-here', 'layers:here', 0, 1),
+      part('new-layer', 'layer:add', 1, 1),
+      part('shade', 'layers:shade', 2, 1),
+      part('mask', 'layers:mask', 3, 1),
+      part('lock', 'layer:lock', 4, 1),
+      part('fill', 'action:fill', 5, 1),
+      part('file', 'action:file', 0, 2),
+      part('brush-settings', 'action:brush-editor', 1, 2),
+      part('flip', 'action:flip', 2, 2),
+      part('zen', 'action:zen', 3, 2),
+      part('color-here', 'color:here', 4, 2),
+      part('clear', 'color:clear', 5, 2),
+      part('undo', 'action:undo', 0, 3, 2, 2),
+      part('brushes', 'action:brushes', 2, 3, 2),
+      part('last-brush', 'brush:recent-1', 2, 4),
+      part('brush-before', 'brush:recent-2', 3, 4),
+      part('color', 'color:swatch', 4, 3, 2, 2),
+      part('eraser', 'action:eraser', 0, 5, 2, 2),
+      part('layers', 'layers:opener', 4, 5, 2, 2),
+      part('lasso', 'action:lasso', 0, 7, 2, 2),
+      part('transform', 'action:transform', 2, 7, 2, 2),
+      part('redo', 'action:redo', 4, 7, 2, 2),
+      part('size', 'value:size', 0, 9, 6),
+      part('opacity', 'value:opacity', 0, 10, 6),
+      part('smoothing', 'value:brush:smoothing', 0, 11, 6)
     ]
   },
   {

@@ -208,6 +208,7 @@ export function createCatalogueFixture() {
       library: catalogueLibrary,
       quickShape: context.quickShape,
       layerPicker: { armed: off, find: async () => ok([]) },
+      colorPicker: { armed: off, sampleAt: async () => ok({ color: null }) },
       recentPresets: { recent: () => presets.slice(0, 6).map((preset) => preset.id) }
     },
     canvas: {

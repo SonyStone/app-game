@@ -62,7 +62,7 @@ export function toolControls(
     brushAdjust: sessionView(brushAdjust, 'anchor'),
     mixer: sessionView(mixer, 'picking', 'available'),
     colorPicker: {
-      ...sessionView(colorPicker, 'armed', 'preview', 'canvasAction'),
+      ...sessionView(colorPicker, 'armed', 'preview', 'canvasAction', 'sampleAt'),
       settings: sessionView(colorPicker.settings, 'source', 'size')
     },
     layerPicker: sessionView(layerPicker, 'armed', 'find'),

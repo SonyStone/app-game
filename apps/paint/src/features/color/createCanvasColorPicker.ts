@@ -63,6 +63,8 @@ export function createCanvasColorPicker(options: {
         draft.armed = false;
       }),
     settings,
+    /** Reads the color shown at a point of the canvas, in CSS pixels, as the settings say; picks nothing. */
+    sampleAt: (point: Point) => options.pick(point, { ...settings.sample(), exact: false }),
     /** Where a held contact samples and what it shows; undefined while not picking. */
     preview,
     /** Canvas contact handler for `attachInput`. */

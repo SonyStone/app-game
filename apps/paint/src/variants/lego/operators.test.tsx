@@ -448,7 +448,12 @@ it('maps every LEGO action/layer part kind and every Paint shortcut to registere
     'layers:strip': ['layer.action', 'layer.setMaskOverlay', 'layer.setMaskPaint'],
     'layers:opener': ['layer.action', 'layer.setMaskOverlay', 'layer.setMaskPaint'],
     'layers:here': ['layer.pick', 'layer.select'],
-    'layers:adjust': ['layer.action', 'layer.previewAdjustment']
+    'layers:adjust': ['layer.action', 'layer.previewAdjustment'],
+    'layers:mask': ['layer.action', 'layer.setMaskPaint'],
+    'layers:shade': ['layer.action'],
+    'action:flip': ['camera.toggleMirror'],
+    'brush:recent-1': ['brush.choosePreset'],
+    'brush:recent-2': ['brush.choosePreset']
   };
   /** Pure UI layout/surface parts with no document or studio operator. */
   const uiOnlyActionParts = new Set(['action:folder', 'view:overview']);

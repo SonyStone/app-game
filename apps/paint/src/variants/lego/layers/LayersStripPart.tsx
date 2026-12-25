@@ -591,7 +591,7 @@ export function LayersStripPart(props: {
                         }
                       }}
                     >
-                      <SketchIcon name="clip" size={16} />
+                      <SketchIcon name="shade" size={16} />
                     </button>
                   )}
                 </Show>

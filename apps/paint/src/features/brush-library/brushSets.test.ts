@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BrushPreset } from './brushPresets';
-import { brushSets, rootGroupId, setOf } from './brushSets';
+import { brushAfter, brushSets, rootGroupId, setOf } from './brushSets';
 
 const preset = (id: string, extra: Partial<BrushPreset> = {}): BrushPreset => ({
   id,
@@ -54,5 +54,15 @@ describe('brushSets', () => {
     const sets = brushSets(presets, ['kyle-ink']);
     expect(setOf(sets, 'kyle-ink')).toBe(rootGroupId('Megapack'));
     expect(setOf(sets, 'unknown')).toBe('basic');
+  });
+
+  it('steps through the brushes of a set as it lists them, round its ends and past missing ones', () => {
+    expect(brushAfter(presets, 'kyle-root', 1)).toBe('kyle-pencil');
+    expect(brushAfter(presets, 'kyle-pencil', 1)).toBe('kyle-pencil-2');
+    expect(brushAfter(presets, 'kyle-ink', 1)).toBe('kyle-root');
+    expect(brushAfter(presets, 'kyle-root', -1)).toBe('kyle-ink');
+    expect(brushAfter(presets, 'mine', 1)).toBe('mine');
+    const broken = presets.map((entry) => (entry.id === 'kyle-pencil' ? { ...entry, unavailable: 'Its images are gone.' } : entry));
+    expect(brushAfter(broken, 'kyle-root', 1)).toBe('kyle-pencil-2');
   });
 });

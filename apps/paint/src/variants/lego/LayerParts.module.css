@@ -86,6 +86,30 @@
   }
 }
 
+/* The color seen under the pen menu, filling its tile. */
+.colorHere {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: var(--lego-ink);
+  cursor: pointer;
+
+  &:hover:not([data-seen]) {
+    background: var(--lego-hover);
+  }
+
+  &[aria-pressed='true']:not([data-seen]) {
+    background: var(--lego-accent-soft);
+    color: var(--lego-accent-ink);
+  }
+}
+
 .layerHereMark {
   position: absolute;
   right: 0;

@@ -20,9 +20,29 @@ export const presetPart = definePart({
   defaultSpan: { columns: 3, rows: 2 },
   endsMenu: true,
   lends: true,
-  needs: presetNeeds,
+  needs: (s, f) => presetNeeds(s, f),
   View: PresetPart
 });
+
+/**
+ * The brushes used before the one in use, the latest first: a painting goes round a few brushes, and each is a press
+ * away here without the library.
+ */
+export const recentBrushParts = [1, 2].map((place) =>
+  definePart({
+    kind: `brush:recent-${place}`,
+    family: 'action',
+    group: 'brush',
+    section: 'Brushes',
+    label: place === 1 ? 'Last brush' : 'Brush before last',
+    icon: 'brush',
+    defaultSpan: { columns: 1, rows: 1 },
+    endsMenu: true,
+    lends: true,
+    needs: (s, f) => presetNeeds(s, f, () => s.presets.recentBrushes()[place - 1]),
+    View: PresetPart
+  })
+);
 
 /**
  * Picks the sample gesture that fits a preset tile's sample area cleanly:
@@ -97,9 +117,13 @@ function PresetPart(props: ReturnType<typeof presetNeeds>) {
       aria-pressed={props.active ? 'true' : 'false'}
       aria-label={`${props.preset?.name ?? 'Brush'}${props.modified ? ', modified' : ''}`}
       title={props.modified ? `${props.preset?.name ?? 'Brush'}: changed, not saved` : undefined}
+      disabled={!props.preset && !props.pinned}
       onClick={props.choose}
     >
-      <Show when={props.preset} fallback={<span class={styles.unknown}>?</span>}>
+      <Show
+        when={props.preset}
+        fallback={<span class={styles.unknown}>{props.pinned ? '?' : <SketchIcon name="brush" size={16} />}</span>}
+      >
         {(preset) => (
           <>
             <span
@@ -185,10 +209,17 @@ const presetNameStyle: TextStyle = { size: 13, weight: 600 };
 const presetNameInset = 8;
 const presetNameGap = 4;
 
-function presetNeeds(services: LegoServices, frame: PartBinding) {
-  const id = () => frame.kind.slice('preset:'.length);
+/** The binding of a part that shows the preset `presetId` names, its kind's suffix by default, and paints with it. */
+function presetNeeds(
+  services: LegoServices,
+  frame: PartBinding,
+  presetId?: () => string | undefined
+) {
+  const id = () => (presetId ? presetId() ?? '' : frame.kind.slice('preset:'.length));
   const foreground = services.properties.bind(path.color.value);
   return {
+    /** The part stands for one preset for good, and says so once that is gone. */
+    pinned: presetId === undefined,
     /** The preset as it draws now, with its unsaved changes, so its sample follows every edit. */
     get preset() {
       const saved = services.presets.all().find((preset) => preset.id === id());

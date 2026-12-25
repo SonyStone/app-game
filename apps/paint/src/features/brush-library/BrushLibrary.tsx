@@ -307,6 +307,15 @@ export function BrushLibrary(props: {
     );
   };
 
+  const [list, setList] = createSignal<HTMLElement>();
+  // Kept open, the library follows a brush chosen elsewhere, as with the keys or the free hand's stepper.
+  createEffect(
+    () => (props.companion?.on ? { preset: props.preset, list: list() } : undefined),
+    (kept) => {
+      kept?.list?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' });
+    }
+  );
+
   return (
     <>
       <PopoverHeader title={props.title}>
@@ -474,7 +483,7 @@ export function BrushLibrary(props: {
               </div>
             )}
           </Show>
-          <div class={styles.brushes} role="listbox" aria-label={`${shown()?.name ?? ''} brushes`}>
+          <div ref={setList} class={styles.brushes} role="listbox" aria-label={`${shown()?.name ?? ''} brushes`}>
             <For each={shown()?.sections ?? []} keyed={(section) => `${shown()?.id ?? ''}\0${section.label}`}>
               {(section) => {
                 const open = () => {

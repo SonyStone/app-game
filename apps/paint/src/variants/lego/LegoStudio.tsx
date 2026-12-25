@@ -28,6 +28,7 @@ import { NoticeBar } from '../../shared/ui/FloatingBar';
 import { SketchIcon } from '../../shared/ui/SketchIcon';
 import { besideRect, clamp, findPart, type Board, type Rect, type Span } from './board';
 import { BoardView, type BoardControls } from './BoardView';
+import { BrushStepper } from './BrushStepper';
 import type { InitialGrid } from './createBoard';
 import { installLegoDebugSurface } from './debug/legoDebug';
 import {
@@ -389,6 +390,8 @@ export function LegoStudio(
   });
   const rightInset = () => Math.max(0, session.host.size().width - canvasArea().left - canvasArea().width);
 
+  /** The edge of the hand that does not hold the pen. */
+  const freeSide = () => (session.host.palmSettings.settings().hand === 'left' ? 'right' : 'left');
   const note = () => {
     const open = popup()?.popup;
     return open?.kind === 'note' ? open.text : undefined;
@@ -418,6 +421,18 @@ export function LegoStudio(
       y: clamp(open.at.y - box.height / 2, size.height - box.height)
     };
   };
+
+  /** The brush library is kept open, to try brushes on the drawing. */
+  const tryingBrushes = createMemo(() => {
+    const open = popup();
+    if (editing() || !open?.kept || open.popup.kind !== 'part' || open.popup.partKind !== 'action:brushes') {
+      return false;
+    }
+
+    // A library on the free hand's side is itself at hand, and would cover the stepper.
+    const center = (popupPlace()?.x ?? 0) + (popupSize.width ?? 0) / 2;
+    return (center < session.host.size().width / 2 ? 'left' : 'right') !== freeSide();
+  });
 
   if (paintDebugEnabled && semanticTree) {
     installLegoDebugSurface({
@@ -618,9 +633,16 @@ export function LegoStudio(
                     />
                   </FileApplicationControls>
                 </RegionBoundary>
+                <Show when={tryingBrushes()}>
+                  <BrushStepper
+                    side={freeSide()}
+                    inset={freeSide() === 'left' ? canvasArea().left : rightInset()}
+                    onStep={(by) => services.operators.dispatch('brush.step', { by }, { source: 'part' })}
+                  />
+                </Show>
                 <Show when={zen() && !editing()}>
                   <PenMenuAnchor
-                    side={session.host.palmSettings.settings().hand === 'left' ? 'right' : 'left'}
+                    side={freeSide()}
                     icon={toolIcon(session.tools.tool())}
                     color={session.tools.current().color}
                     clear={session.tools.brushTools.paintsClear()}

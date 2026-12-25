@@ -59,6 +59,8 @@ const paths = {
   mergeDown: 'M5 3h14v5H5ZM12 9v7m-3-3 3 3 3-3M4 20h16',
   layers: 'm12 3 10 5-10 5L2 8Zm-10 9 10 5 10-5M2 16l10 5 10-5',
   adjust: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM12 3v18',
+  shade: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16ZM19 8 8 19M20 12l-8 8M16 5 5 16',
+  mask: 'M4 5h16v14H4ZM12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z',
   layerPick: 'm11 2 9 4.5-9 4.5-9-4.5ZM2 11.5l7 3.5M2 16l6 3M13 12l8 4-3.4 1.4L16 21Z',
   brush: 'm14 3 7 7-9 9-7-7ZM6 13c-4 0-4 5-4 8 3 0 8 0 8-4M12 5l7 7',
   scene: 'm12 2 9 5v10l-9 5-9-5V7Zm0 10v10M3 7l9 5 9-5M12 2v10',
@@ -144,6 +146,7 @@ const paths = {
 /** The filled shapes some icons draw under their lines (see `SketchIcon`). */
 const solids = {
   adjust: 'M12 3a9 9 0 0 1 0 18Z',
+  mask: 'M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z',
   alphaLock: checks,
   alphaUnlock: checks
 };

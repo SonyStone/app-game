@@ -1,6 +1,6 @@
 import { createContext, createMemo, createSignal } from 'solid-js';
 import { createOwnBrushes } from '../../features/brush';
-import { type BrushPreset, createFavoritePresets, drawnResources } from '../../features/brush-library';
+import { type BrushPreset, createFavoritePresets, drawnResources, presetErases } from '../../features/brush-library';
 import { hexToHsv, hexToWheel, type Hsv, hsvToHex, wheelToHex, type WheelColor } from '../../features/color';
 import { dispatchPropertyWrite } from '../../features/operators';
 import { path } from '../../features/properties';
@@ -143,6 +143,10 @@ export function createLegoServices(
     color: {
       hsv,
       recent: session.tools.recentColors,
+      /** The color shown at a point of the canvas, in CSS pixels; see `createCanvasColorPicker`. */
+      at: session.tools.colorPicker.sampleAt,
+      /** The next canvas contact picks a color. */
+      picking: session.tools.colorPicker.armed,
       coolorus: session.tools.coolorus,
       oklch: {
         wheel: oklch.read,
@@ -168,6 +172,12 @@ export function createLegoServices(
       /** Whether preset `id` differs from its saved state; reactive. */
       modified: brushTools.modified,
       recent: () => [preset(), ...session.tools.recentPresets.recent(7)],
+      /** The brushes that paint used before the one in use, the latest first. */
+      recentBrushes: () =>
+        session.tools.recentPresets.recent(7).filter((id) => {
+          const entry = library.find(id);
+          return entry !== undefined && !presetErases(entry);
+        }),
       /** The user's starred brushes. */
       favorites,
       /** Renaming and undoable deleting of the user's own brushes; see `createOwnBrushes`. */
@@ -246,6 +256,7 @@ export type LegoSession = {
     library: Pick<PaintSession['tools']['library'], 'presets' | 'resources' | 'find'>;
     quickShape: Pick<PaintSession['tools']['quickShape'], 'settings'>;
     layerPicker: Pick<PaintSession['tools']['layerPicker'], 'armed' | 'find'>;
+    colorPicker: Pick<PaintSession['tools']['colorPicker'], 'armed' | 'sampleAt'>;
     recentPresets: Pick<PaintSession['tools']['recentPresets'], 'recent'>;
   };
   canvas: {

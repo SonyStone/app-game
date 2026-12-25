@@ -8,10 +8,12 @@ import { brushSettingKind } from './parts/brushChannels';
 import { colorParts } from './parts/colors';
 import type { PartDefinition } from './parts/definition';
 import { adjustPart } from './parts/adjust';
+import { colorHerePart } from './parts/colorHere';
 import { layerHerePart } from './parts/layerHere';
+import { layerQuickParts } from './parts/layerQuick';
 import { layerParts } from './parts/layers';
 import { gridSizePart, uiBrightnessPart } from './parts/options';
-import { presetPart } from './parts/presets';
+import { presetPart, recentBrushParts } from './parts/presets';
 import { penPressureKind, pressureCurvePart } from './parts/pressureCurve';
 import { brushValueParts, valueParts } from './parts/values';
 import { workspacePart } from './parts/workspace';
@@ -34,7 +36,10 @@ export const partDefinitions: readonly PartDefinition[] = [
   ...layerParts,
   layerHerePart,
   adjustPart,
-  presetPart
+  colorHerePart,
+  ...layerQuickParts,
+  presetPart,
+  ...recentBrushParts
 ];
 
 /**

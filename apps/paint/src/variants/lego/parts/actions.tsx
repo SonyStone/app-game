@@ -287,6 +287,16 @@ export const actionParts = [
       onPress: f.command(() => s.operators.dispatch('camera.resetRotation', undefined, { source: 'part' }))
     };
   }),
+  // Mirrors what is seen, not the drawing: mistakes in the shapes show at once.
+  action('flip', 'view', 'Flip view', 'mirror', (s, f) => {
+    const mirrored = s.properties.bind(path.view.mirrored);
+    return {
+      get active() {
+        return mirrored.read();
+      },
+      onPress: f.command(() => s.operators.dispatch('camera.toggleMirror', undefined, { source: 'part' }))
+    };
+  }),
   action('quickshape', 'aids', 'QuickShape', 'quickshape', (s, f) => ({
     get active() {
       return s.tools.quickShape();

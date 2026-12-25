@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { downloadBlob } from '../../shared/downloadBlob';
 import type { PaintError } from '../../shared/errors';
 import type { BrushEdit, createBrushTools, PaintTool } from '../brush';
-import { loadBrushFileImport, loadPaintbrushFile, presetErases, presetGroups, type createBrushLibrary } from '../brush-library';
+import { brushAfter, loadBrushFileImport, loadPaintbrushFile, presetErases, presetGroups, type createBrushLibrary } from '../brush-library';
 import {
   brushSettingAvailable,
   brushSizeRejection,
@@ -22,7 +22,7 @@ export type BrushOperatorContext = Pick<PaintPropertyOwners, 'brushSettings' | '
   tool: () => PaintTool;
   tools: Pick<
     ReturnType<typeof createBrushTools>,
-    'scaleSize' |
+    'scaleSize' | 'preset' |
     'resetPreset' | 'savePreset' | 'savePresetAs' | 'deletePreset' | 'deletePresets' | 'abandonPreset' | 'setSharedSize'
   >;
   library: Pick<ReturnType<typeof createBrushLibrary>,
@@ -138,6 +138,16 @@ export function createBrushOperators(): readonly AnyOperator<BrushOperatorContex
       description: 'Paints with preset `id`; keeps the eraser active unless the preset itself erases.',
       params: z.object({ id: z.string().min(1) }),
       run: (s, { id }) => settlePreset(s.usePreset(id))
+    }),
+    documentOperator({
+      id: 'brush.step',
+      label: 'Next or previous brush',
+      category: 'brush',
+      scope: 'session',
+      modal: 'view',
+      description: 'Paints with the brush `by` places after the one in use in its set, in library order, round its ends.',
+      params: z.object({ by: z.int() }),
+      run: (s, { by }) => settlePreset(s.usePreset(brushAfter(s.library.presets(), s.tools.preset(), by)))
     }),
     documentOperator({
       id: 'brush.selectPreset',

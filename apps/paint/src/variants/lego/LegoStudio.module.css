@@ -1128,6 +1128,37 @@ a.editButton {
   border-radius: 2px;
 }
 
+/* The free hand's way through the brushes, beside whatever the board keeps at that edge. */
+.brushStepper {
+  position: absolute;
+  top: 40%;
+  z-index: 1;
+  display: grid;
+  gap: var(--lego-gap);
+  padding: 6px;
+  border-radius: var(--lego-r-plate);
+  background: var(--lego-plate);
+  box-shadow: var(--lego-shadow);
+  pointer-events: auto;
+
+  > button {
+    display: grid;
+    place-items: center;
+    width: var(--lego-hit-size);
+    height: calc(var(--lego-hit-size) + 8px);
+    padding: 0;
+    border: 0;
+    border-radius: var(--lego-r-popup-tile);
+    background: var(--lego-tile);
+    color: var(--lego-ink);
+    cursor: pointer;
+
+    &:hover {
+      background: var(--lego-pressed);
+    }
+  }
+}
+
 .emptyPanel {
   position: absolute;
   inset: 0;

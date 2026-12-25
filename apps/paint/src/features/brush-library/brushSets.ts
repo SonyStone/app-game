@@ -98,6 +98,18 @@ export function setOf(sets: readonly BrushSet[], preset: string): string {
   return holding?.id ?? 'basic';
 }
 
+/** The preset `by` places after `preset` as its set lists them (see {@link setOf}), going round at its ends. */
+export function brushAfter(presets: readonly BrushPreset[], preset: string, by: number): string {
+  const sets = brushSets(presets, []);
+  const { sections } = sets.find(({ id }) => id === setOf(sets, preset))!;
+  const ids = sections
+    .flatMap((section) => section.presets)
+    .filter(({ id, unavailable }) => !unavailable || id === preset)
+    .map(({ id }) => id);
+  const length = ids.length || 1;
+  return ids[(((ids.indexOf(preset) + by) % length) + length) % length] ?? preset;
+}
+
 function flatSet(id: string, kind: BrushSet['kind'], name: string, presets: BrushPreset[]): BrushSet {
   return {
     id,

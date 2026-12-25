@@ -181,6 +181,7 @@ export function createTestServices() {
         spies.updateBrush(patch);
       },
       scaleSize: vi.fn(),
+      preset: () => '',
       resetPreset: vi.fn(),
       savePreset: vi.fn(),
       savePresetAs: vi.fn(),
@@ -362,6 +363,7 @@ export function createTestServices() {
         library: { ...library, presets: () => [], resources: async () => ok([]) },
         quickShape: context.quickShape,
         layerPicker: { armed: off, find: async () => ok([]) },
+        colorPicker: { armed: off, sampleAt: async () => ok({ color: null }) },
         recentPresets: { recent: () => [] }
       },
       canvas: {
