@@ -3,6 +3,7 @@ import { createRendererDouble, createStorageDouble } from '../tests/fixtures/ren
 import { createSmoothStroke } from '../tests/smoothStroke';
 import { startStudioRuntime, untilMicrotasks } from '../tests/fixtures/studioRuntime';
 import { defaultBrush, type Dab } from './brush';
+import { defaultCamera } from './camera';
 import type { PaintRendererOptions } from './gpu/renderer';
 
 beforeEach(() => {
@@ -200,6 +201,42 @@ it('presents fast submissions within a segment even when the CPU clock has not a
   expect(frames.length).toBeGreaterThanOrEqual(4);
   for (const [index, end] of frames.entries()) {
     expect(end - (frames[index - 1] ?? 0)).toBeLessThanOrEqual(64);
+  }
+});
+
+it('overlaps the frames of a moving view, two at most, and waits for a lone one', async () => {
+  const fences: (() => void)[] = [];
+  let gate = false;
+  const renderer = createRendererDouble({
+    submitted: vi.fn(() => (gate ? new Promise<void>((resolve) => fences.push(resolve)) : Promise.resolve()))
+  });
+  const { send, init } = startStudioRuntime({ renderer, storage: createStorageDouble() });
+  const pan = async (x: number) => {
+    send({ type: 'view', camera: { ...defaultCamera(), x }, size: { width: 100, height: 100 }, dpr: 1 });
+    await vi.advanceTimersByTimeAsync(20);
+  };
+  await init();
+  await vi.advanceTimersByTimeAsync(1000);
+  gate = true;
+  try {
+    // The view rested before this frame, so the next one waits for it.
+    await pan(1);
+    await pan(2);
+    expect(fences).toHaveLength(1);
+    fences[0]!();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(fences).toHaveLength(2);
+
+    await pan(3);
+    expect(fences).toHaveLength(3);
+    await pan(4);
+    expect(fences).toHaveLength(3);
+    fences[1]!();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(fences).toHaveLength(4);
+  } finally {
+    gate = false;
+    fences.forEach((resolve) => resolve());
   }
 });
 

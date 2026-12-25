@@ -245,7 +245,7 @@ function syncBlending(runtime: Pick<RuntimeState, 'document' | 'emit' | 'frame' 
 
 type DrawRuntime = StatusRuntime & Pick<RuntimeState, 'batch' | 'edit' | 'failure' | 'runClock' | 'selection'>;
 
-/** Presents the primary frame before secondary targets and enforces the two-frame stroke limit. */
+/** Presents the primary frame before secondary targets and keeps at most two frames on their way. */
 export async function draw(runtime: DrawRuntime, exact = false) {
   const { clock, document, failure, lifetime, post } = runtime;
   const frameState = runtime.frame;
@@ -319,11 +319,23 @@ export async function draw(runtime: DrawRuntime, exact = false) {
       post({ type: 'frame', ...timing, queueWaitMs: clock.now() - waitStart });
     }
   });
-  // While drawing, prepare the next frame while this one runs on GPU. Waiting
-  // for the preceding fence caps this at two frames; idle/exact draws drain both.
-  const pipelined = runtime.stroke.strokeSession !== undefined && !exact;
+  // While drawing, and while frames follow each other as in a pan or a slider's drag, prepare the next frame while
+  // this one runs on GPU. Waiting for the preceding fence caps this at two frames; a lone or exact draw drains both.
+  // Besides the time saved, a tablet slows its processors down when the CPU and the GPU take turns idling.
+  const drawing = runtime.stroke.strokeSession !== undefined;
+  const pipelined = !exact && (drawing || start - frameState.presentedAt < successiveFrameMs);
   const ready = pipelined ? frameState.previousFrame : completion;
   frameState.previousFrame = completion;
+  if (pipelined) {
+    // The next frame reports this one's failure as it waits for it; the last frame of a movement has no next.
+    void completion.then((result) => {
+      if (!result.ok && frameState.previousFrame === completion) {
+        frameState.previousFrame = undefined;
+        failure(result.error, false, undefined, true);
+      }
+    });
+  }
+
   if (ready) {
     const result = await ready;
     if (!result.ok) {
@@ -331,7 +343,7 @@ export async function draw(runtime: DrawRuntime, exact = false) {
     }
   }
   frameState.presentedAt = clock.now();
-  if (pipelined) {
+  if (drawing && pipelined) {
     runtime.stroke.frameBudget?.presented(frameState.presentedAt - waitStart);
   }
 
@@ -339,6 +351,9 @@ export async function draw(runtime: DrawRuntime, exact = false) {
     framePresented(runtime, frameState.renderer, frameState.lost);
   }
 }
+
+/** A frame starting this soon after the one before belongs to the same movement. */
+const successiveFrameMs = 100;
 
 type FrameSchedule = Pick<RuntimeState, 'clock' | 'enqueue' | 'frame' | 'lifetime'>;
 
