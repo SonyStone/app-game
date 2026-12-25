@@ -3,6 +3,7 @@ import type { Browser, Page } from '@playwright/test';
 import { PNG } from 'pngjs';
 import { expect, test, type PaintPage } from './support/fixtures';
 import { runKitbashScenarios } from './support/kitbashScenarios';
+import { installFakeShell } from './support/fakeShell';
 import { runZenScenarios, zenScenarioCount } from './support/zenScenarios';
 import {
   defaultOffhandZone,
@@ -61,8 +62,8 @@ test('profiles core artist UX scenarios across Photoshop and Procreate workspace
       label: 'Zen mode',
       screenshotDataUrl: `data:image/png;base64,${screenshot.toString('base64')}`
     });
-    report.results.push(...(await runZenScenarios(page, origin, { copyPng, clipboardImageWidth, createSampleImagePng })));
-  });
+    report.results.push(...(await runZenScenarios(page, origin, createSampleImagePng)));
+  }, installFakeShell);
 
   await withWorkspace(browser, 'procreate', async (page) => {
     await page.keyboard.press('Tab');
@@ -81,10 +82,16 @@ test('profiles core artist UX scenarios across Photoshop and Procreate workspace
 });
 
 /** Opens `workspace` in fresh storage with one stroke at the canvas work point, so commands act on real pixels. */
-async function withWorkspace(browser: Browser, workspace: WorkspaceId, run: (page: Page) => Promise<void>) {
+async function withWorkspace(
+  browser: Browser,
+  workspace: WorkspaceId,
+  run: (page: Page) => Promise<void>,
+  prepare?: (page: Page) => Promise<unknown>
+) {
   const context = await browser.newContext({ viewport, permissions: ['clipboard-read', 'clipboard-write'] });
   try {
     const page = await context.newPage();
+    await prepare?.(page);
     await page.addInitScript((active: string) => {
       if (!localStorage.getItem('paint:workspace.choice')) {
         localStorage.setItem('paint:workspace.choice', JSON.stringify({ version: 1, active }));
@@ -609,26 +616,24 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
       category: 'workflow',
       workspace,
       par: 4,
-      origin,
-      missingCapabilities: ['No open-as-canvas-size']
+      origin
     });
-    const openFile = () => t.click('File', 'menu', part('file').getByRole('button'));
-    const command = (name: RegExp) => page.getByRole('menuitem', { name });
-
     if (workspace === 'photoshop') {
       // At a desk the screenshot is already on the clipboard.
       await copyPng(page, samplePng);
       await t.key('Paste picture', 'ControlOrMeta+v');
+      await expect.poll(() => page.evaluate(() => window.__paintDebug!.getState().layers.length)).toBe(layersBefore + 1);
     } else {
-      await openFile();
+      await t.click('File', 'menu', part('file').getByRole('button'));
       const [chooser] = await Promise.all([
         page.waitForEvent('filechooser', { timeout: 8000 }),
-        t.click('Place image', 'tap', command(/Place image/))
+        t.click('Open picture', 'tap', page.getByRole('menuitem', { name: /Open drawing/ }))
       ]);
       await chooser.setFiles({ name: 'screenshot.png', mimeType: 'image/png', buffer: samplePng });
+      // The picture opens framed, with a layer for the notes.
+      await expect.poll(() => page.evaluate(() => window.__paintDebug!.getState().layers.length)).toBe(layersBefore + 2);
     }
 
-    await expect.poll(() => page.evaluate(() => window.__paintDebug!.getState().layers.length)).toBe(layersBefore + 1);
     await waitSettled(page);
 
     if (workspace === 'photoshop') {
@@ -647,12 +652,15 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
     await copyPng(page, createSampleImagePng(1, 1));
     if (workspace === 'photoshop') {
       await t.key('Copy picture', 'ControlOrMeta+c');
+      await expect.poll(() => clipboardImageWidth(page)).toBeGreaterThan(1);
     } else {
-      await openFile();
-      await t.click('Copy picture', 'tap', command(/Copy picture/));
+      const bar = page.getByRole('toolbar', { name: 'Picture' });
+      await t.click('Copy picture', 'tap', bar.getByRole('button', { name: 'Copy picture' }));
+      // At its own size, without the canvas around it.
+      await expect.poll(() => clipboardImageWidth(page)).toBe(280);
+      await bar.getByRole('button', { name: 'Close picture' }).click();
     }
 
-    await expect.poll(() => clipboardImageWidth(page)).toBeGreaterThan(1);
     results.push(t.finish());
   }
 
@@ -758,8 +766,15 @@ function copyPng(page: Page, png: Buffer) {
 /** The width of the picture on the system clipboard; 0 without one. */
 function clipboardImageWidth(page: Page) {
   return page.evaluate(async () => {
-    const [item] = await navigator.clipboard.read();
-    return item?.types.includes('image/png') ? (await createImageBitmap(await item.getType('image/png'))).width : 0;
+    try {
+      const [item] = await navigator.clipboard.read();
+      return item?.types.includes('image/png')
+        ? (await createImageBitmap(await item.getType('image/png'))).width
+        : 0;
+    } catch {
+      // The clipboard changed while it was read, as when the picture is just being written; the next poll sees it.
+      return 0;
+    }
   });
 }
 

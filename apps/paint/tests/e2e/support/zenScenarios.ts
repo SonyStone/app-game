@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect } from './fixtures';
+import { sharedByPaint, shareWithPaint } from './fakeShell';
 import { UxScenarioTracer, type UxPoint, type UxScenarioResult } from './uxProfiler';
 
 /** How many scenarios {@link runZenScenarios} measures. */
@@ -8,16 +9,12 @@ export const zenScenarioCount = 14;
 /**
  * The audit's scenarios in Zen mode, where the pen menu is the only interface: each starts with the board hidden and
  * nothing open, and calls the menu to the work point. Ids and pars are those of the workspaces' scenarios, so that the
- * reports set them side by side. Runs on a page already in Zen mode whose active layer holds a stroke at `origin`.
+ * reports set them side by side. Runs in the Android app (see `installFakeShell`), on a page already in Zen mode whose active layer holds a stroke at `origin`.
  */
 export async function runZenScenarios(
   page: Page,
   origin: UxPoint,
-  clipboard: {
-    copyPng: (page: Page, png: Buffer) => Promise<void>;
-    clipboardImageWidth: (page: Page) => Promise<number>;
-    createSampleImagePng: (width: number, height: number) => Buffer;
-  }
+  createSampleImagePng: (width: number, height: number) => Buffer
 ): Promise<UxScenarioResult[]> {
   const results: UxScenarioResult[] = [];
   const menu = page.locator('[data-pen-menu]');
@@ -138,20 +135,13 @@ export async function runZenScenarios(
     await settled();
     await expect(menu).toHaveCount(0);
   });
+  // On the tablet the screenshot comes from the share sheet and goes back to it.
   await scenario(['annotate-image', 'Annotate: place image, red lines, export', 'workflow', 4], async (t) => {
     const before = (await state()).layers.length;
-    const file = async () => {
-      await t.callPenMenu();
-      await t.click('File', 'menu', button('file'));
-    };
-
-    await file();
-    const [chooser] = await Promise.all([
-      page.waitForEvent('filechooser', { timeout: 8000 }),
-      t.click('Place image', 'tap', page.getByRole('menuitem', { name: /Place image/ }))
-    ]);
-    await chooser.setFiles({ name: 'shot.png', mimeType: 'image/png', buffer: clipboard.createSampleImagePng(280, 180) });
-    await expect.poll(async () => (await state()).layers.length).toBe(before + 1);
+    const bar = page.getByRole('toolbar', { name: 'Picture' });
+    await shareWithPaint(page, 'Screenshot.png', createSampleImagePng(280, 180));
+    await expect(bar).toBeVisible();
+    await expect.poll(async () => (await state()).layers.length).toBe(before + 2);
     await settled();
 
     await t.callPenMenu();
@@ -161,11 +151,9 @@ export async function runZenScenarios(
     await expect(menu).toHaveCount(0);
     await t.canvasGesture(stroke(origin.y - 30));
     await settled();
-
-    await clipboard.copyPng(page, clipboard.createSampleImagePng(1, 1));
-    await file();
-    await t.click('Copy picture', 'tap', page.getByRole('menuitem', { name: /Copy picture/ }));
-    await expect.poll(() => clipboard.clipboardImageWidth(page)).toBeGreaterThan(1);
+    await t.click('Share picture', 'tap', bar.getByRole('button', { name: 'Share picture' }));
+    await expect.poll(async () => (await sharedByPaint(page)).length).toBe(1);
+    await bar.getByRole('button', { name: 'Close picture' }).click();
   });
 
   expect(results).toHaveLength(zenScenarioCount);
