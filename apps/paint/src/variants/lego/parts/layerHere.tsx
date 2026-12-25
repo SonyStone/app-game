@@ -76,12 +76,14 @@ export const layerHerePart = definePart({
         disabled={!props.next}
         onClick={() => props.next && props.onSelect(props.next.id)}
       >
-        <Show when={props.thumbnail}>{(src) => <img src={src()} alt="" />}</Show>
-        <span class={styles.layerHereMark}>
-          <Show when={props.rank} fallback={<SketchIcon name="layerPick" size={12} />}>
-            {(rank) => <>{rank()}</>}
-          </Show>
-        </span>
+        <Show when={props.next} fallback={<SketchIcon name="layerPick" size={20} />}>
+          <Show when={props.thumbnail}>{(src) => <img src={src()} alt="" />}</Show>
+          <span class={styles.layerHereMark}>
+            <Show when={props.rank} fallback={<SketchIcon name="layerPick" size={12} />}>
+              {(rank) => <>{rank()}</>}
+            </Show>
+          </span>
+        </Show>
       </button>
     </Show>
   )
