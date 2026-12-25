@@ -105,6 +105,8 @@ const paths = {
   unlock: 'M6 10h12v11H6Zm2 0V6a4 4 0 0 1 8 0M12 14v3',
   trash: 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7',
   copy: 'M8 8h12v12H8ZM4 16V4h12',
+  share: 'M12 15V3M8 7l4-4 4 4M7 11H4v10h16V11h-3',
+  save: 'M12 3v12M8 11l4 4 4-4M4 16v5h16v-5',
   grip: 'M9 6h.01M9 12h.01M9 18h.01M15 6h.01M15 12h.01M15 18h.01',
   up: 'm6 14 6-6 6 6',
   down: 'm6 10 6 6 6-6',

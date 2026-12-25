@@ -127,6 +127,15 @@ export function createCatalogueFixture() {
     colorPicker: { cancel: () => {}, arm: () => true, settings: { update: () => {} } },
     fill: { update: () => {} },
     gradient: { fillSelection: () => ({ status: 'noop', reason: 'There is no selection to fill.' }), update: () => {} },
+    pictures: {
+      open: async () => ({ status: 'noop', reason: 'The catalog preview has no drawing.' }),
+      close: () => {},
+      front: createMemo(() => undefined),
+      exported: () => undefined,
+      copy: undefined,
+      share: async () => {},
+      canShare: () => false
+    },
     placeImage: async () => ({ status: 'noop', reason: 'The catalog preview has no drawing.' }),
     transform: {
       setBox: () => {}, setSettings: () => {}, flip: () => {}, rotate: () => {},

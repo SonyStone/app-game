@@ -237,6 +237,15 @@ export function createTestServices() {
     colorPicker: { cancel: vi.fn(), arm: vi.fn(), settings: { update: vi.fn() } },
     fill: { update: vi.fn() },
     gradient: { fillSelection: vi.fn(), update: vi.fn() },
+    pictures: {
+      open: vi.fn(async () => ({ status: 'committed' as const })),
+      close: vi.fn(),
+      front: createMemo(() => undefined),
+      exported: () => undefined,
+      copy: undefined,
+      share: vi.fn(async () => undefined),
+      canShare: () => false
+    },
     placeImage: async (file: File) => {
       spies.filePlace(file);
       return { status: 'committed' };

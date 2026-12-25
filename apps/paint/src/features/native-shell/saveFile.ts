@@ -5,15 +5,21 @@ import { nativeShell, type NativeShellClient } from './shellClient';
  * Saves `blob` as `name`: in the Android shell app into the device's Downloads/Paint, as a WebView cannot download a
  * blob, and elsewhere as a browser download. The shell gets the file in chunks of `chunkSize` bytes, one at a time,
  * so a large drawing is never copied whole; a failure part way drops what was written, and the shell says it could
- * not save. Resolves once the file is saved, or the browser download started.
+ * not save. Resolves once the file is saved, or the browser download started. With `share` the shell hands the file to
+ * Android's share sheet instead of keeping it.
  */
-export async function saveFile(blob: Blob, name: string, client: NativeShellClient | undefined = nativeShell()) {
+export async function saveFile(
+  blob: Blob,
+  name: string,
+  client: NativeShellClient | undefined = nativeShell(),
+  { share }: { share?: boolean } = {}
+) {
   if (!client) {
     downloadBlob(blob, name);
     return;
   }
 
-  const begun = await client.request('saveBegin', { name, mime: blob.type });
+  const begun = await client.request('saveBegin', { name, mime: blob.type, ...(share && { share }) });
   if (begun.isErr()) {
     throw begun.error;
   }

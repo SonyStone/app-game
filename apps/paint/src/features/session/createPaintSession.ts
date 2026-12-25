@@ -18,6 +18,7 @@ import { createImagePlacement } from '../layers';
 import { createLayerThumbnails } from '../layer-thumbnails';
 import { saveFile } from '../native-shell';
 import { createPerformanceMonitor } from '../performance';
+import { createPictures } from '../pictures';
 import { createPenPressureProbe, createPressureCalibration } from '../pressure-calibration';
 import { radialLayout } from '../radial-menu';
 import { createAutoRestore } from './createAutoRestore';
@@ -27,7 +28,6 @@ import { boundsCorners, createDocumentFeatures, visibleAreaOf } from './createDo
 import { createEditGate } from './createEditGate';
 import { createSessionCommands } from './createSessionCommands';
 import { createSessionOverlays } from './createSessionOverlays';
-import { createPictureCopy } from './createPictureCopy';
 import { createSessionTools } from './createSessionTools';
 import { brushStudioControls, canvasControls, createBrushCheckpoints, documentControls, toolControls } from './sessionControls';
 import { createSessionWindows } from './createSessionWindows';
@@ -140,11 +140,17 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
   const documentFeatures = createDocumentFeatures({
     engine, camera, size, cursor, selection, tools, operate: editGate.operate, runEdit: editGate.runEdit, onError: setError
   });
+  const pictures = createPictures({
+    engine, frames: documentFeatures.frames, camera, size, visibleArea, runEdit: editGate.runEdit,
+    addLayer: () => operators.dispatch('layer.add', undefined, { source: 'session' }),
+    receive: (file) => void operators.dispatch('file.openPicture', { file }, { source: 'session' }),
+    shell: guards.nativeShell
+  });
   const commands = createSessionCommands({
     context: {
       ...editGate, ...toolset, ...documentFeatures, engine, ready: engine.ready, tool: tools.tool, tools, camera,
       brushSettings, brushCheckpoints, fullscreen: guards.fullscreen, selection, transform, localUndo, recentColors, windows,
-      copyPicture: createPictureCopy(engine),
+      pictures,
       drawingConnection: {
         canSwitchWorker: () => !toolset.uploads.isBusy() && !engine.isCommandBusy(),
         setWorkerEnabled,
@@ -181,7 +187,11 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
 
   const images = createImagePlacement({
     canPlace: canStartEdit,
-    place: (file) => void operators.dispatch('file.placeImage', { file }, { source: 'session' })
+    // On an empty view a picture is brought to be drawn over; over a drawing it becomes a part of it.
+    place: async (file) => {
+      const id = (await pictures.viewIsEmpty()) ? 'file.openPicture' : 'file.placeImage';
+      void operators.dispatch(id, { file }, { source: 'session' });
+    }
   });
   return {
     /** DOM bindings, device settings, floating windows and renderer recovery. */
@@ -245,6 +255,8 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
       /** Supplies layer pixel previews while a layer panel subscribes. */
       layerThumbnails,
       images,
+      /** The framed picture in view that is being drawn over; see `createPictures`. */
+      pictures: { front: pictures.front },
       hiddenLayer: toolset.hiddenLayer
     },
     /** The brush library, active tools, and shared color preferences. */

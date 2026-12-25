@@ -93,8 +93,8 @@ it('composes two frame additions in one event and keeps the newer draft through 
   const firstReply = Promise.withResolvers<void>();
   const secondReply = Promise.withResolvers<void>();
   try {
-    const first = frames.add(() => firstReply.promise)!;
-    const second = frames.add(() => secondReply.promise)!;
+    const first = frames.add(undefined, () => firstReply.promise)!;
+    const second = frames.add(undefined, () => secondReply.promise)!;
     expect(frames.frames().map(({ name }) => name)).toEqual(['Frame 1', 'Frame 2']);
 
     const published = { frames: [first], active: first.id };
@@ -120,7 +120,7 @@ it('stages frame data before sending and restores the previous draft if send thr
   try {
     const first = frames.add()!;
     const failure = new Error('Transport closed');
-    expect(() => frames.add(() => {
+    expect(() => frames.add(undefined, () => {
       expect(frames.frames().map(({ name }) => name)).toEqual(['Frame 1', 'Frame 2']);
       throw failure;
     })).toThrow(failure);

@@ -223,7 +223,7 @@ it("lists the File menu's commands under Settings → File, each running its com
   expect([...pane().querySelectorAll('button')].some((button) => button.textContent === 'Sections')).toBe(true);
   // The menu's five file commands, without its Edit layout and Options: the dialog is Options and has Edit layout.
   expect(commands().map((item) => item.textContent)).toEqual([
-    'Open drawing.paint, .psd',
+    'Open drawing.paint, .psd, picture',
     'Place imageNew layer',
     'Save drawing.paint',
     'Export picturePNG',
@@ -408,7 +408,7 @@ it("lays the File menu's commands out as Settings rows the arrow keys move throu
   ));
   const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]')];
   expect(items.map((item) => item.textContent)).toEqual([
-    'Open drawing.paint, .psd',
+    'Open drawing.paint, .psd, picture',
     'Place imageNew layer',
     'Save drawing.paint',
     'Export picturePNG',

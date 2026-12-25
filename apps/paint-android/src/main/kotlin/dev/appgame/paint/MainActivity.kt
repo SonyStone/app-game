@@ -37,7 +37,7 @@ import org.json.JSONObject
  *
  * The page talks to the shell through [ShellBridge]; Paint's `features/native-shell` is its counterpart. Commands:
  * `info` (the shell's version and capabilities) and `setGestureExclusion` (see [setGestureExclusion]); events: `hover`
- * (see [PenHoverForwarder]); requests to the page: `back` (see [onBack]).
+ * (see [PenHoverForwarder]) and `shared` (see [SharedFiles], with the images other apps hand to Paint); requests to the page: `back` (see [onBack]).
  *
  * Opens the bundled offline Paint build ([DEFAULT_URL]) by default, or the URL given with `--es url URL` (or as the
  * intent's data) for local dev testing.
@@ -46,12 +46,14 @@ class MainActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private val assetLoader by lazy {
         WebViewAssetLoader.Builder()
+            .addPathHandler(SharedFiles.PATH) { path -> shared.handle(path) }
             .addPathHandler("/", WebViewAssetLoader.AssetsPathHandler(this))
             .build()
     }
     private lateinit var webView: WebView
     private lateinit var bridge: ShellBridge
     private lateinit var hover: PenHoverForwarder
+    private lateinit var shared: SharedFiles
     private lateinit var exclusion: GestureExclusion
     private val flight = createFlightRecorder()
     private val penHistory = PenHistoryUnroller()
@@ -73,6 +75,7 @@ class MainActivity : Activity() {
         val url = urlFrom(intent) ?: DEFAULT_URL
         bridge = ShellBridge(webView, ShellBridge.DEPLOYED_ORIGINS + listOfNotNull(ShellBridge.localOrigin(url)))
         flight.attach(this, bridge)
+        shared = SharedFiles(this, bridge)
         exclusion = GestureExclusion(webView)
         hover = PenHoverForwarder(webView, bridge) { event -> exclusion.followPen(event.y) }
         registerCommands()
@@ -81,12 +84,18 @@ class MainActivity : Activity() {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { onBack() }
         }
 
+        // A recreated activity gets the intent it was started with again.
+        if (savedInstanceState == null) {
+            shared.accept(intent)
+        }
+
         load(url)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        shared.accept(intent)
         urlFrom(intent)?.let(::load)
     }
 
@@ -195,14 +204,14 @@ class MainActivity : Activity() {
                     .put("version", BuildConfig.VERSION_NAME)
                     .put("build", BuildConfig.VERSION_CODE)
                     .put("capabilities", JSONArray(bridge.capabilities))
-                    .put("events", JSONArray(listOf("hover")))
+                    .put("events", JSONArray(listOf("hover", "shared")))
                     .put("webView", WebView.getCurrentWebViewPackage()?.versionName)
                     .put("android", Build.VERSION.SDK_INT)
                     .put("device", "${Build.MANUFACTURER} ${Build.MODEL}")
             )
         }
         bridge.command("setGestureExclusion", ::setGestureExclusion)
-        // saveBegin, saveChunk, saveEnd and saveCancel: files the page saves go to Downloads/Paint.
+        // saveBegin, saveChunk, saveEnd and saveCancel: files the page saves go to Downloads/Paint, or to another app.
         FileSaver(this, bridge)
     }
 
@@ -288,7 +297,7 @@ class MainActivity : Activity() {
         webView.loadUrl(url)
     }
 
-    private fun urlFrom(intent: Intent?): String? = intent?.getStringExtra("url") ?: intent?.dataString
+    private fun urlFrom(intent: Intent?): String? = intent?.getStringExtra("url") ?: intent?.data?.takeIf { it.scheme == "http" || it.scheme == "https" }?.toString()
 
     private inner class ChromeClient : WebChromeClient() {
         /** `<input type=file>`: Paint opens drawings and brush files through it. */

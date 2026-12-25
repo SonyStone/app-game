@@ -2,6 +2,7 @@ import type { PaintSymmetry } from '@app-game/paint-core/symmetry';
 import { For, merge, Show } from 'solid-js';
 import { BrushLibraryView } from '../../../features/brush-library';
 import { dispatchPropertyWrite } from '../../../features/operators';
+import { isPicture } from '../../../features/pictures';
 import { path, symmetryModeSchema } from '../../../features/properties';
 import { SketchIcon, type SketchIconName } from '../../../shared/ui/SketchIcon';
 import type { Span } from '../board';
@@ -51,13 +52,20 @@ export const actionParts = [
         get ready() {
           return s.document.ready();
         },
-        import: f.command((file: File) => s.operators.dispatch('file.import', { file }, { source: 'part' })),
+        import: f.command((file: File) =>
+          s.operators.dispatch(isPicture(file) ? 'file.openPicture' : 'file.import', { file }, { source: 'part' })
+        ),
         download: f.command(() => s.operators.dispatch('file.download', undefined, { source: 'part' })),
         png: f.command(() => s.operators.dispatch('file.exportPng', undefined, { source: 'part' })),
         psd: f.command(() => s.operators.dispatch('file.exportPsd', undefined, { source: 'part' })),
         get copy() {
           return s.operators.canRun('file.copyPicture')
             ? f.command(() => s.operators.dispatch('file.copyPicture', undefined, { source: 'part' }))
+            : undefined;
+        },
+        get share() {
+          return s.operators.canRun('file.sharePicture')
+            ? f.command(() => s.operators.dispatch('file.sharePicture', undefined, { source: 'part' }))
             : undefined;
         },
         place: f.command((file: File) => s.operators.dispatch('file.placeImage', { file }, { source: 'part' })),

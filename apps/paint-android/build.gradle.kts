@@ -58,4 +58,6 @@ kotlin {
 dependencies {
     // WebViewCompat.addWebMessageListener: the page bridge with an origin allowlist.
     implementation("androidx.webkit:webkit:1.12.1")
+    // FileProvider: gives other apps the pictures Paint shares.
+    implementation("androidx.core:core:1.13.1")
 }

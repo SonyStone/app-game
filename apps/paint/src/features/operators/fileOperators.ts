@@ -1,14 +1,15 @@
 import { documentOperations, type OperationSettlement } from '@app-game/paint-core/operations/document';
 import { z } from 'zod';
 import type { DrawingFolderControl } from '../drawing-folder';
+import type { Pictures } from '../pictures';
 import { defineDocumentOperator, defineLocalOperator, type OperationHost, type AnyOperator } from './defineOperator';
 
 /** Dependencies of the file commands, shared by editor and catalogue hosts. */
 export type FileOperatorContext = OperationHost & {
   drawingFolder: Pick<DrawingFolderControl, 'supported' | 'save' | 'open' | 'unlink' | 'allow'>;
   placeImage: (file: File, requestId: string) => Promise<OperationSettlement>;
-  /** Copies the visible canvas to the system clipboard; absent where the browser cannot take a picture. */
-  copyPicture?: () => Promise<void>;
+  /** The picture in front, which the picture commands take in place of the view, and opening one. */
+  pictures: Pick<Pictures, 'open' | 'close' | 'front' | 'exported' | 'copy' | 'share' | 'canShare'>;
   /** Connection controls exist only when the operator registry belongs to an open drawing. */
   drawingConnection?: {
     canSwitchWorker: () => boolean;
@@ -36,16 +37,35 @@ export function createFileOperators(): readonly AnyOperator<FileOperatorContext>
     }),
     documentOperator({
       ...documentOperations.png,
-      run: (s, params, requestId) => s.operate({ id: documentOperations.png.id, params }, requestId)
+      run: (s, params, requestId) =>
+        s.operate({ id: documentOperations.png.id, params: params ?? s.pictures.exported() }, requestId)
     }),
     localOperator({
       id: 'file.copyPicture',
       modal: 'safe',
       label: 'Copy picture',
       category: 'file',
-      description: 'Copies the visible canvas to the system clipboard as a PNG image.',
-      when: (s) => s.copyPicture !== undefined,
-      run: (s) => s.copyPicture?.()
+      description: 'Copies the framed picture, or else the visible canvas, to the system clipboard as a PNG image.',
+      when: (s) => s.pictures.copy !== undefined,
+      run: (s) => s.pictures.copy?.()
+    }),
+    localOperator({
+      id: 'file.sharePicture',
+      modal: 'safe',
+      label: 'Share picture',
+      category: 'file',
+      description: 'Hands the framed picture, or else the visible canvas, to another app through the share sheet.',
+      when: (s) => s.pictures.canShare(),
+      run: (s) => s.pictures.share()
+    }),
+    localOperator({
+      id: 'file.closePicture',
+      modal: 'safe',
+      label: 'Close picture',
+      category: 'file',
+      description: 'Stops framing the picture in front; its pixels and the notes over it stay.',
+      when: (s) => s.pictures.front() !== undefined,
+      run: (s) => s.pictures.close()
     }),
     documentOperator({
       ...documentOperations.psd,
@@ -73,6 +93,18 @@ export function createFileOperators(): readonly AnyOperator<FileOperatorContext>
       description: 'Places an image file as a new layer centered in the current view.',
       params: z.object({ file: z.instanceof(File) }),
       run: (s, { file }, requestId) => s.placeImage(file, requestId)
+    }),
+
+    documentOperator({
+      id: 'file.openPicture',
+      hostOnly: true,
+      scope: 'document',
+      modal: 'edit',
+      label: 'Open picture',
+      category: 'file',
+      description: 'Lays an image at its own size on free canvas, framed, with an empty layer above it to draw notes on.',
+      params: z.object({ file: z.instanceof(File) }),
+      run: (s, { file }, requestId) => s.pictures.open(file, requestId)
     }),
 
     // Drawing connection. Each replaces the engine, whose disposal rolls back an open transform preview, so the modal

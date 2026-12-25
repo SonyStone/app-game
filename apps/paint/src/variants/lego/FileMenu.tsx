@@ -35,8 +35,8 @@ export function FileMenu(
 
 /**
  * The file commands as menu rows, shared by the File part's menu and the File section of Parts & Options: open a
- * drawing (`.paint` or Photoshop), place an image as a new layer, save the drawing, export the visible canvas as PNG
- * or copy it to the clipboard, and export every layer as PSD. Saved and exported files are browser downloads, or land in Downloads/Paint in the Android
+ * drawing (`.paint` or Photoshop) or a picture to draw over, place an image as a new layer, save the drawing, export the framed picture or
+ * the visible canvas as PNG, copy it to the clipboard or share it, and export every layer as PSD. Saved and exported files are browser downloads, or land in Downloads/Paint in the Android
  * app. Each command waits for the engine (`ready`); `onDone` runs once one ran or a file was picked. `children` are the
  * host's own rows after the commands, and the host's `FileApplicationControls`, when given, come last. Lay it inside a
  * `SettingsRows` of role `menu`.
@@ -53,7 +53,7 @@ export function FileCommands(props: { commands: FileCommandSet; onDone: () => vo
       <input
         ref={drawing}
         type="file"
-        accept=".paint,.psd,application/json,image/vnd.adobe.photoshop"
+        accept=".paint,.psd,application/json,image/*"
         hidden
         onChange={(event) => {
           const picked = takeFile(event.currentTarget);
@@ -77,7 +77,7 @@ export function FileCommands(props: { commands: FileCommandSet; onDone: () => vo
       <Item
         icon="paper"
         label="Open drawing"
-        detail=".paint, .psd"
+        detail=".paint, .psd, picture"
         disabled={!ready()}
         onSelect={() => drawing.click()}
       />
@@ -90,7 +90,7 @@ export function FileCommands(props: { commands: FileCommandSet; onDone: () => vo
         onSelect={() => run(() => props.commands.download())}
       />
       <Item
-        icon="scene"
+        icon="save"
         label="Export picture"
         detail="PNG"
         disabled={!ready()}
@@ -99,6 +99,11 @@ export function FileCommands(props: { commands: FileCommandSet; onDone: () => vo
       <Show when={props.commands.copy}>
         {(copy) => (
           <Item icon="copy" label="Copy picture" detail="Clipboard" disabled={!ready()} onSelect={() => run(copy())} />
+        )}
+      </Show>
+      <Show when={props.commands.share}>
+        {(share) => (
+          <Item icon="share" label="Share picture" detail="Apps" disabled={!ready()} onSelect={() => run(share())} />
         )}
       </Show>
       <Item
@@ -132,6 +137,8 @@ export type FileCommandSet = {
   psd: () => unknown;
   /** Copies the picture to the system clipboard; absent where the browser cannot. */
   copy?: () => unknown;
+  /** Hands the picture to another app; absent where the device cannot. */
+  share?: () => unknown;
   place: (file: File) => unknown;
 };
 

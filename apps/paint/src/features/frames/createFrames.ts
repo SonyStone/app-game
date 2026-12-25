@@ -41,7 +41,7 @@ export function createFrames(options: {
         linked = undefined;
         untrack(() => {
           change({ ...data(), active: id });
-          goTo(id);
+          show(data().frames.find((frame) => frame.id === id)!);
         });
       }
     }
@@ -70,11 +70,11 @@ export function createFrames(options: {
     activeFrame,
     /**
      * Adds a frame around the lasso selection, or else covering the view, upright, and makes it active. Returns it, or
-     * nothing while commands wait.
+     * nothing while commands wait. `given` names the frame and says where it lies instead.
      */
-    add(send?: SendFeature): Frame | undefined {
+    add(given?: Omit<Frame, 'id'>, send?: SendFeature): Frame | undefined {
       const { frames } = data();
-      const frame: Frame = { id: crypto.randomUUID(), name: nextName(frames), ...newRect() };
+      const frame: Frame = { id: crypto.randomUUID(), ...(given ?? { name: nextName(frames), ...newRect() }) };
       return change({ frames: [...frames, frame], active: frame.id }, send) ? frame : undefined;
     },
     /** Makes `id` the active frame, or none for the whole canvas. */
@@ -105,7 +105,18 @@ export function createFrames(options: {
       const { frames, active } = data();
       return change({ frames: frames.filter((frame) => frame.id !== id), active: active === id ? undefined : active }, send);
     },
-    goTo,
+    /** Removes frame `id` and makes the last of the others active. */
+    close(id: string, send?: SendFeature) {
+      const frames = data().frames.filter((frame) => frame.id !== id);
+      return change({ frames, active: frames.at(-1)?.id }, send);
+    },
+    goTo(id: string) {
+      const frame = data().frames.find((candidate) => candidate.id === id);
+      if (frame) {
+        show(frame);
+      }
+    },
+    show,
     /** A link to this page that opens frame `id`; frames live in this device's document, so only here. */
     linkTo: (id: string) => `${location.origin}${location.pathname}${location.search}#frame=${encodeURIComponent(id)}`
   };
@@ -131,13 +142,8 @@ export function createFrames(options: {
     return { left: Math.round(camera.x - width / 2), top: Math.round(camera.y - height / 2), width, height };
   }
 
-  /** Fits frame `id` in the view, upright, with a margin. */
-  function goTo(id: string) {
-    const frame = data().frames.find((candidate) => candidate.id === id);
-    if (!frame) {
-      return;
-    }
-
+  /** Fits `frame` in the view, upright, with a margin. */
+  function show(frame: DocumentRect) {
     const size = options.size();
     options.navigate({
       ...options.camera(),

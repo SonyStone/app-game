@@ -39,6 +39,7 @@
     "./layerStack": "./src/layerStack.ts",
     "./layerThumbnails": "./src/layerThumbnails.ts",
     "./layerTree": "./src/layerTree.ts",
+    "./imageTiles": "./src/imageTiles.ts",
     "./layersInView": "./src/layersInView.ts",
     "./liveDrawing": "./src/liveDrawing.ts",
     "./paintDebugEnabled": "./src/paintDebugEnabled.ts",

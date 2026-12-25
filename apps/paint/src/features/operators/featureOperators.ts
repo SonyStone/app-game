@@ -68,7 +68,7 @@ export function createFeatureOperators(): readonly AnyOperator<FeatureOperatorCo
       when: (s) => s.frames.canUpdate(),
       run: (s, params, requestId) => runFeature(s, requestId, (send) => {
         switch (params.action) {
-          case 'add': return s.frames.add(send);
+          case 'add': return s.frames.add(undefined, send);
           case 'activate': return s.frames.activate(params.id, send);
           case 'rename': return s.frames.rename(params.id, params.name, send);
           case 'resize': return s.frames.resize(params.id, params.rect, send);

@@ -46,15 +46,21 @@ export type ShellMethods = {
   };
   /**
    * Starts saving a file named `name` into the device's Downloads/Paint; the answer's `id` names it in the calls that
-   * follow. See `saveFile`.
+   * follow. See `saveFile`. With `share` the file goes to a temporary place instead, and `saveEnd` opens Android's share
+   * sheet for it.
    */
-  saveBegin: { params: { name: string; mime: string }; result: { id: string } };
+  saveBegin: { params: { name: string; mime: string; share?: boolean }; result: { id: string } };
   /** Appends `data`, base64, to the file being saved as `id`. */
   saveChunk: { params: { id: string; data: string }; result: Record<string, never> };
   /** Finishes the file `id` and shows it to other apps; `name` is the one Android gave it. */
   saveEnd: { params: { id: string }; result: { name: string; uri: string } };
   /** Drops the file `id` and what was written of it. */
   saveCancel: { params: { id: string }; result: Record<string, never> };
+  /**
+   * Takes the images other apps shared with Paint and the page has not taken yet, oldest first; `url` serves each file
+   * until Paint closes. The `shared` event tells that there are more. A shell with this method shares files out too.
+   */
+  takeShared: { params: Record<string, never>; result: { files: { url: string; name: string; mime: string }[] } };
 };
 
 /** A vertical stretch of a screen edge, in CSS pixels from the top; `bottom` is exclusive. */
@@ -80,6 +86,8 @@ export type ShellInfo = {
 export type ShellEvents = {
   /** Pen hover as Android delivers it to the shell's window; see `createNativeHover`. */
   hover: NativeHover;
+  /** Another app shared images with Paint; `takeShared` gives them. */
+  shared: Record<string, never>;
 };
 
 /**

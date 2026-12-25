@@ -13,6 +13,7 @@ import { createSideButtonMenu } from '../../features/canvas';
 import { PaintDebugHost } from '../../features/debug';
 import { FillPanel } from '../../features/fill';
 import { GradientPanel } from '../../features/gradient';
+import { isPicture, PictureBar } from '../../features/pictures';
 import { path } from '../../features/properties';
 import { SelectionActions } from '../../features/selection';
 import {
@@ -313,7 +314,8 @@ export function LegoStudio(
     get ready() {
       return services.document.ready();
     },
-    import: (file) => services.operators.dispatch('file.import', { file }, { source: 'menu' }),
+    import: (file) =>
+      services.operators.dispatch(isPicture(file) ? 'file.openPicture' : 'file.import', { file }, { source: 'menu' }),
     download: () => services.operators.dispatch('file.download', undefined, { source: 'menu' }),
     png: () => services.operators.dispatch('file.exportPng', undefined, { source: 'menu' }),
     psd: () => services.operators.dispatch('file.exportPsd', undefined, { source: 'menu' }),
@@ -322,8 +324,19 @@ export function LegoStudio(
         ? () => services.operators.dispatch('file.copyPicture', undefined, { source: 'menu' })
         : undefined;
     },
+    get share() {
+      return services.operators.canRun('file.sharePicture')
+        ? () => services.operators.dispatch('file.sharePicture', undefined, { source: 'menu' })
+        : undefined;
+    },
     place: (file) => services.operators.dispatch('file.placeImage', { file }, { source: 'menu' })
   };
+
+  /** Runs `id` from the picture's bar, or undefined where the device cannot. */
+  const pictureCommand = (id: 'file.sharePicture' | 'file.copyPicture') =>
+    services.operators.canRun(id)
+      ? () => void services.operators.dispatch(id, undefined, { source: 'session' })
+      : undefined;
 
   // A copy shows nothing of its own, whether the menu or the keyboard asked for it.
   services.operators.observe(({ id, outcome }) => {
@@ -431,6 +444,24 @@ export function LegoStudio(
             <PaintStage session={session} input={{ puck: false }} class={styles.workspace}>
               <StageGuides session={session} />
               <StageOverlays session={session} actionArea={actionArea()} />
+              <Show
+                when={
+                  !session.tools.selectionTool() && !session.canvas.transform.active() && !editing() &&
+                  session.document.pictures.front()
+                }
+              >
+                {(frame) => (
+                  <PictureBar
+                    frame={frame()}
+                    toScreen={(point) => worldToScreen(point, session.canvas.camera.camera(), session.host.size())}
+                    size={actionArea()}
+                    onShare={pictureCommand('file.sharePicture')}
+                    onCopy={pictureCommand('file.copyPicture')}
+                    onSave={() => services.operators.dispatch('file.exportPng', undefined, { source: 'session' })}
+                    onClose={() => services.operators.dispatch('file.closePicture', undefined, { source: 'session' })}
+                  />
+                )}
+              </Show>
               <Show when={session.tools.selectionTool() && !session.canvas.transform.active() && !editing()}>
                 <SelectionActions
                   outline={session.canvas
