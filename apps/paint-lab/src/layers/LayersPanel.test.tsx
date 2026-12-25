@@ -139,10 +139,8 @@ it('merges a visible layer down into a visible layer below it', () => {
   merge.click();
   expect(layer).toHaveBeenLastCalledWith({ type: 'merge-down', id: state().activeId });
 
-  setState((previous) => ({
-    ...previous,
-    layers: previous.layers.map((item, index) => (index === 0 ? { ...item, visible: false } : item))
-  }));
+  drawing.changeLayer({ type: 'update', id: drawing.state().layers[0]!.id, patch: { visible: false } });
+  setState(drawing.state());
   flush();
   expect(merge.disabled).toBe(true);
   setState((previous) => ({ ...previous, activeId: previous.layers[0]!.id }));
