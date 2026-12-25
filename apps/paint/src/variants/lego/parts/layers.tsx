@@ -417,7 +417,7 @@ function WantThumbnails(props: { want: LegoServices['document']['wantThumbnails'
  * The drawing's layers for a strip or Layers button: edits go through the part's guarded command, so previews and
  * Edit mode never send them, and thumbnails are read only outside previews.
  */
-function documentLayersModel(services: LegoServices, frame: PartBinding) {
+export function documentLayersModel(services: LegoServices, frame: PartBinding) {
   return createDocumentLayers({
     layers: services.document,
     layerProperties: services.properties,

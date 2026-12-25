@@ -8,8 +8,9 @@ import { swatchPanelParts } from './swatchPanelParts';
  * the pen's side button, the right mouse button or a key calls it to where the pen is. Every workspace has the same
  * one, kept apart from their boards: the hand learns one menu.
  *
- * As made here it holds what a drawing with nothing else on the screen needs: the active layer's blend mode and opacity
- * and a row of small commands, eight tiles around a gap where the pen stands, and the brush's sliders under them.
+ * As made here it holds what a drawing with nothing else on the screen needs: the active layer's blend mode, opacity
+ * and adjustments, a row of small commands with the layer under the pen, eight tiles around a gap where the pen stands,
+ * and the brush's sliders under them.
  */
 export const penMenuPanels: readonly Panel[] = [
   {
@@ -19,7 +20,8 @@ export const penMenuPanels: readonly Panel[] = [
     pen: true,
     parts: [
       part('blend', 'layers:blend', 0, 0, 3),
-      part('layer-opacity', 'value:layer-opacity', 3, 0, 3),
+      { ...part('layer-opacity', 'value:layer-opacity', 3, 0, 2), looks: { '2x1': 'number' } },
+      part('adjust', 'layers:adjust', 5, 0),
       part('file', 'action:file', 0, 1),
       part('brush-settings', 'action:brush-editor', 1, 1),
       part('layer-here', 'layers:here', 2, 1),

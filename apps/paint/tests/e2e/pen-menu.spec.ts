@@ -130,6 +130,16 @@ test('Space held pans with the main button', async ({ paint }) => {
   expect(await page.evaluate(() => window.__paintDebug!.getState().canUndo)).toBe(false);
 });
 
+test('Escape puts the menu away while the pen rests on a value whose name shows', async ({ paint }) => {
+  await paint.goto();
+  const { page } = paint;
+  await page.mouse.click(at.x, at.y, { button: 'right' });
+  await page.locator('[data-part="pen-layer-opacity"]').hover();
+  await expect(page.getByRole('status').filter({ hasText: 'Layer opacity' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-pen-menu]')).toHaveCount(0);
+});
+
 test('picks a layer by its paint: under the called menu press by press, and by a touch from the board', async ({ paint }) => {
   await paint.goto();
   const { page } = paint;
@@ -185,4 +195,43 @@ test('picks a layer by its paint: under the called menu press by press, and by a
   // The pick is over: the next touch paints.
   await stroke(at.y + 200);
   expect(await pixels()).not.toEqual(before);
+});
+
+test('recolors the layer under the pen beside it, showing the drag on the drawing, as undo steps', async ({ paint }) => {
+  await paint.goto();
+  const { page } = paint;
+  const pixels = () => page.evaluate(async () => (await window.__paintDebug!.readPresentedPixels()).data);
+  await page.mouse.move(at.x - 60, at.y);
+  await page.mouse.down();
+  await page.mouse.move(at.x + 60, at.y, { steps: 6 });
+  await page.mouse.up();
+  await paint.waitSettled();
+  await page.keyboard.press('Tab');
+  await page.mouse.click(at.x, at.y, { button: 'right' });
+  await page.locator('[data-pen-menu]').getByRole('button', { name: 'Adjust layer' }).click();
+  const popup = page.getByRole('group', { name: 'Adjust layer' });
+  await popup.getByRole('button', { name: 'Hue/Saturation' }).click();
+
+  // The place it was called for stays in view: the menu is gone, and the popup beside it.
+  await expect(page.locator('[data-pen-menu]')).toHaveCount(0);
+  const hue = popup.getByRole('slider', { name: 'Hue' });
+  const box = (await hue.boundingBox())!;
+  const popupBox = (await popup.boundingBox())!;
+  expect(popupBox.x > at.x + 40 || popupBox.x + popupBox.width < at.x - 40).toBe(true);
+  await paint.waitSettled();
+  const plain = await pixels();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.8, box.y + box.height / 2, { steps: 6 });
+  await expect.poll(pixels).not.toBe(plain);
+  await page.mouse.up();
+  await paint.waitSettled();
+  await page.screenshot({ path: test.info().outputPath('adjust-at-pen.png') });
+
+  // Undo takes back the drag, then the adjustment itself.
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(pixels).toBe(plain);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => page.evaluate(() => window.__paintDebug!.getState().layers.length)).toBe(1);
 });

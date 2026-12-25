@@ -118,11 +118,17 @@ export function definePart<N extends object, P extends object = N>(spec: {
   looks?: { looks: readonly LookSpec[]; auto: (room: Room) => string };
   needs: (services: LegoServices, frame: PartBinding) => N;
   View: Component<N>;
-  popup?: { needs: (services: LegoServices, frame: PartBinding) => P; View: Component<P> };
+  popup?: {
+    /** Its changes show on the drawing: called at the pen, it opens beside that place instead of over it. */
+    aside?: boolean;
+    needs: (services: LegoServices, frame: PartBinding) => P;
+    View: Component<P>;
+  };
 }) {
   return {
     ...spec,
     hasPopup: spec.popup !== undefined,
+    popupAside: spec.popup?.aside === true,
     render(services: LegoServices, frame: PartBinding, popup = false): JSX.Element {
       if (popup) {
         const Popup = spec.popup?.View;
@@ -158,5 +164,6 @@ export type PartDefinition = Pick<
   | 'property'
   | 'endsMenu'
   | 'hasPopup'
+  | 'popupAside'
   | 'render'
 >;

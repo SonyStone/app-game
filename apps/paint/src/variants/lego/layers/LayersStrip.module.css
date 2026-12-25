@@ -903,6 +903,13 @@
   }
 }
 
+/* The Adjust part's popup: as wide as the layer popover's pages. */
+.adjustPopup {
+  display: grid;
+  gap: var(--lego-gap);
+  width: 240px;
+}
+
 .popGrid {
   display: grid;
   gap: var(--lego-gap);

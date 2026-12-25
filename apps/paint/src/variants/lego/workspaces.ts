@@ -229,7 +229,8 @@ export const photoshopBoard: Board = {
         part('ps-hex', 'color:hex', 3, 0, 3),
         part('ps-picker', 'color:wheel', 0, 1, 6, 6),
         part('ps-blend', 'layers:blend', 0, 7, 3),
-        part('ps-layer-opacity', 'value:layer-opacity', 3, 7, 3),
+        { ...part('ps-layer-opacity', 'value:layer-opacity', 3, 7, 2), looks: { '2x1': 'number' } },
+        part('ps-adjust', 'layers:adjust', 5, 7),
         part('ps-layers', 'layers:strip', 0, 8, 6, 8)
       ]
     }

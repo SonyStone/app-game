@@ -7,6 +7,7 @@ import { actionParts } from './parts/actions';
 import { brushSettingKind } from './parts/brushChannels';
 import { colorParts } from './parts/colors';
 import type { PartDefinition } from './parts/definition';
+import { adjustPart } from './parts/adjust';
 import { layerHerePart } from './parts/layerHere';
 import { layerParts } from './parts/layers';
 import { gridSizePart, uiBrightnessPart } from './parts/options';
@@ -32,6 +33,7 @@ export const partDefinitions: readonly PartDefinition[] = [
   ...valueParts,
   ...layerParts,
   layerHerePart,
+  adjustPart,
   presetPart
 ];
 

@@ -402,12 +402,20 @@ export function LegoStudio(
     // Placed by its measured size inside `safeArea`; it stays hidden until measured.
     const size = session.host.size();
     const box = { width: popupSize.width ?? 0, height: popupSize.height ?? 0 };
-    return open.at
-      ? {
-          x: clamp(open.at.x - box.width / 2, size.width - box.width),
-          y: clamp(open.at.y - box.height / 2, size.height - box.height)
-        }
-      : besideRect(open.rect, box, size, canvasArea());
+    if (!open.at) {
+      return besideRect(open.rect, box, size, canvasArea());
+    }
+
+    if (open.popup.kind === 'part' && partDefinition(open.popup.partKind)?.popupAside) {
+      const { x, y } = open.at;
+      const kept = { left: x - workedOn / 2, top: y - workedOn / 2, width: workedOn, height: workedOn };
+      return besideRect(kept, box, size, canvasArea());
+    }
+
+    return {
+      x: clamp(open.at.x - box.width / 2, size.width - box.width),
+      y: clamp(open.at.y - box.height / 2, size.height - box.height)
+    };
   };
 
   if (paintDebugEnabled && semanticTree) {
@@ -920,6 +928,9 @@ export function LegoStudio(
 function toolIcon(tool: string) {
   return partDefinition(`action:${tool}`)?.icon ?? 'brush';
 }
+
+/** CSS pixels around the pen that a popup whose changes show on the drawing leaves in view. */
+const workedOn = 160;
 
 const zenHint =
   "Zen mode. The pen's side button, the right mouse button, Q or the button at the edge opens the menu; Tab brings the board back.";
