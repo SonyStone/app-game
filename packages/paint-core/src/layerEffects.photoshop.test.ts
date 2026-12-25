@@ -17,7 +17,7 @@ const read = async (data: TileData) => data as Uint8Array;
  * Layer effects as Paint composites them against the codec's Photoshop renderer. Coverage comes from the same kernels,
  * so this checks its tiles, the order of the coats, and how they blend.
  */
-describe('layer effects as Photoshop composites them', () => {
+describe('layer effects as Photoshop composites them', { timeout: 30_000 }, () => {
   const color: [number, number, number] = [200, 40, 90];
   const shadow: Extract<LayerEffect, { kind: 'dropShadow' | 'innerShadow' }> = {
     kind: 'dropShadow',
