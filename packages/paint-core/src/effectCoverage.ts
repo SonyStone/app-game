@@ -124,6 +124,7 @@ export function createEffectCoverage(
       new Map([...styled].map(([id, { masks }]) => [id, masks]))
     );
     return {
+      composited: true,
       // Any change of a node inside makes a new object of it.
       settings: [mask?.id, mask?.inverted, mask?.outside, ...contents],
       keys: [...new Set(planes.flatMap((tiles) => [...tiles.keys()]))],
@@ -257,7 +258,10 @@ async function refresh(
     }
   }
 
-  alphas.clear();
+  if (!shape.composited) {
+    alphas.clear();
+  }
+
   return true;
 }
 
@@ -429,7 +433,7 @@ type StyledNode = {
   stale: Set<string>[];
   /** The coverage each mask has far inside a shape of one alpha, by that alpha. */
   flat: Map<number, number>[];
-  /** Tiles of the shape read so far, while an update is under way. */
+  /** Tiles of the shape read so far: while an update is under way, or for good where `Shape.composited` says so. */
   alphas: Map<string, Uint8Array>;
   /** What the coverage was made of, apart from the shape's tiles. */
   settings: readonly unknown[];
@@ -439,6 +443,8 @@ type StyledNode = {
 
 /** The shape effects follow, in tiles. */
 type Shape = {
+  /** Its tiles take a composite of many layers each, so they are worth keeping between updates. */
+  composited?: true;
   /** Equal, item by item, while only the tiles that change version change the shape. */
   settings: readonly unknown[];
   /** The tiles that may hold a part of it. */
