@@ -25,7 +25,7 @@ test('stdout is one JSON document with definitions from the runtime registries',
     ].map(({ address }) => formatPropertyKey(address)));
     assert.equal(properties.length, 150);
     assert.ok(properties.every(({ key, path }) => formatPropertyKey(path) === key));
-    assert.deepEqual(properties.find(({ key }) => key === 'brush.size').ui.dynamic, ['max']);
+    assert.deepEqual(properties.find(({ key }) => key === 'brush.size').ui.dynamic, ['max', 'saved']);
     const layerProperties = properties.filter(({ scope }) => scope.kind === 'layerId');
     assert.ok(layerProperties.length);
     for (const property of layerProperties) {
