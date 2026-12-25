@@ -178,8 +178,6 @@ export class UxScenarioTracer {
     const client = await this.page.context().newCDPSession(this.page);
     await this.key(label);
     await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] });
-    // The free hand rests on the control before the pen comes down.
-    await this.page.waitForTimeout(250);
     await draw();
     await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await client.detach();

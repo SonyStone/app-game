@@ -19,9 +19,9 @@ test('a part held by a finger lends its tool to the strokes drawn meanwhile', as
 
   // Held longer than a tap with nothing drawn, it is chosen for good; a tap takes it back.
   await finger.down(eraser);
-  await page.waitForTimeout(700);
+  await expect.poll(tool).toBe('eraser');
   await finger.up();
-  await page.waitForTimeout(400);
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   expect(await tool()).toBe('eraser');
   await finger.down(eraser);
   await finger.up();
