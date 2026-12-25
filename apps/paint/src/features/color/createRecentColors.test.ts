@@ -40,6 +40,23 @@ it('moves a color to the front, keeps at most twelve and survives storage failur
   expect(recents.colors()[0]).toBe('#ffffff');
 });
 
+it('goes back to painted colors before those that were only chosen', () => {
+  const recents = setup();
+  recents.remember('#aaaaaa');
+  recents.paint('#c04030');
+  recents.paint('#3060b0');
+  // A look over the wheel passes colors that nothing was painted with.
+  recents.remember('#bbbbbb');
+  recents.remember('#cccccc');
+  flush();
+  expect(recents.last('#cccccc', 2)).toEqual(['#3060b0', '#c04030']);
+  expect(recents.last('#3060b0', 2)).toEqual(['#c04030', '#cccccc']);
+  // A color taken off the drawing joins the history once it is painted with.
+  recents.paint('#123456');
+  flush();
+  expect(recents.colors()[0]).toBe('#123456');
+});
+
 function setup() {
   return createRoot(() => createRecentColors());
 }

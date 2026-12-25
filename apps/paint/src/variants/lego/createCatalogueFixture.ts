@@ -74,7 +74,9 @@ export function createCatalogueFixture() {
     colors: recent,
     remember: (hex: string) => {
       setRecent((colors) => [hex, ...colors.filter((entry) => entry !== hex)].slice(0, 12));
-    }
+    },
+    paint: () => {},
+    last: (current: string, count: number) => recent().filter((entry) => entry !== current).slice(0, count)
   };
   const ready = createMemo(() => true);
   const off = createMemo(() => false);
@@ -148,6 +150,7 @@ export function createCatalogueFixture() {
     },
     fullscreen: { shown: true, isActive: () => false, props: { disabled: false, onClick: () => {} } },
     recentColors,
+    recentPresets: { recent: () => presets.slice(0, 6).map((preset) => preset.id) },
     windows: { toggle: () => {}, open: () => {}, close: () => {} },
     pressureCalibration: {
       calibration,

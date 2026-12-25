@@ -267,6 +267,7 @@ export function createTestServices() {
       props: { disabled: false, onClick: () => void spies.fullscreenToggle() }
     },
     recentColors,
+    recentPresets: { recent: () => [] },
     windows: { toggle: (id: string) => spies.windowToggle(id), open: vi.fn(), close: vi.fn() },
     pressureCalibration: {
       calibration,

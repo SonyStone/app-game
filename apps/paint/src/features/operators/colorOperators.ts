@@ -12,11 +12,11 @@ export type ColorOperatorContext = {
   colorPicker: Pick<ReturnType<typeof createCanvasColorPicker>, 'cancel' | 'arm'> & {
     settings: Pick<ReturnType<typeof createCanvasColorPicker>['settings'], 'update'>;
   };
-  recentColors: Pick<ReturnType<typeof createRecentColors>, 'remember'>;
+  recentColors: Pick<ReturnType<typeof createRecentColors>, 'remember' | 'last'>;
   loadColor: (color: string) => void;
   setColor: (color: string) => void;
   setClear: (on?: boolean) => void;
-  tools: Pick<ReturnType<typeof createBrushTools>, 'swapColors' | 'resetColors' | 'canClear'> &
+  tools: Pick<ReturnType<typeof createBrushTools>, 'brush' | 'swapColors' | 'resetColors' | 'canClear'> &
     Pick<PaintPropertyOwners['tools'], 'updateBrush'>;
 };
 
@@ -101,6 +101,18 @@ export function createColorOperators(): readonly AnyOperator<ColorOperatorContex
       category: 'color',
       description: 'Swaps foreground and background colors.',
       run: (s) => s.tools.swapColors()
+    }),
+    localOperator({
+      id: 'color.back',
+      label: 'Last color',
+      category: 'color',
+      description: 'Paints with the color used before the one in use, or with `by` one from further back.',
+      params: z.object({ by: z.int().min(1) }).optional(),
+      run: (s, params) => {
+        const by = params?.by ?? 1;
+        const color = s.recentColors.last(s.tools.brush().color, by)[by - 1];
+        return color === undefined ? { status: 'noop', reason: 'No other color was used yet.' } : s.setColor(color);
+      }
     }),
     localOperator({
       id: 'color.reset',

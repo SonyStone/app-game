@@ -11,6 +11,18 @@ export const legoKeymap: readonly ShortcutBinding[] = [
     preventDefault: true,
     requireEnabled: true
   },
+  // Back to what was in use: a brush with the key left of 1 and a color with X, which swaps them; Shift goes further.
+  {
+    match: ({ plain, event }) => plain && !event.repeat && !event.shiftKey && event.code === 'Backquote',
+    operator: 'brush.back',
+    preventDefault: true
+  },
+  {
+    match: ({ plain, event }) => plain && !event.repeat && event.shiftKey && event.code === 'Backquote',
+    operator: 'brush.back',
+    params: { by: 2 },
+    preventDefault: true
+  },
   // As in Krita.
   { match: ({ plain, event, key }) => plain && !event.repeat && key === 'm', operator: 'camera.toggleMirror' }
 ];

@@ -195,6 +195,22 @@ export function ClearPart(props: { on: boolean; disabled: boolean; toggle: () =>
   );
 }
 
+/** One color to go back to: a press paints with it. Empty until another color was used. */
+export function RecentColorPart(props: { color: string | undefined; label: string; hint: string; onPress: () => void }) {
+  return (
+    <button
+      type="button"
+      data-pen-button
+      class={styles.clearSwatch}
+      style={{ background: props.color }}
+      aria-label={props.color ? `${props.label}: ${props.color}` : props.label}
+      title={`${props.label}${props.hint}`}
+      disabled={props.color === undefined}
+      onClick={props.onPress}
+    />
+  );
+}
+
 /** The width from which the pair stands side by side: two cells at every cell size the trial offers. */
 const pairSideBySide = 56;
 /** How `.pair` sets a name, and the pixels a half loses to its insets and a little air around its name. */

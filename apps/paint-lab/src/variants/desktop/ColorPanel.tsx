@@ -10,7 +10,7 @@ import styles from './panels.module.css';
  */
 export function ColorPanel(props: {
   /** The session's shared history. Omit only for a standalone picker with its own history; stable until unmount. */
-  recentColors?: ReturnType<typeof createRecentColors>;
+  recentColors?: Pick<ReturnType<typeof createRecentColors>, 'colors' | 'remember'>;
   foreground: string;
   background: string;
   /** The color being edited. */

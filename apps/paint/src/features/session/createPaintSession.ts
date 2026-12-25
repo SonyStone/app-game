@@ -172,7 +172,7 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
   const { touchHistory, canTouchHistory } = createTouchHistory(engine, editGate, operators);
   const canvasInput = createCanvasInput({
     camera, size, stage, tools, engine, selection, selectionGuard, transform, localUndo, toolset, guards, developer,
-    pressureCalibration, editGate, touchHistory, setCursor
+    pressureCalibration, editGate, touchHistory, setCursor, painted: recentColors.paint
   });
 
   if (trace) {

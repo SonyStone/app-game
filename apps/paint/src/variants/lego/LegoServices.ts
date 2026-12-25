@@ -1,6 +1,6 @@
 import { createContext, createMemo, createSignal } from 'solid-js';
 import { createOwnBrushes } from '../../features/brush';
-import { type BrushPreset, createFavoritePresets, drawnResources, presetErases } from '../../features/brush-library';
+import { type BrushPreset, createFavoritePresets, drawnResources, recentBrushes } from '../../features/brush-library';
 import { hexToHsv, hexToWheel, type Hsv, hsvToHex, wheelToHex, type WheelColor } from '../../features/color';
 import { dispatchPropertyWrite } from '../../features/operators';
 import { path } from '../../features/properties';
@@ -176,11 +176,7 @@ export function createLegoServices(
       modified: brushTools.modified,
       recent: () => [preset(), ...session.tools.recentPresets.recent(7)],
       /** The brushes that paint used before the one in use, the latest first. */
-      recentBrushes: () =>
-        session.tools.recentPresets.recent(7).filter((id) => {
-          const entry = library.find(id);
-          return entry !== undefined && !presetErases(entry);
-        }),
+      recentBrushes: () => recentBrushes(session.tools.recentPresets, library),
       /** The user's starred brushes. */
       favorites,
       /** Renaming and undoable deleting of the user's own brushes; see `createOwnBrushes`. */

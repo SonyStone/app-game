@@ -1,4 +1,4 @@
-import { createSignal, type Accessor } from 'solid-js';
+import { createSignal, latest, type Accessor } from 'solid-js';
 import { parseHex } from './hsv';
 import { jsonSetting, settingsKeys, settingsStore } from '../../shared/settings/settingsStore';
 
@@ -14,18 +14,36 @@ export function createRecentColors(): {
   colors: Accessor<readonly string[]>;
   /** Moves a color to the front and persists the list when storage allows. */
   remember: (hex: string) => void;
+  /** Records the color of a stroke, however it was chosen: it joins `colors` and leads `last`. */
+  paint: (hex: string) => void;
+  /**
+   * Up to `count` colors other than `current` to go back to, newest first: those painted with in this session before
+   * those that were only chosen, since looking for a color passes many.
+   */
+  last: (current: string, count: number) => string[];
 } {
   // The updater form builds on the staged list, so repeated calls in one event keep every color.
   const [colors, setColors] = createSignal<readonly string[]>(settingsStore.read(entry));
+  const [painted, setPainted] = createSignal<readonly string[]>([]);
+  const toFront = (hex: string) => (previous: readonly string[]) =>
+    previous[0] === hex ? previous : [hex, ...previous.filter((color) => color !== hex)].slice(0, LIMIT);
+  const remember = (hex: string) => {
+    settingsStore.write(entry, [...setColors(toFront(hex))]);
+  };
 
   return {
     /** Up to {@link LIMIT} distinct lowercase `#rrggbb` colors. */
     colors,
     /** Moves `hex` to the front, dropping a duplicate and the oldest entry beyond the limit. */
-    remember(hex: string) {
-      const next = setColors((previous) => [hex, ...previous.filter((color) => color !== hex)].slice(0, LIMIT));
-      settingsStore.write(entry, next);
-    }
+    remember,
+    paint(hex: string) {
+      if (latest(painted)[0] !== hex) {
+        setPainted(toFront(hex));
+        remember(hex);
+      }
+    },
+    last: (current: string, count: number) =>
+      [...new Set([...painted(), ...colors()])].filter((color) => color !== current).slice(0, count)
   };
 }
 

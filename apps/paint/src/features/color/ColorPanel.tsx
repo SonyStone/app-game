@@ -13,7 +13,7 @@ import { hexToHsv, type Hsv, hsvToHex, luminance, parseHex } from './hsv';
  */
 export function ColorPanel(props: {
   /** The session's shared history. Omit only for a standalone picker with its own history; stable until unmount. */
-  recentColors?: ReturnType<typeof createRecentColors>;
+  recentColors?: Pick<ReturnType<typeof createRecentColors>, 'colors' | 'remember'>;
   /** Settings captured by the next stroke; `color` and `backgroundColor` are edited. */
   brush: Brush;
   /** Receives `color` or `backgroundColor` patches; the caller merges them into the brush. */

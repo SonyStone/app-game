@@ -17,7 +17,7 @@ export function MixingPaletteWindow(props: {
   /** The brush's color. */
   color: string;
   /** The session's shared history; this window never creates a second persisted list. */
-  recentColors: ReturnType<typeof createRecentColors>;
+  recentColors: Pick<ReturnType<typeof createRecentColors>, 'colors' | 'remember'>;
   /** Loads the brush with `color`, picked from the palette or the loaded colors. */
   onLoad: (color: string) => void;
 }) {

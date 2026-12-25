@@ -11,6 +11,7 @@ import {
   PairPart,
   ClearPart,
   PalettePart,
+  RecentColorPart,
   SwatchPart,
   wheelLooks,
   WheelPart
@@ -19,8 +20,37 @@ import type { LegoServices } from '../LegoServices';
 import { swatchPanelParts } from '../swatchPanelParts';
 import { definePart, type PartBinding } from './definition';
 
+/**
+ * The colors painted with before the one in use, the latest first: a painting goes back and forth between a few, and
+ * each is a press away here without the picker.
+ */
+const recentColorParts = [1, 2].map((place) =>
+  definePart({
+    kind: `color:recent-${place}`,
+    family: 'color',
+    group: 'colors',
+    section: 'Color',
+    label: place === 1 ? 'Last color' : 'Color before last',
+    defaultSpan: { columns: 1, rows: 1 },
+    endsMenu: true,
+    needs: (s, f) => {
+      const current = s.properties.bind(path.color.value);
+      return {
+        label: place === 1 ? 'Last color' : 'Color before last',
+        hint: place === 1 ? ' · Shift X' : '',
+        get color() {
+          return s.color.recent.last(current.read(), place)[place - 1];
+        },
+        onPress: f.command(() => s.operators.dispatch('color.back', { by: place }, { source: 'part' }))
+      };
+    },
+    View: RecentColorPart
+  })
+);
+
 /** Static color definitions. The views receive controlled colors/settings and guarded commands only. */
 export const colorParts = [
+  ...recentColorParts,
   definePart({
     kind: 'color:swatch',
     family: 'color',

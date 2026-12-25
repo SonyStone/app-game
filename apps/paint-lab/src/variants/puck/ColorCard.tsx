@@ -24,7 +24,7 @@ import { placed, type Box } from './layout';
  */
 export function ColorCard(props: {
   /** The session's shared history. Omit only for a standalone picker with its own history; stable until unmount. */
-  recentColors?: ReturnType<typeof createRecentColors>;
+  recentColors?: Pick<ReturnType<typeof createRecentColors>, 'colors' | 'remember'>;
   box: Box;
   /** The foreground color, `#rrggbb`. */
   color: string;

@@ -140,6 +140,8 @@ export function createCanvasInput(options: {
   editGate: Pick<EditGate, 'edit' | 'active'>;
   touchHistory: (fingers: number) => void;
   setCursor: (point: Point | undefined) => void;
+  /** Receives the color of every stroke that lays one down, at its first contact. */
+  painted?: (color: string) => void;
 }) {
   const {
     camera,
@@ -180,6 +182,10 @@ export function createCanvasInput(options: {
           case 'begin':
           case 'samples':
           case 'end':
+            if (command.type === 'begin' && command.brush.tool === 'brush') {
+              options.painted?.(command.brush.color);
+            }
+
             selectionGuard?.observe(command);
             editGate.edit(command);
         }

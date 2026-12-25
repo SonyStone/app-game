@@ -5,7 +5,16 @@ import { z } from 'zod';
 import { downloadBlob } from '../../shared/downloadBlob';
 import type { PaintError } from '../../shared/errors';
 import type { BrushEdit, createBrushTools, PaintTool } from '../brush';
-import { brushAfter, loadBrushFileImport, loadPaintbrushFile, presetErases, presetGroups, type createBrushLibrary } from '../brush-library';
+import {
+  brushAfter,
+  loadBrushFileImport,
+  loadPaintbrushFile,
+  presetErases,
+  presetGroups,
+  recentBrushes,
+  type createBrushLibrary,
+  type createRecentPresets
+} from '../brush-library';
 import {
   brushSettingAvailable,
   brushSizeRejection,
@@ -34,6 +43,7 @@ export type BrushOperatorContext = Pick<PaintPropertyOwners, 'brushSettings' | '
     revert: (id: string) => boolean;
     saveAs: (id: string, name: string) => Promise<boolean>;
   };
+  recentPresets: Pick<ReturnType<typeof createRecentPresets>, 'recent'>;
   chooseTool: (next: PaintTool) => void;
   choosePreset: (id: string, slot?: 'brush' | 'eraser') => PresetReply;
   usePreset: (id: string) => PresetReply;
@@ -148,6 +158,21 @@ export function createBrushOperators(): readonly AnyOperator<BrushOperatorContex
       description: 'Paints with the brush `by` places after the one in use in its set, in library order, round its ends.',
       params: z.object({ by: z.int() }),
       run: (s, { by }) => settlePreset(s.usePreset(brushAfter(s.library.presets(), s.tools.preset(), by)))
+    }),
+    documentOperator({
+      id: 'brush.back',
+      label: 'Last brush',
+      category: 'brush',
+      scope: 'session',
+      modal: 'view',
+      description: 'Paints with the brush used before the one in use, or with `by` one from further back.',
+      params: z.object({ by: z.int().min(1) }).optional(),
+      run: (s, params) => {
+        const id = recentBrushes(s.recentPresets, s.library)[(params?.by ?? 1) - 1];
+        return id === undefined
+          ? { status: 'noop' as const, reason: 'No other brush was used yet.' }
+          : settlePreset(s.usePreset(id));
+      }
     }),
     documentOperator({
       id: 'brush.selectPreset',

@@ -1,4 +1,6 @@
 import { createEffect, createMemo, type Accessor } from 'solid-js';
+import type { BrushLibrary } from './createBrushLibrary';
+import { presetErases } from './brushPresets';
 import { jsonSetting, settingsKeys, settingsStore } from '../../shared/settings/settingsStore';
 
 /**
@@ -34,6 +36,17 @@ export function createRecentPresets(options: {
         .filter((id) => id !== options.current() && options.exists(id))
         .slice(0, count)
   };
+}
+
+/** The brushes that paint used before the one in use, the latest first; erasing ones are not worth going back to. */
+export function recentBrushes(
+  recentPresets: Pick<ReturnType<typeof createRecentPresets>, 'recent'>,
+  library: Pick<BrushLibrary, 'find'>
+) {
+  return recentPresets.recent(limit).filter((id) => {
+    const preset = library.find(id);
+    return preset !== undefined && !presetErases(preset);
+  });
 }
 
 function read(stored: unknown): string[] {

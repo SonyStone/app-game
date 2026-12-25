@@ -10,7 +10,7 @@ import { swatchPanelParts } from './swatchPanelParts';
  *
  * As made here it holds what a drawing with nothing else on the screen needs: how the active layer blends, a row of
  * commands given now and then, a row nearer the pen of those given all the time, among them the layer and the color
- * under it, eight tiles around a gap where the pen stands, with the brushes used last, and the brush's sliders.
+ * under it, eight tiles around a gap where the pen stands, with the brushes and the colors used last, and the brush's sliders.
  */
 export const penMenuPanels: readonly Panel[] = [
   {
@@ -38,7 +38,9 @@ export const penMenuPanels: readonly Panel[] = [
       part('brushes', 'action:brushes', 2, 3, 2),
       part('last-brush', 'brush:recent-1', 2, 4),
       part('brush-before', 'brush:recent-2', 3, 4),
-      part('color', 'color:swatch', 4, 3, 2, 2),
+      part('color', 'color:swatch', 4, 3, 2),
+      part('last-color', 'color:recent-1', 4, 4),
+      part('color-before', 'color:recent-2', 5, 4),
       part('eraser', 'action:eraser', 0, 5, 2, 2),
       part('layers', 'layers:opener', 4, 5, 2, 2),
       part('lasso', 'action:lasso', 0, 7, 2, 2),
