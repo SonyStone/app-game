@@ -153,14 +153,15 @@ export function SelectionActions(props: {
         when={props.selected}
         fallback={
           <FloatingBar placement={placement()} label="Selection actions">
-            {choices()}
+            <Show when={props.tool !== 'fill'}>{choices()}</Show>
             <span role="status">
               {!props.busy && props.tool === 'fill'
                 ? 'Tap an area to fill it up to the lines around it.'
                 : hint(props.busy, props.selectionTool)}
             </span>
-            <Show when={props.tool === 'fill'}>{toolOptions()}</Show>
-            {selectAll()}
+            <Show when={props.tool === 'fill'} fallback={selectAll()}>
+              {toolOptions()}
+            </Show>
             <Show when={props.hasClipboard}>{paste()}</Show>
           </FloatingBar>
         }
