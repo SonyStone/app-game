@@ -561,56 +561,28 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
     results.push(t.finish());
   }
 
-  // 17. Workflow 5: Add smoothing slider -> adjust -> remove slider from board
+  // 17. Workflow 5: steady one line with a setting the board does not show
   {
+    const smoothing = () => page.locator('[data-part="pen-smoothing"]').getByRole('slider');
     const t = new UxScenarioTracer(page, {
       id: 'smoothing-temp-slider',
-      title: 'Temp smoothing slider: add, tune, remove',
+      title: 'Smooth one line, off the board',
       category: 'workflow',
       workspace,
-      par: 3,
-      origin,
-      missingCapabilities: ['No global smoothing override']
+      par: 2,
+      origin
     });
-
-    if (workspace === 'photoshop') {
-      await t.click('Brush settings', 'menu', part('brush-settings').getByRole('button'));
-    } else {
-      await t.click('Brushes', 'menu', part('brushes').getByRole('button'));
-      await t.click('Brush settings', 'menu', page.getByRole('button', { name: 'Brush settings', exact: true }));
-    }
-
-    const studio = page.getByRole('dialog', { name: 'Brush studio' });
-    await t.click(
-      'Smoothing category',
-      'menu',
-      studio.getByRole('navigation').getByRole('button', { name: /Smoothing|Stroke/i }).first()
-    );
-    const smoothingPin = studio.locator('button[aria-label^="Put Smoothing on the board"]');
-    await t.click('Pin Smoothing to board', 'tap', smoothingPin);
-    await t.click('Done studio', 'tap', studio.getByRole('button', { name: 'Done', exact: true }));
-    await expect(studio).toBeHidden();
-
-    const smoothingPart = page.locator('[data-panel] [data-part-kind="value:brush:smoothing"]');
-    await t.dragBy('Tune Smoothing slider', 'drag', smoothingPart, 48, 0);
+    // Every workspace has the pen menu, which keeps Smoothing without a place on the board.
+    await t.callPenMenu();
+    const before = await smoothing().getAttribute('aria-valuenow');
+    await t.dragBy('Tune Smoothing slider', 'drag', smoothing(), 40, 0);
+    await expect(smoothing()).not.toHaveAttribute('aria-valuenow', before!);
+    await t.leavePenMenu(page.locator('[data-pen-menu]'));
     await t.canvasGesture([
       { x: origin.x - 50, y: origin.y - 20 },
       { x: origin.x + 50, y: origin.y - 20 }
     ]);
     await waitSettled(page);
-
-    // The studio opens on the category it was left on, where the same pin takes the slider away.
-    if (workspace === 'photoshop') {
-      await t.click('Brush settings', 'menu', part('brush-settings').getByRole('button'));
-    } else {
-      await t.click('Brushes', 'menu', part('brushes').getByRole('button'));
-      await t.click('Brush settings', 'menu', page.getByRole('button', { name: 'Brush settings', exact: true }));
-    }
-
-    await t.click('Unpin Smoothing', 'tap', smoothingPin);
-    await expect(smoothingPart).toHaveCount(0);
-    await t.click('Done studio', 'tap', studio.getByRole('button', { name: 'Done', exact: true }));
-    await expect(studio).toBeHidden();
     results.push(t.finish());
   }
 

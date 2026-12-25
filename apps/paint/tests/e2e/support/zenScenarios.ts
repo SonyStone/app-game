@@ -123,7 +123,7 @@ export async function runZenScenarios(
     await t.callPenMenu();
     await t.click('Back to brush', 'tap', button('eraser'));
   });
-  await scenario(['smoothing-temp-slider', 'Temp smoothing slider: add, tune, remove', 'workflow', 3], async (t) => {
+  await scenario(['smoothing-temp-slider', 'Smooth one line, off the board', 'workflow', 2], async (t) => {
     await t.callPenMenu();
     await t.dragBy('Tune Smoothing slider', 'drag', part('smoothing'), 40, 0);
     // The menu lies over the very place the stroke goes to.
