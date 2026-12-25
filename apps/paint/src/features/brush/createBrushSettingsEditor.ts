@@ -1,5 +1,5 @@
 import type { BrushResource } from '@app-game/abr-paint/resources';
-import type { Brush } from '@app-game/paint-core/brush';
+import { defaultBrush, type Brush } from '@app-game/paint-core/brush';
 import { createMemo, onCleanup, untrack } from 'solid-js';
 import { createTransactionalStore } from '../../shared/createTransactionalStore';
 import { brushView } from '../brush-editor';
@@ -105,6 +105,23 @@ export function createBrushSettingsEditor(session: BrushSettingsOwners) {
     },
     { lazy: true }
   );
+  const saved = createMemo(
+    () => {
+      const found = library.find(preset());
+      if (!found) {
+        return undefined;
+      }
+
+      const host = { ...defaultBrush(), ...found.settings };
+      try {
+        const document = found.abrDocument ? syncHost(found.abrDocument, host) : roundDocumentText(found, host);
+        return brushView(document, host);
+      } catch {
+        return undefined;
+      }
+    },
+    { lazy: true }
+  );
   /** The view `latest` last built, and what it was built from. */
   let latestCache: { from: readonly unknown[]; view: BrushView | undefined } | undefined;
   let disposed = false;
@@ -131,6 +148,8 @@ export function createBrushSettingsEditor(session: BrushSettingsOwners) {
       // What this turn staged, even within a tracking scope: write decisions build on it.
       return untrack(latestView);
     },
+    /** The document of the chosen preset as saved, without the changes made since; reactive. */
+    saved,
     /** Why the last edit failed; empty while it did not. Reactive. */
     editError: () => store.state.error,
     /**

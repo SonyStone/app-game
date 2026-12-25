@@ -11,6 +11,8 @@ export type BrushSettingsOwner = {
   view: () => BrushSettingView | undefined;
   /** The document with every edit made so far, this turn's included; reactive like `view`. */
   latest: () => BrushSettingView | undefined;
+  /** The document as the brush's preset has it saved, without the changes made since. */
+  saved?: () => BrushSettingView | undefined;
   /** Edits the document to `next`; see `BrushEdit`. */
   edit: (next: string) => Promise<BrushEdit>;
 };

@@ -11,7 +11,12 @@ import { propertyNumberBounds, type PropertyDefinition, type PropertyOperation, 
 
 /** Existing session capabilities used by the scalar properties. */
 export type PaintPropertyOwners = {
-  tools: { brush: () => Brush; updateBrush: (patch: Partial<Brush>) => void };
+  tools: {
+    brush: () => Brush;
+    updateBrush: (patch: Partial<Brush>) => void;
+    /** Presets do not change the size, so none has one to return to. */
+    sharedSize?: () => boolean;
+  };
   camera: { camera: () => Camera };
   symmetry: { symmetry: () => PaintSymmetry; setMode: ReturnType<typeof createSymmetry>['setMode'] };
   canUpdateSymmetry: () => boolean;
@@ -68,6 +73,7 @@ export const paintPropertyDefinitions = {
       unit: 'px',
       min: sizeSchema.minValue!,
       max: (s) => maxBrushSize(s.tools.brush()),
+      saved: (s) => (s.tools.sharedSize?.() ? undefined : s.brushSettings.saved?.()?.brush.size),
       curve: 'log',
       format: 'integer'
     }
@@ -88,6 +94,10 @@ export const paintPropertyDefinitions = {
       // Keep the slider's 1% floor. The operator also accepts zero from callers such as MCP.
       min: Math.max(1, opacityBounds.min!),
       max: opacityBounds.max!,
+      saved: (s) => {
+        const opacity = s.brushSettings.saved?.()?.brush.opacity;
+        return opacity === undefined ? undefined : opacity * 100;
+      },
       format: opacityFormat
     }
   } satisfies PaintPropertyDefinition<'brush.opacity', typeof opacitySchema, typeof propertyOperations.brushOpacity>,

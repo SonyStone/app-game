@@ -54,6 +54,10 @@ function defineBrushSetting(row: (typeof propertyBrushSettings)[number]) {
         min: (s: PaintPropertyOwners) => bound(s, number.min, 0),
         max: (s: PaintPropertyOwners) => bound(s, number.max, 1),
         levels: number.levels,
+        saved: (s: PaintPropertyOwners) => {
+          const saved = s.brushSettings.saved?.();
+          return brushSettingAvailable(row, saved) ? number.read(saved) : undefined;
+        },
         ...(number.curve && {
           points: (s: PaintPropertyOwners) => bound(s, (current) => number.curve?.(current), undefined)
         })

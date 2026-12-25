@@ -1,6 +1,7 @@
 import { createEventListener } from '@solid-primitives/event-listener';
 import type { JSX } from '@solidjs/web';
 import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js';
+import { SketchIcon } from '../../../shared/ui/SketchIcon';
 import styles from '../LegoStudio.module.css';
 
 /**
@@ -28,7 +29,7 @@ export function ValueEntryCard(props: {
   const [card, setCard] = createSignal<HTMLElement>();
   const returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
 
-  createEffect(card, (element) => {
+  createEffect(() => ({ element: card(), anchor: props.anchor }), ({ element, anchor }) => {
     if (!element) {
       return;
     }
@@ -39,7 +40,7 @@ export function ValueEntryCard(props: {
       // Already shown, or popovers unsupported: it then lies in place, as in jsdom.
     }
 
-    place(element, props.anchor);
+    place(element, anchor);
     (element.querySelector<HTMLElement>('[data-autofocus]') ?? element).focus({ preventScroll: true });
     return () => {
       if (returnFocus?.isConnected) {
@@ -119,6 +120,8 @@ export function NumberKeypad(props: {
   step?: number;
   /** The value's unit as it follows a number, such as "%" or " marks". */
   unit: string;
+  /** The preset's own value while this one is another, offered to return to, as the slider writes it. */
+  saved?: { value: number; text: string };
   onCommit: (value: number) => void;
   onCancel: () => void;
   /** Receives the keypad's key handler, for the card that holds the keyboard. */
@@ -210,6 +213,19 @@ export function NumberKeypad(props: {
         <button type="button" onClick={() => props.onCancel()}>
           Cancel
         </button>
+        <Show when={props.saved}>
+          {(saved) => (
+            <button
+              type="button"
+              data-saved
+              aria-label={`Back to the preset's ${saved().text}`}
+              onClick={() => props.onCommit(saved().value)}
+            >
+              <SketchIcon name="reset" size={14} />
+              {saved().text}
+            </button>
+          )}
+        </Show>
         <button type="button" data-ok disabled={typed() === undefined} data-autofocus onClick={commit}>
           OK
         </button>
@@ -324,6 +340,8 @@ export function LevelPicker(props: {
   levels: readonly ValueLevel[];
   /** The current value; the level of this value is highlighted. */
   value: number;
+  /** The preset's own level while this one is another; marked. */
+  saved?: number;
   onChoose: (value: number) => void;
 }) {
   const zones = createMemo(() => {
@@ -355,6 +373,8 @@ export function LevelPicker(props: {
                   role="option"
                   aria-selected={level.value === props.value ? 'true' : 'false'}
                   data-autofocus={level.value === props.value ? '' : undefined}
+                  data-saved={level.value === props.saved ? '' : undefined}
+                  title={level.value === props.saved ? "The preset's level" : undefined}
                   onClick={() => props.onChoose(level.value)}
                 >
                   {level.label}

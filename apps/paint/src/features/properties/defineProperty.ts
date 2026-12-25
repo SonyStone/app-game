@@ -24,6 +24,8 @@ export type PropertyUiHints = {
   readonly min?: number;
   readonly max?: number;
   readonly step?: number;
+  /** What the owner has saved under the value, such as the preset's under the brush's, for a control to return to. */
+  readonly saved?: number;
   readonly curve?: 'linear' | 'log';
   /** Piecewise linear mapping from slider positions in [0, 1] to display values. */
   readonly points?: readonly (readonly [position: number, value: number])[];
@@ -79,8 +81,8 @@ export type PropertyDefinition<
 };
 
 /** The hints a definition may compute from its live owners. */
-type DynamicHint = 'min' | 'max' | 'points';
-const dynamicHints = ['min', 'max', 'points'] as const satisfies readonly DynamicHint[];
+type DynamicHint = 'min' | 'max' | 'points' | 'saved';
+const dynamicHints = ['min', 'max', 'points', 'saved'] as const satisfies readonly DynamicHint[];
 
 /** Identifies a property and its write capability in wire data. */
 export type PropertyIdentity = {

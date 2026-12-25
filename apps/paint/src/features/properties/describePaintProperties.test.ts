@@ -33,7 +33,7 @@ it('describes the session properties and the keyed templates without owners, DOM
   // A hint or availability that needs live owners is marked, not evaluated.
   expect(facts.find((entry) => entry.key === 'brush.size')).toMatchObject({
     available: true,
-    ui: { min: 1, curve: 'log', dynamic: ['max'] }
+    ui: { min: 1, curve: 'log', dynamic: ['max', 'saved'] }
   });
   expect(facts.find((entry) => entry.key === 'brush.size')?.ui).not.toHaveProperty('max');
   expect(facts.find((entry) => entry.key === 'symmetry.mode')).toMatchObject({ available: 'dynamic' });
@@ -41,7 +41,7 @@ it('describes the session properties and the keyed templates without owners, DOM
     scope: { kind: 'session' },
     writeOperator: 'brush.setSetting',
     available: 'dynamic',
-    ui: { label: 'Tip spacing', unit: '%', step: 1, dynamic: ['min', 'max', 'points'] }
+    ui: { label: 'Tip spacing', unit: '%', step: 1, dynamic: ['min', 'max', 'points', 'saved'] }
   });
   expect(facts.find((entry) => entry.key === 'brush.setting[catch-up]')).toMatchObject({
     schema: { type: 'boolean' },

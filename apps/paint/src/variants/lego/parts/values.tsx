@@ -92,6 +92,8 @@ export type ValueModel = {
   readonly value: number;
   /** Where the value sits along the track, from 0 to 1. */
   readonly fraction: number;
+  /** The preset's own value while this one is another, to return to, and where it sits along the track. */
+  readonly saved?: { value: number; fraction: number };
   readonly format: (value: number) => string;
   /** A swatch for the knob's face. */
   readonly color?: string;
@@ -399,6 +401,17 @@ function bindNumericProperty(services: LegoServices, spec: NumericPartProjection
     active() ? hints()?.levels?.map((level) => ({ ...level, fraction: toFraction(level.value) })) : undefined
   );
 
+  const saved = createMemo(
+    () => {
+      const of = hints()?.saved;
+      const step = hints()?.step;
+      return active() && of !== undefined && roundedValue(of, step) !== roundedValue(value(), step)
+        ? { value: of, fraction: toFraction(of) }
+        : undefined;
+    },
+    { equals: (a, b) => a?.value === b?.value && a?.fraction === b?.fraction }
+  );
+
   /** Closes any open edit and begins one on the current target. */
   function begin() {
     edit?.session.cancel();
@@ -442,6 +455,7 @@ function bindNumericProperty(services: LegoServices, spec: NumericPartProjection
     get scale() { return hints()?.curve === 'log' ? ('log' as const) : undefined; },
     get value() { return value(); },
     get fraction() { return toFraction(value()); },
+    get saved() { return saved(); },
     format(display) {
       const current = source();
       const rounded = roundedValue(display, hints()?.step);
@@ -645,7 +659,8 @@ function ValuePart(props: ValueBinding) {
  * where it is and slides it; a tap on the chip (a press that moves less than a tap's distance) leaves the value and
  * opens number entry anchored to the slider: a keypad (`NumberKeypad`), or for a value with named levels a picker of
  * them (`LevelPicker`). A drag that starts on the chip slides the value from where it was, without a jump. Entry
- * commits once, as one edit, and is open only while the part is live: a board in edit mode keeps its parts inert.
+ * commits once, as one edit. While the preset has another value, a mark on the track shows it: a press at the mark
+ * returns to exactly that value, and number entry offers it too. Entry is open only while the part is live: a board in edit mode keeps its parts inert.
  */
 function ValueControl(
   props: Omit<ValueBinding, 'span' | 'unit'> & {
@@ -718,7 +733,13 @@ function ValueControl(
 
       fromChip = event.target instanceof Element && event.target.closest('[data-value-chip]') !== null;
       begin();
-      if (!fromChip) {
+      if (fromChip) {
+        return;
+      }
+
+      if (props.saved && nearMark(press, props.saved.fraction)) {
+        props.onNumberInput(props.saved.value);
+      } else {
         set(trackFraction(press));
       }
     },
@@ -744,6 +765,13 @@ function ValueControl(
     return props.vertical
       ? (rect.bottom - press.point.y) / Math.max(1, rect.height)
       : (press.point.x - rect.left) / Math.max(1, rect.width);
+  }
+
+  /** Whether a press means the mark at `fraction`: within a pen's slip of it, less on a short track. */
+  function nearMark(press: Press, fraction: number) {
+    const rect = press.target.getBoundingClientRect();
+    const length = Math.max(1, props.vertical ? rect.height : rect.width);
+    return Math.abs(trackFraction(press) - fraction) * length <= Math.min(markReach, length / 12);
   }
 
   /** The fraction of the track a drag from the chip has covered. */
@@ -845,6 +873,15 @@ function ValueControl(
           >
             <span class={styles.fill} />
             <Show when={props.levels}>{(levels) => <LevelTicks levels={levels()} vertical={props.vertical} />}</Show>
+            <Show when={props.saved}>
+              {(saved) => (
+                <span
+                  class={styles.savedMark}
+                  data-saved-mark
+                  style={{ [props.vertical ? 'bottom' : 'left']: `${saved().fraction * 100}%` }}
+                />
+              )}
+            </Show>
             <span class={styles.thumb} />
             <Show when={props.chip}>
               <span class={styles.sliderLabel}>
@@ -879,13 +916,14 @@ function ValueControl(
                   max={props.max}
                   step={props.step}
                   unit={props.unit ? unitSuffix(props.unit) : ''}
+                  saved={props.saved && { value: props.saved.value, text: props.format(props.saved.value) }}
                   onCommit={enter}
                   onCancel={() => setEntry(undefined)}
                   keys={(handler) => (keypadKeys = handler)}
                 />
               }
             >
-              {(levels) => <LevelPicker label={props.label} levels={levels()} value={props.number} onChoose={enter} />}
+              {(levels) => <LevelPicker label={props.label} levels={levels()} value={props.number} saved={props.saved?.value} onChoose={enter} />}
             </Show>
           </ValueEntryCard>
         )}
@@ -893,6 +931,9 @@ function ValueControl(
     </>
   );
 }
+
+/** How near a press comes to the mark of the preset's value, in CSS pixels, to mean it. */
+const markReach = 10;
 
 /**
  * A level slider's marks: a tick at each level, and the zones after the first tinted, with a line where each begins,
