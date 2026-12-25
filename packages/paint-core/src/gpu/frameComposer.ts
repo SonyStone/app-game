@@ -86,6 +86,7 @@ export function createFrameComposer(
   options: FrameComposerOptions
 ) {
   const device = root.device;
+  const { stroke } = deps;
   const stats = {
     viewportUpdate: { full: false, pixels: 0 },
     previewTileDraws: 0,
@@ -94,6 +95,8 @@ export function createFrameComposer(
     folderLevels: 0,
     /** Further composition textures the latest frame used, each a full view in rgba16float. */
     scratchTextures: 0,
+    /** Lowest layers the latest frame took from the image an earlier one kept of them. */
+    reusedLayers: 0,
     passTimings: undefined as PassTiming[] | undefined
   };
   const grid = createPixelGrid(root, format);
@@ -251,6 +254,7 @@ export function createFrameComposer(
     stats.sourceTileDraws = 0;
     stats.folderLevels = 0;
     stats.scratchTextures = 0;
+    stats.reusedLayers = 0;
     stats.viewportUpdate = { full: plan.full, pixels: region ? region.width * region.height : 0 };
 
     // Resource recycling and helpers that submit their own work can flush this shared batch early.
@@ -333,36 +337,59 @@ export function createFrameComposer(
     const stream = !!deps.virtual?.streams(layers);
     const composition = state.composition!;
     pages?.begin(layers, camera, size, scale);
-    const { drawLayer, drawMask } = layerSources(frame, view, region, camera, size, scale, exact, pages, stream);
+    const sources = layerSources(frame, view, region, camera, size, scale, exact, pages, stream);
     if ('layer' in composition) {
       // No visible tiles means the damaged area was erased. Never resolve stale layer scratch.
-      if (!(await drawLayer(composition.layer))) {
+      if (!(await sources.drawLayer(composition.layer))) {
         clearAttachment(frame.encoder(), composition.image.render);
       }
     } else {
-      composition.image = await stack.compose(
-        frame,
-        view,
-        composition.pool,
-        composition.image,
-        layers,
-        region,
-        drawLayer,
-        drawMask,
-        deps.linearBlending() ? 1 : 0,
-        pixelPlacement(camera, size, scale)
-      );
+      const { pool, image } = composition;
+      const linear = deps.linearBlending() ? 1 : 0;
+      const memory = stackMemory(state, linear);
+      try {
+        composition.image = await stack.compose(
+          { frame, view, pool, region, sources, linear, placement: pixelPlacement(camera, size, scale) },
+          image,
+          layers,
+          memory
+        );
+      } catch (error) {
+        // The image to keep may be missing or unfinished.
+        target.memory.forget();
+        throw error;
+      }
     }
 
     if (overlay) {
       // Keep a separate copy of the mask so a cached frame can still show its overlay.
-      stack.copyRegion(frame, await drawMask(overlay.mask), view.overlay().image, region);
+      stack.copyRegion(frame, await sources.drawMask(overlay.mask), view.overlay().image, region);
     }
 
     pages?.end();
     state.refining = !exact && !!pages?.debug().some((page) => !page.resident || page.fallback);
     state.reproject = state.refining && !deps.stroke.current;
     state.held = state.reproject && target.hold === cameraSignature;
+  }
+
+  /**
+   * The part of a whole view that an earlier frame already composited, and the part to keep for the next ones. A frame
+   * that changes a part of the view, or shows pixels still in the hand, composites everything.
+   */
+  function stackMemory({ target, view, layers, plan, exact, cameraSignature }: FrameState, linear: number) {
+    if (!plan.full || exact || stroke.current || deps.floating.layerId() !== undefined) {
+      return undefined;
+    }
+
+    // Besides pixels changing, a page may come in.
+    const context = `${plan.content}|${deps.virtual?.uploadedBytes() ?? ''}|${linear}|${cameraSignature}`;
+    const memory = target.memory.plan(context, layers.map(layerSignature), layers);
+    stats.reusedLayers = memory.from;
+    if (!target.memory.active) {
+      view.dropBelow();
+    }
+
+    return memory;
   }
 
   function resolve(state: FrameState, region: RenderClip) {
@@ -479,23 +506,23 @@ function viewSignature(camera: Camera, size: ViewSize, width: number, height: nu
  * as they change, as a layer's do.
  */
 export function compositionSignature(layers: readonly ShownLayer[]) {
-  let signature = '';
-  for (const layer of layers) {
-    const { id, visible, opacity, blend, clipping, group, clipGroup } = layer;
-    signature += `${id.length}:${id},${visible},${opacity},${blend}${fillSignature(layer)}${tableSignature(layer.adjustment)},${!!clipping}${maskSignature(shownMask(layer))}`;
-    for (let folder = group; folder; folder = folder.parent) {
-      signature += `/${folder.id.length}:${folder.id},${folder.visible},${folder.opacity},${folder.blend}${fillSignature(folder)},${folder.base}`;
-      signature += maskSignature(folder.mask) + coatSignature(folder.coats) + (folder.clipping ? ',clipped' : '');
-    }
+  return layers.map(layerSignature).join('');
+}
 
-    if (clipGroup) {
-      signature += `^${clipGroup.id.length}:${clipGroup.id}`;
-    }
-
-    signature += ';';
+/** What one layer, with the folders around it, adds to `compositionSignature`. */
+function layerSignature(layer: ShownLayer) {
+  const { id, visible, opacity, blend, clipping, group, clipGroup } = layer;
+  let signature = `${id.length}:${id},${visible},${opacity},${blend}${fillSignature(layer)}${tableSignature(layer.adjustment)},${!!clipping}${maskSignature(shownMask(layer))}`;
+  for (let folder = group; folder; folder = folder.parent) {
+    signature += `/${folder.id.length}:${folder.id},${folder.visible},${folder.opacity},${folder.blend}${fillSignature(folder)},${folder.base}`;
+    signature += maskSignature(folder.mask) + coatSignature(folder.coats) + (folder.clipping ? ',clipped' : '');
   }
 
-  return signature;
+  if (clipGroup) {
+    signature += `^${clipGroup.id.length}:${clipGroup.id}`;
+  }
+
+  return `${signature};`;
 }
 
 /** What an adjustment adds to `compositionSignature`: a number of its table, which new settings replace. */

@@ -11,6 +11,7 @@ import { BlendSettings, blendLayout, type createDissolveNoise } from '@app-game/
 import type { Camera, ViewSize } from '../camera';
 import type { PaintBounds } from './paintBounds';
 import { createTransientPool } from './renderGraph';
+import { createStackMemory } from './stackMemory';
 import type { createSelectionOverlay } from './selectionOverlay';
 import * as shader from './shaders';
 import { createViewDamage } from './viewDamage';
@@ -62,6 +63,13 @@ export function createTargetViews(
     invalidate() {
       for (const target of targets.values()) {
         target.damage.invalidate();
+      }
+    },
+
+    /** Forces a full rebuild of every target after a change of how layers composite, which leaves their pixels. */
+    recompose() {
+      for (const target of targets.values()) {
+        target.damage.recompose();
       }
     },
 
@@ -130,6 +138,8 @@ function createTargetView(
     /** Presented signature whose brush preview stays on screen until its refreshed overview is resident. */
     hold: '',
     damage: createViewDamage(),
+    /** Which layers the image kept in `view.below()` holds. */
+    memory: createStackMemory(),
 
     /** This target's virtual-texture page demand, registered on first use. */
     pages() {
@@ -156,6 +166,7 @@ function createTargetView(
       canvas.width = width;
       canvas.height = height;
       this.view = createViewTextures(root, width, height);
+      this.memory.forget();
       this.presented = '';
       this.hold = '';
       return this.view;
@@ -180,7 +191,7 @@ function createTargetView(
     bytes() {
       const pixels = this.view ? this.view.width * this.view.height : 0;
       // Pooled rgba16float composition textures, three rgba8unorm images and optional mask and overlay textures.
-      const levels = this.view?.compositionPool.size() ?? 0;
+      const levels = (this.view?.compositionPool.size() ?? 0) + (this.view?.hasBelow() ? 1 : 0);
       const images = 3 + (this.view?.hasMask() ? 1 : 0) + (this.view?.hasOverlay() ? 1 : 0);
       return (this.fallback?.bytes() ?? 0) + pixels * (8 * levels + 4 * images + swapChainBytesPerPixel);
     },
@@ -235,6 +246,7 @@ function createViewTextures(root: TgpuRoot, width: number, height: number) {
     (image) => image.texture.destroy()
   );
   let mask: ViewTexture | undefined;
+  let below: ViewTexture | undefined;
   let overlay: { image: ViewTexture; settings: TgpuBuffer<d.Vec4f> & UniformFlag; binding: TgpuBindGroup } | undefined;
   const resolves = new Map<number, TgpuBindGroup>();
   return {
@@ -253,6 +265,17 @@ function createViewTextures(root: TgpuRoot, width: number, height: number) {
     },
     /** Whether `mask` has made its texture. */
     hasMask: () => !!mask,
+    /** The image of the layers below the one that changes from frame to frame (`createStackMemory`); made on first use. */
+    below(): ViewTexture {
+      return (below ??= entry(texture(compositionFormat)));
+    },
+    /** Whether `below` has made its texture. */
+    hasBelow: () => !!below,
+    /** Frees the texture of `below`. Commands that read it must be submitted. */
+    dropBelow() {
+      below?.texture.destroy();
+      below = undefined;
+    },
     /**
      * The red overlay's own texture, made on first use: the overlaid mask's coverage over the whole view, kept between
      * frames like `composed` and updated in damaged regions, with its binding and settings for `rubylithFragment`.
@@ -392,6 +415,7 @@ function createViewTextures(root: TgpuRoot, width: number, height: number) {
       clip.destroy();
       composed.destroy();
       mask?.texture.destroy();
+      below?.texture.destroy();
       overlay?.image.texture.destroy();
       overlay?.settings.destroy();
 

@@ -7,6 +7,8 @@ import type { PaintBounds } from './paintBounds';
  */
 export function createViewDamage(limit = 4096) {
   let revision = 0;
+  /** Counts the changes of pixels alone: another way of compositing the same pixels leaves it as it is. */
+  let content = 0;
   let signature: string | undefined;
   let full = true;
   const tiles = new Map<string, PaintBounds | undefined>();
@@ -14,6 +16,7 @@ export function createViewDamage(limit = 4096) {
     /** Accumulates tile-local writes. A whole-tile invalidation dominates until presentation. */
     mark(key: string, bounds?: PaintBounds) {
       revision++;
+      content++;
       if (full) {
         return;
       }
@@ -37,8 +40,13 @@ export function createViewDamage(limit = 4096) {
         tiles.clear();
       }
     },
-    /** Invalidates document-wide composition or asynchronously refined page coverage. */
+    /** Invalidates the whole view: any of its pixels may have changed, as when page coverage was refined. */
     invalidate() {
+      content++;
+      this.recompose();
+    },
+    /** Redraws the whole view because its layers composite in another way; their pixels are the same but for marks. */
+    recompose() {
       revision++;
       full = true;
       tiles.clear();
@@ -48,6 +56,7 @@ export function createViewDamage(limit = 4096) {
       const redraw = full || signature !== nextSignature;
       return {
         revision,
+        content,
         signature: nextSignature,
         full: redraw,
         region: redraw ? { x: 0, y: 0, ...pixels } : dirtyRegion(tiles, camera, size, pixels)
@@ -69,6 +78,8 @@ export function createViewDamage(limit = 4096) {
 /** Immutable frame decision, retained across asynchronous tile reads. */
 export type DamagePlan = {
   revision: number;
+  /** Equal in two frames of a target when every pixel of every layer is the same in both. */
+  content: number;
   signature: string;
   full: boolean;
   region: DirtyRegion | undefined;

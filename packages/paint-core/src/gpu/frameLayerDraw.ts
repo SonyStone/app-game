@@ -86,7 +86,14 @@ export function createFrameLayerDraw(
       maxY: Math.max(...corners.map((p) => p.y))
     };
     const area = { width, height, region, bounds };
-    return { drawLayer, drawMask };
+    return { drawLayer, drawMask, touch };
+
+    /** Keeps the pages of a layer that this frame shows without drawing it: from an image of an earlier frame. */
+    function touch(layer: Layer) {
+      if (stream && !exact && !layer.adjustment && layer.visible && layer.opacity > 0) {
+        pages!.plan(layer, camera, size, scale, frame.flush);
+      }
+    }
 
     /**
      * Draws `layer`'s pixels in the damaged region into `view.layer`: streamed pages, resident or display-cache

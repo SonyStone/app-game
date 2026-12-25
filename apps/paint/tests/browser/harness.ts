@@ -13,6 +13,7 @@ import { verifyBlendModes } from '../gpu/blendModeVerification';
 import { verifyLayerEffects } from '../gpu/layerEffectVerification';
 import { verifyIsolatedFolders } from '../gpu/isolatedFolderVerification';
 import { verifyLayerFolders } from '../gpu/layerFolderVerification';
+import { verifyStackReuse } from '../gpu/stackReuseVerification';
 import { verifyLayerMasks } from '../gpu/layerMaskVerification';
 import { verifyLayerMerge } from '../gpu/layerMergeVerification';
 import { verifyLiveTail } from '../gpu/liveTailVerification';
@@ -82,6 +83,7 @@ export const verifications = {
   'layer-composite': verifyLayerComposite,
   'layer-merge': verifyLayerMerge,
   'layer-folders': verifyLayerFolders,
+  'stack-reuse': verifyStackReuse,
   'blend-modes': verifyBlendModes,
   'layer-effects': verifyLayerEffects,
   'isolated-folders': verifyIsolatedFolders,

@@ -317,7 +317,7 @@ async function assemblePaintRenderer(
     }
 
     virtual?.invalidate();
-    targets.invalidate();
+    targets.recompose();
   }
 
   return {
@@ -472,6 +472,7 @@ async function assemblePaintRenderer(
         sourceTileDraws: frame.sourceTileDraws,
         folderLevels: frame.folderLevels,
         scratchTextures: frame.scratchTextures,
+        reusedLayers: frame.reusedLayers,
         passTimings: frame.passTimings,
         virtual: virtualStats,
         displayTiles: display.tiles,

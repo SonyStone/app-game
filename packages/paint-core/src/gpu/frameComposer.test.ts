@@ -6,6 +6,7 @@ import { compositionSignature, createFrameComposer } from './frameComposer';
 import { frameComposerPasses } from './frameComposerPasses';
 import * as renderGraph from './renderGraph';
 import { createTransientPool } from './renderGraph';
+import { createStackMemory } from './stackMemory';
 import { createStrokeData } from './strokeState';
 import type { TargetView } from './targetView';
 import { createViewDamage } from './viewDamage';
@@ -317,9 +318,11 @@ function testTarget() {
       compositionPool: createTransientPool(() => ({ render: {} }), () => {}),
       composedRender: {},
       resolveOf: () => ({}),
-      present: {}
+      present: {},
+      dropBelow: () => {}
     },
     damage,
+    memory: createStackMemory(),
     hold: '',
     presented: '',
     pages: () => ({ begin: () => {}, end: () => {}, debug }),

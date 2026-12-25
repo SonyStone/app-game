@@ -75,3 +75,19 @@ it('never narrows a whole-tile change to a later write rectangle', () => {
   view.mark('-1,-1', bounds);
   expect(plan(view).region).toEqual({ x: 254, y: 254, width: 260, height: 260 });
 });
+
+it('tells a change of pixels from another way of compositing them', () => {
+  const view = createViewDamage();
+  const { content } = plan(view);
+  view.presented(plan(view));
+  view.recompose();
+  expect(plan(view)).toMatchObject({ full: true, content });
+
+  view.presented(plan(view));
+  view.mark('0,0');
+  expect(plan(view).content).not.toBe(content);
+  const marked = plan(view).content;
+  view.invalidate();
+  expect(plan(view)).toMatchObject({ full: true });
+  expect(plan(view).content).not.toBe(marked);
+});

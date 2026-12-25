@@ -80,7 +80,13 @@ export function createVirtualPages(
 ) {
   const layers = new Map<
     string,
-    { source: Map<string, TileData>; counts: Map<string, number>; versions: Map<string, number> }
+    {
+      source: Map<string, TileData>;
+      counts: Map<string, number>;
+      versions: Map<string, number>;
+      /** The latest answer of `overview`, until a page appears or empties. */
+      overview?: { maxPages: number; pages: VirtualPage[] };
+    }
   >();
   const hashes = new Map<string, { revision: number; value: Promise<string> }>();
   const arrayIds = new WeakMap<Uint8Array, string>();
@@ -98,7 +104,7 @@ export function createVirtualPages(
       for (let x = -1; x <= 1; x++) values.push(versions?.get(`${page.level}/${page.x + x},${page.y + y}`) ?? 0);
     return values.join(',');
   };
-  /** Tokens of the pages asked for since the document last changed: every frame asks for those of all it shows. */
+  /** Tokens of the pages asked for since a tile last changed: every frame asks for those of all it shows. */
   const tokens = new Map<string, string>();
   const token = (page: VirtualPage) => {
     const key = `${page.layerId}/${address(page)}`;
@@ -223,12 +229,30 @@ export function createVirtualPages(
     pending.set(id, task);
     return task;
   };
+  /** The finest pages from level 4 up that cover layer `layerId` with at most `maxPages`. */
+  function coarsePages(layerId: string, counts: ReadonlyMap<string, number>, maxPages: number): VirtualPage[] {
+    const byLevel = Array.from({ length: maxLevel + 1 }, () => [] as VirtualPage[]);
+    for (const key of counts.keys()) {
+      const [levelText, coords] = key.split('/');
+      const level = Number(levelText);
+      if (level < 4) continue;
+      const [x, y] = coords!.split(',').map(Number);
+      byLevel[level]!.push({ layerId, level, x: x!, y: y! });
+    }
+    for (let level = 4; level <= maxLevel; level++) {
+      const candidates = byLevel[level]!;
+      if (candidates.length <= maxPages) return candidates;
+    }
+    // Extremely scattered drawings may not fit even at the coarsest supported level.
+    return byLevel[maxLevel]!.slice(0, maxPages);
+  }
+
   return {
     /** Reindexes only changed document versions, including negative coordinates and layer removal. */
     sync(next: readonly Pick<Layer, 'id' | 'tiles'>[]) {
       if (next === sourceLayers) return;
       sourceLayers = next;
-      tokens.clear();
+      const before = generation;
       for (const id of layers.keys()) if (!next.some((layer) => layer.id === id)) layers.delete(id);
       for (const layer of next) {
         let index = layers.get(layer.id);
@@ -248,6 +272,10 @@ export function createVirtualPages(
               py = Math.floor(y! / 2 ** level);
             const node = `${level}/${px},${py}`;
             const count = (index.counts.get(node) ?? 0) + Number(!!after) - Number(!!before);
+            if (!count || !index.counts.has(node)) {
+              index.overview = undefined;
+            }
+
             if (count) index.counts.set(node, count);
             else index.counts.delete(node);
             index.versions.set(node, revision);
@@ -256,27 +284,22 @@ export function createVirtualPages(
           else index.source.delete(key);
         }
       }
+
+      if (generation !== before) {
+        tokens.clear();
+      }
     },
     /** A small whole-layer overview is prepared independently of the current camera.
      * Four source levels cover the normal zoom-out range. Coarsen further when the document is larger.
      */
     overview(layerId: string, maxPages: number): VirtualPage[] {
-      const counts = layers.get(layerId)?.counts;
-      if (!counts) return [];
-      const byLevel = Array.from({ length: maxLevel + 1 }, () => [] as VirtualPage[]);
-      for (const key of counts.keys()) {
-        const [levelText, coords] = key.split('/');
-        const level = Number(levelText);
-        if (level < 4) continue;
-        const [x, y] = coords!.split(',').map(Number);
-        byLevel[level]!.push({ layerId, level, x: x!, y: y! });
+      const index = layers.get(layerId);
+      if (!index) return [];
+      if (index.overview?.maxPages !== maxPages) {
+        index.overview = { maxPages, pages: coarsePages(layerId, index.counts, maxPages) };
       }
-      for (let level = 4; level <= maxLevel; level++) {
-        const candidates = byLevel[level]!;
-        if (candidates.length <= maxPages) return candidates;
-      }
-      // Extremely scattered drawings may not fit even at the coarsest supported level.
-      return byLevel[maxLevel]!.slice(0, maxPages);
+
+      return index.overview!.pages;
     },
     /** Selects visible occupied pages without scanning every source tile. */
     visible(layerId: string, camera: Camera, size: ViewSize, scale: number, maxPages = 128): VirtualPage[] {
