@@ -13,7 +13,7 @@ export function attachStrokePreview(canvas: HTMLCanvasElement) {
 export function createStrokePreviewService(
   createWorker = () => new Worker(new URL('./preview.worker.ts', import.meta.url), { type: 'module' })
 ) {
-  type Request = PreviewJob & { priority: number; cacheKey?: string; started?: number };
+  type Request = PreviewJob & { priority: number; cacheKey?: string; keep?: boolean; started?: number };
   type Target = {
     canvas: HTMLCanvasElement;
     revision: number;
@@ -97,6 +97,7 @@ export function createStrokePreviewService(
     if (job.action === 'sample' && job.configuration?.thumbnail) {
       try {
         job.cacheKey = await thumbnailKey(job.configuration);
+        job.keep = job.configuration.thumbnail !== 'session';
         const blob = await readThumbnail(job.cacheKey);
         if (active !== job) {
           return;
@@ -170,7 +171,7 @@ export function createStrokePreviewService(
     if (reply.type === 'image') {
       if (target && valid(job)) {
         if (job.cacheKey) {
-          storeThumbnail(job.cacheKey, reply.bitmap);
+          storeThumbnail(job.cacheKey, reply.bitmap, job.keep);
         }
         target.canvas.width = reply.bitmap.width;
         target.canvas.height = reply.bitmap.height;

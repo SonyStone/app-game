@@ -12,7 +12,7 @@ export function thumbnailSize(width: number, previous = 0) {
 export async function thumbnailKey(configuration: PreviewConfiguration) {
   const buffers: Uint8Array[] = [];
   const json = JSON.stringify(configuration, (key, value) => {
-    if (key === 'name' || key === 'priority') {
+    if (key === 'name' || key === 'priority' || key === 'thumbnail') {
       return undefined;
     }
     if (value instanceof Uint8Array) {
@@ -47,25 +47,43 @@ export async function readThumbnail(key: string): Promise<Blob | undefined> {
   }
 }
 
-/** Encode a copy before the presentation canvas consumes the transferred bitmap. */
-export function storeThumbnail(key: string, bitmap: ImageBitmap) {
+/**
+ * Encode a copy before the presentation canvas consumes the transferred bitmap. It is kept on the device, or with
+ * `persist` false only in memory.
+ */
+export function storeThumbnail(key: string, bitmap: ImageBitmap, persist = true) {
   const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
   canvas.getContext('2d')!.drawImage(bitmap, 0, 0);
   void canvas
     .convertToBlob({ type: 'image/png' })
     .then(async (blob) => {
       remember(key, blob);
-      const cache = await openCache();
+      const cache = persist ? await openCache() : undefined;
       if (!cache) {
         return;
       }
       await cache.put(cacheUrl(key), new Response(blob));
-      const keys = await cache.keys();
-      // Thumbnails are disposable, unlike the user's brush library.
-      await Promise.all(keys.slice(0, Math.max(0, keys.length - 512)).map((request) => cache.delete(request)));
+      if (writes++ % trimEvery === 0) {
+        await trim(cache);
+      }
     })
     .catch(warn);
 }
+
+/** Thumbnails are disposable, unlike the user's brush library: past the limit the oldest go. */
+async function trim(cache: Cache) {
+  const keys = await cache.keys();
+  await Promise.all(keys.slice(0, Math.max(0, keys.length - storedLimit)).map((request) => cache.delete(request)));
+}
+
+/**
+ * How many thumbnails the device keeps, about 8 KB each. It must exceed a large library's brushes at the few sizes they
+ * are shown at: the oldest go first, so a library past the limit is drawn anew on every pass over it.
+ */
+const storedLimit = 4096;
+/** Listing the stored thumbnails takes longer than storing one, so the limit is checked once in this many writes. */
+const trimEvery = 64;
+let writes = 0;
 
 function remember(key: string, blob: Blob) {
   memory.delete(key);

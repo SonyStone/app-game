@@ -171,6 +171,19 @@ it('deletes a shared image with its last preset, and reads evicted images again'
   });
 });
 
+it('gives a brush all its images when loading others meanwhile evicts the ones it had', async () => {
+  const { library, storage } = open(crypto.randomUUID(), { imageBudget: 4 });
+  const both = library.add(preset('Both', ['tip', 'texture']), [image('tip'), image('texture')]);
+  const other = library.add(preset('Other', ['other']), [image('other')]);
+  const tip = library.add(preset('Tip', ['tip']));
+  await storage.idle();
+  await library.resources(tip);
+
+  // The other brush's image arrives first and takes the four-byte budget from the tip at hand.
+  const [, loaded] = await Promise.all([library.resources(other), library.resources(both)]);
+  expect(loaded._unsafeUnwrap().map(({ id }) => id)).toEqual(['tip', 'texture']);
+});
+
 it('keeps built-in presets read-only, keeps unsaved images in memory, and reports storage failures once', async () => {
   const onError = vi.fn();
   const { library, storage } = open(crypto.randomUUID(), { onError, imageBudget: 0 });

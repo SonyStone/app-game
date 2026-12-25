@@ -20,6 +20,8 @@ export function StrokePreview(props: {
   /** The pen's pressure curve, which the sample's pressures go through as a calibrated pen's do; none by default. */
   pressureCurve?: PressureCurve;
   class?: string;
+  /** The sample's look is passing, as one in the current paint color: its image is not kept on the device. */
+  passing?: boolean;
   /** Loads all referenced tip, texture and dual resources, only while visible. */
   resources?: () => Promise<readonly BrushResource[]>;
 }) {
@@ -82,13 +84,13 @@ export function StrokePreview(props: {
               background: props.background ?? '#333333',
               ...(props.variant && { variant: props.variant }),
               ...(props.pressureCurve && { pressureCurve: props.pressureCurve }),
-              thumbnail: true
+              thumbnail: props.passing ? 'session' : true
             });
           })
           .catch((error: unknown) => {
             if (current === revision) {
               canvas.dataset.previewState = 'error';
-              canvas.dataset.previewReason = String(error);
+              canvas.dataset.previewReason = messageOf(error);
             }
           });
       });
@@ -129,4 +131,9 @@ export function StrokePreview(props: {
       </Show>
     </div>
   );
+}
+
+/** What went wrong, from an `Error` or the plain error record of a library result. */
+function messageOf(error: unknown) {
+  return typeof error === 'object' && error !== null && 'message' in error ? String(error.message) : String(error);
 }

@@ -19,8 +19,11 @@ export type PreviewConfiguration = {
   background: string;
   /** Higher priorities run first. Interactive contact suspends thumbnail work. */
   priority?: number;
-  /** Persist only completed sample images, never intermediate gesture frames. */
-  thumbnail?: boolean;
+  /**
+   * Keep the completed sample image, never intermediate gesture frames: `true` on the device, `'session'` only until the
+   * page closes, for a sample whose color or settings are passing, as one in the current paint color.
+   */
+  thumbnail?: boolean | 'session';
   /** Sample path and size framing for non-interactive previews; defaults to `'stroke'`. */
   variant?: PreviewVariant;
   /**

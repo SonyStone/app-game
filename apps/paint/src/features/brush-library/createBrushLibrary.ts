@@ -276,9 +276,22 @@ export function createBrushLibrary(options: {
     if (preset.unavailable) {
       return err(brushError('invalid-preset', preset.unavailable));
     }
-    const missing = ids.filter((id) => !images.has(id));
+    // Held here as well: while the missing images are read, loading another brush may evict the ones at hand.
+    const found = new Map<string, BrushResource>();
+    for (const id of ids) {
+      const image = images.get(id);
+      if (image) {
+        found.set(id, image);
+      }
+    }
+
+    const hold = (image: BrushResource) => {
+      images.put(image, true);
+      found.set(image.id, image);
+    };
+    const missing = ids.filter((id) => !found.has(id));
     const stored = missing.length > 0 ? await options.storage?.readResources(missing) : [];
-    stored?.forEach((resource) => images.put(resource, true));
+    stored?.forEach(hold);
     if (!stored && missing.some((id) => id.startsWith(linearCoveragePrefix))) {
       // Older projections stored only the source. Derive the working mask on its first upload.
       const sources = missing.map((id) =>
@@ -286,10 +299,10 @@ export function createBrushLibrary(options: {
       );
       const originals = await options.storage?.readResources(sources);
       originals?.forEach((source, index) => {
-        images.put(missing[index] === source.id ? source : paintSampledCoverage(source), true);
+        hold(missing[index] === source.id ? source : paintSampledCoverage(source));
       });
     }
-    const resident = ids.flatMap((id) => images.get(id) ?? []);
+    const resident = ids.flatMap((id) => found.get(id) ?? []);
     images.trim();
     return resident.length === ids.length
       ? ok(resident)

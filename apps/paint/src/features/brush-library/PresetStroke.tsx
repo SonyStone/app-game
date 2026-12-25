@@ -16,6 +16,8 @@ export function PresetStroke(props: {
   background?: string;
   /** Samples in `color` even when the preset saves its own color. */
   overrideColor?: boolean;
+  /** `color` is the paint color of the moment; see `StrokePreview`. */
+  passing?: boolean;
 }) {
   return (
     <StrokePreview
@@ -25,6 +27,7 @@ export function PresetStroke(props: {
       background={props.background}
       colorOverride={props.overrideColor ? props.color : undefined}
       height={props.height}
+      passing={props.passing}
       resources={async () => {
         const result = await props.resources(props.preset);
         if (result.isErr()) {

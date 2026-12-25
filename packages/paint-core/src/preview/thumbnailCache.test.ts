@@ -2,7 +2,7 @@ import { brushToFormValues } from '@app-game/abr-brush/form';
 import { pixels } from '@app-game/abr-parser';
 import { webcrypto } from 'node:crypto';
 import { afterEach, expect, test, vi } from 'vitest';
-import { thumbnailKey, thumbnailSize } from './thumbnailCache';
+import { readThumbnail, storeThumbnail, thumbnailKey, thumbnailSize } from './thumbnailCache';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -62,4 +62,27 @@ test('cache keys survive resource reloading and invalidate for changed settings 
   const shortKey = await thumbnailKey({ ...brushBase, variant: 'short' });
   const dabKey = await thumbnailKey({ ...brushBase, variant: 'dab' });
   expect(new Set([strokeKey, shortKey, dabKey]).size).toBe(3);
+});
+
+test('keeps a passing sample in memory only, under the key its settled twin has', async () => {
+  vi.stubGlobal('crypto', webcrypto);
+  const put = vi.fn(async () => {});
+  vi.stubGlobal('caches', { open: async () => ({ put, keys: async () => [], match: async () => undefined }) });
+  vi.stubGlobal('location', { origin: 'http://localhost' });
+  vi.stubGlobal(
+    'OffscreenCanvas',
+    class {
+      getContext = () => ({ drawImage: () => {} });
+      convertToBlob = async () => new Blob(['png']);
+    }
+  );
+  const bitmap = { width: 1, height: 1 } as ImageBitmap;
+  storeThumbnail('passing', bitmap, false);
+  await vi.waitFor(async () => expect(await readThumbnail('passing')).toBeDefined());
+  expect(put).not.toHaveBeenCalled();
+  storeThumbnail('settled', bitmap);
+  await vi.waitFor(() => expect(put).toHaveBeenCalledOnce());
+
+  const sample = { kind: 'brush' as const, brush: { size: 24 }, width: 76, height: 76, dpr: 2, background: '#ffffff' };
+  expect(await thumbnailKey({ ...sample, thumbnail: 'session' })).toBe(await thumbnailKey({ ...sample, thumbnail: true }));
 });
