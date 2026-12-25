@@ -3,7 +3,7 @@ import { record } from '@app-game/abr-brush/form';
 import { worldToScreen, type Camera, type Point, type ViewSize } from '@app-game/paint-core/camera';
 import { supportsPaintSymmetry } from '@app-game/paint-core/symmetry';
 import { ok } from 'neverthrow';
-import { createEffect, flush, untrack, type Accessor } from 'solid-js';
+import { createEffect, flush, latest, untrack, type Accessor } from 'solid-js';
 import { isBrushSlot, paintsSelection, type ToggleTool } from '../../shared/paintTools';
 import type { PaintError } from '../../shared/errors';
 import { createBrushAdjust, createMixerBrush, type createBrushTools, type PaintTool } from '../brush';
@@ -18,6 +18,7 @@ import type { PaintEngine } from '../engine';
 import { createFill } from '../fill';
 import { createGradient } from '../gradient';
 import { createHiddenLayerGuard, paintTarget } from '../hidden-layer';
+import { createLayerPicker } from '../layers';
 import type { LocalUndo } from '../local-undo';
 import { createQuickShape } from '../quickshape';
 import type { Selection } from '../selection';
@@ -30,7 +31,7 @@ import type { createSessionWindows } from './createSessionWindows';
  * session.
  *
  * Groups the controllers that coordinate around the active tool and brush (`uploads`, `mixer`,
- * `brushAdjust`, `colorPicker`, `recentPresets`, `fill`, `gradient`, `hiddenLayer`, `quickShape`) together with the
+ * `brushAdjust`, `colorPicker`, `layerPicker`, `recentPresets`, `fill`, `gradient`, `hiddenLayer`, `quickShape`) together with the
  * cross-controller tool commands (`chooseTool`, `toggleTool`, `usePreset`, `loadColor`, `setColor`, `rememberTools`,
  * `chooseLocalUndo`, `toggleTransform`). Also returns from `fill` or `gradient` to `lasso` whenever the selection
  * clears outside an active transform. Must be created within a Solid owner.
@@ -38,7 +39,7 @@ import type { createSessionWindows } from './createSessionWindows';
 export function createSessionTools(options: {
   engine: Pick<
     PaintEngine,
-    'canEdit' | 'isDrawing' | 'isCommandBusy' | 'putResources' | 'runBrushCommand' | 'pickColor'
+    'canEdit' | 'isDrawing' | 'isCommandBusy' | 'putResources' | 'runBrushCommand' | 'pickColor' | 'layersAt'
   > & { state: () => ReturnType<PaintEngine['state']> };
   camera: { camera: () => Camera; current: () => Camera };
   size: Accessor<ViewSize>;
@@ -54,6 +55,8 @@ export function createSessionTools(options: {
   canStartEdit: () => boolean;
   edit: EditGate['edit'];
   runEdit: EditGate['runEdit'];
+  /** Makes a layer picked from the canvas active. */
+  selectLayer: (id: string) => void;
   onError: (error: PaintError) => void;
 }) {
   const { tools, library, engine, camera, selection, transform, localUndo, windows } = options;
@@ -98,6 +101,14 @@ export function createSessionTools(options: {
     hovered: () => (engine.isDrawing() ? undefined : options.cursor()),
     current: () => brush().color,
     apply: (color) => tools.updateBrush({ color }),
+    onError: options.onError
+  });
+
+  const layerPicker = createLayerPicker({
+    find: engine.layersAt,
+    toScreen: (point) => worldToScreen(point, camera.current(), options.size()),
+    activeId: () => latest(engine.state).activeId,
+    select: options.selectLayer,
     onError: options.onError
   });
 
@@ -160,6 +171,7 @@ export function createSessionTools(options: {
     mixer,
     brushAdjust,
     colorPicker,
+    layerPicker,
     fill,
     gradient,
     hiddenLayer,
@@ -221,6 +233,7 @@ export function createSessionTools(options: {
 
     mixer.cancelPick();
     colorPicker.cancel();
+    layerPicker.cancel();
     selection.cancel();
     tools.chooseTool(next);
   }
@@ -242,6 +255,7 @@ export function createSessionTools(options: {
 
     mixer.cancelPick();
     colorPicker.cancel();
+    layerPicker.cancel();
     return transform.start(requestId);
   }
 
@@ -254,6 +268,7 @@ export function createSessionTools(options: {
 
     mixer.cancelPick();
     colorPicker.cancel();
+    layerPicker.cancel();
     const chosen = await uploads.choose(preset, slot);
     if (chosen.isErr() && chosen.error.kind !== 'aborted') {
       options.onError(chosen.error);
@@ -368,6 +383,7 @@ export function createSessionTools(options: {
 
       mixer.cancelPick();
       colorPicker.cancel();
+      layerPicker.cancel();
       tools.restoreSnapshot(saved);
     };
   }

@@ -125,6 +125,7 @@ export function createCatalogueFixture() {
     canUpdateSymmetry: () => true,
     mixer: { cancelPick: () => {}, command: async () => undefined, pick: () => {}, available: off },
     colorPicker: { cancel: () => {}, arm: () => true, settings: { update: () => {} } },
+    layerPicker: { cancel: () => {}, toggle: () => {} },
     fill: { update: () => {} },
     gradient: { fillSelection: () => ({ status: 'noop', reason: 'There is no selection to fill.' }), update: () => {} },
     pictures: {
@@ -206,6 +207,7 @@ export function createCatalogueFixture() {
       brushTools: tools,
       library: catalogueLibrary,
       quickShape: context.quickShape,
+      layerPicker: { armed: off, find: async () => ok([]) },
       recentPresets: { recent: () => presets.slice(0, 6).map((preset) => preset.id) }
     },
     canvas: {

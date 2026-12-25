@@ -129,3 +129,60 @@ test('Space held pans with the main button', async ({ paint }) => {
   expect(await camera()).not.toBe(before);
   expect(await page.evaluate(() => window.__paintDebug!.getState().canUndo)).toBe(false);
 });
+
+test('picks a layer by its paint: under the called menu press by press, and by a touch from the board', async ({ paint }) => {
+  await paint.goto();
+  const { page } = paint;
+  const active = () =>
+    page.evaluate(() => {
+      const { activeId, layers } = window.__paintDebug!.getState();
+      return layers.find(({ id }) => id === activeId)!.name;
+    });
+  const stroke = async (y: number) => {
+    await page.mouse.move(at.x - 60, y);
+    await page.mouse.down();
+    await page.mouse.move(at.x + 60, y, { steps: 6 });
+    await page.mouse.up();
+    await page.evaluate(() => window.__paintDebug!.waitSettled());
+  };
+  const here = (name: string) => page.getByRole('button', { name: `Layer here: ${name}`, exact: true });
+
+  // Layer 1 is painted at two heights, Layer 2 above it at one of them.
+  await stroke(at.y);
+  await stroke(at.y + 80);
+  await page.evaluate(() => window.__paintDebug!.dispatch('layer.add', undefined));
+  await stroke(at.y);
+  await expect.poll(active).toBe('Layer 2');
+
+  await page.keyboard.press('Tab');
+  await page.mouse.click(at.x, at.y, { button: 'right' });
+  await here('Layer 1').click();
+  await expect.poll(active).toBe('Layer 1');
+  // The menu stays, and the next press goes round to the layer above.
+  await here('Layer 2').click();
+  await expect.poll(active).toBe('Layer 2');
+  await page.keyboard.press('Escape');
+
+  await page.mouse.click(at.x, at.y + 80, { button: 'right' });
+  await here('Layer 1').click();
+  await expect.poll(active).toBe('Layer 1');
+  await page.keyboard.press('Escape');
+  await page.mouse.click(at.x, at.y + 200, { button: 'right' });
+  await expect(page.getByRole('button', { name: 'No layer here' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Tab');
+
+  // Armed, a touch of the canvas picks instead of painting; over empty canvas it waits for another.
+  const pixels = () => page.evaluate(() => window.__paintDebug!.getLayerTileHashes());
+  const before = await pixels();
+  await page.evaluate(() => window.__paintDebug!.dispatch('layer.pick', undefined));
+  await page.mouse.click(at.x, at.y + 200);
+  await page.mouse.click(at.x, at.y);
+  await expect.poll(active).toBe('Layer 2');
+  await page.evaluate(() => window.__paintDebug!.waitSettled());
+  expect(await pixels()).toEqual(before);
+
+  // The pick is over: the next touch paints.
+  await stroke(at.y + 200);
+  expect(await pixels()).not.toEqual(before);
+});

@@ -279,6 +279,7 @@ export function LegoStudio(
       editLayout: () => send({ type: 'enterEdit' }),
       exitEdit: () => send({ type: 'exitEdit' }),
       zen,
+      penPoint: () => ui().penMenu,
       toggleZen,
       togglePenMenu: () => sideButton.toggle(),
       workspaces: workspaceControls,

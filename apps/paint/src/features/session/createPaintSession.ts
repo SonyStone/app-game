@@ -134,7 +134,9 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
 
   const toolset = createSessionTools({
     engine, camera, size, cursor, visibleArea, selection, transform, localUndo, windows, library, tools,
-    canStartEdit, edit: editGate.edit, runEdit: editGate.runEdit, onError: setError
+    canStartEdit, edit: editGate.edit, runEdit: editGate.runEdit,
+    selectLayer: (id) => void operators.dispatch('layer.select', { id }, { source: 'session' }),
+    onError: setError
   });
   engine.onPrepare(toolset.uploads.restore);
   const documentFeatures = createDocumentFeatures({
@@ -301,6 +303,7 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
 
     toolset.mixer.cancelPick();
     toolset.colorPicker.cancel();
+    toolset.layerPicker.cancel();
     setCursor(undefined);
     camera.navigation.close();
     return true;

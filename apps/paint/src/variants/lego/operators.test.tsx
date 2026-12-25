@@ -446,7 +446,8 @@ it('maps every LEGO action/layer part kind and every Paint shortcut to registere
     'layers:list': ['layer.action'],
     'layers:name': ['layer.action'],
     'layers:strip': ['layer.action', 'layer.setMaskOverlay', 'layer.setMaskPaint'],
-    'layers:opener': ['layer.action', 'layer.setMaskOverlay', 'layer.setMaskPaint']
+    'layers:opener': ['layer.action', 'layer.setMaskOverlay', 'layer.setMaskPaint'],
+    'layers:here': ['layer.pick', 'layer.select']
   };
   /** Pure UI layout/surface parts with no document or studio operator. */
   const uiOnlyActionParts = new Set(['action:folder', 'view:overview']);

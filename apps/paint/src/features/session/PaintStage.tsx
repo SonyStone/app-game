@@ -60,14 +60,14 @@ export function PaintStage(props: {
   const session = untrack(() => props.session);
   const input = session.canvas.input(untrack(() => props.input));
   const { engine, images } = session.document;
-  const { mixer, colorPicker, tool } = session.tools;
+  const { mixer, colorPicker, layerPicker, tool } = session.tools;
 
   return (
     <main
       ref={[session.host.setStage, images.ref]}
       class={`${styles.stage} ${props.class ?? ''}`}
       aria-label="Drawing workspace"
-      data-picking={mixer.picking() || colorPicker.armed()}
+      data-picking={mixer.picking() || colorPicker.armed() || layerPicker.armed()}
       data-dropping={images.isOver()}
     >
       <Show when={engine.session()} keyed>

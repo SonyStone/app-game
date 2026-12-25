@@ -27,16 +27,17 @@ import type { SessionTools } from './createSessionTools';
  * Priority rules (highest to lowest):
  * 1. `color-picker` — Armed eyedropper or Alt/Option on color-painting tools samples color even while transforming or
  *    over a hidden layer.
- * 2. `transform` — An active transform consumes non-touch contacts (dragging outside a warp moves it) so tool actions,
+ * 2. `layer-picker` — The next contact after arming it chooses a layer by its paint, also from a hidden layer.
+ * 3. `transform` — An active transform consumes non-touch contacts (dragging outside a warp moves it) so tool actions,
  *    Mixer loads and strokes cannot start mid-transform.
- * 3. `hidden-layer` — Non-Alt brush/eraser contacts on a hidden layer or folder show a refusal notice instead of
+ * 4. `hidden-layer` — Non-Alt brush/eraser contacts on a hidden layer or folder show a refusal notice instead of
  *    silently dropping a stroke.
- * 4. `mixer` — Mixer Brush Alt/Option or armed canvas-load samples paint into the reservoir. Color-painting tools
+ * 5. `mixer` — Mixer Brush Alt/Option or armed canvas-load samples paint into the reservoir. Color-painting tools
  *    never enable it, so it cannot shadow the color picker.
- * 5. `local-undo` — Active local-undo tool claims pen/mouse contacts for mask brushing, lassoing, or tapping ahead of
+ * 6. `local-undo` — Active local-undo tool claims pen/mouse contacts for mask brushing, lassoing, or tapping ahead of
  *    the fallback paint brush.
- * 6. `fill` — Active fill tool claims non-Alt pen/mouse contacts for bucket fills.
- * 7. `gradient` — Active gradient tool claims non-Alt pen/mouse contacts for gradient drags.
+ * 7. `fill` — Active fill tool claims non-Alt pen/mouse contacts for bucket fills.
+ * 8. `gradient` — Active gradient tool claims non-Alt pen/mouse contacts for gradient drags.
  *
  * Unmatched contacts fall through in `attachInput` to selection gestures (when `lasso` is active), touch navigation,
  * or standard brush/eraser painting. Brush drag-adjustment (`adjust`) runs ahead of `canvasAction` inside `attachInput`.
@@ -44,6 +45,7 @@ import type { SessionTools } from './createSessionTools';
 export function createSessionCanvasRouter(actions: {
   mixer: CanvasAction;
   colorPicker: CanvasAction;
+  layerPicker: CanvasAction;
   transform: CanvasAction;
   hiddenLayer: CanvasAction;
   localUndo: CanvasAction;
@@ -55,6 +57,11 @@ export function createSessionCanvasRouter(actions: {
       id: 'color-picker',
       priority: 'Alt/Option or armed eyedropper picks color even while transforming or on a hidden layer',
       action: admitted(actions.colorPicker, { modal: 'sample' })
+    },
+    {
+      id: 'layer-picker',
+      priority: 'armed layer picker chooses the layer under the contact before the tool or its refusals act',
+      action: admitted(actions.layerPicker, { modal: 'edit' })
     },
     {
       id: 'transform',
@@ -101,6 +108,7 @@ export function createSessionCanvasRouter(actions: {
 /** Named canvas interaction routes handled by {@link createSessionCanvasRouter}. */
 export type SessionCanvasRouteId =
   | 'color-picker'
+  | 'layer-picker'
   | 'transform'
   | 'hidden-layer'
   | 'mixer'
@@ -124,7 +132,7 @@ export function createCanvasInput(options: {
   localUndo: Pick<LocalUndo, 'canvasAction'>;
   toolset: Pick<
     SessionTools,
-    'uploads' | 'colorPicker' | 'hiddenLayer' | 'mixer' | 'fill' | 'gradient' | 'brushAdjust' | 'quickShape'
+    'uploads' | 'colorPicker' | 'layerPicker' | 'hiddenLayer' | 'mixer' | 'fill' | 'gradient' | 'brushAdjust' | 'quickShape'
   >;
   guards: Pick<DeviceGuards, 'warmup' | 'inkTrail'>;
   developer: Pick<ReturnType<typeof createDeveloperSettings>, 'showPenCursor' | 'markRawReceived' | 'predictStrokes'>;
@@ -187,6 +195,7 @@ export function createCanvasInput(options: {
       canvasAction: createSessionCanvasRouter({
         mixer: toolset.mixer.canvasAction,
         colorPicker: toolset.colorPicker.canvasAction,
+        layerPicker: toolset.layerPicker.canvasAction,
         transform: transform.canvasAction,
         hiddenLayer: toolset.hiddenLayer.canvasAction,
         localUndo: localUndo.canvasAction,

@@ -22,7 +22,7 @@ export const penMenuPanels: readonly Panel[] = [
       part('layer-opacity', 'value:layer-opacity', 3, 0, 3),
       part('file', 'action:file', 0, 1),
       part('brush-settings', 'action:brush-editor', 1, 1),
-      part('fill', 'action:fill', 2, 1),
+      part('layer-here', 'layers:here', 2, 1),
       part('clear', 'color:clear', 3, 1),
       part('new-layer', 'layer:add', 4, 1),
       part('zen', 'action:zen', 5, 1),

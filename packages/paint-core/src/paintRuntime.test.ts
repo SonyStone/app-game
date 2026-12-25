@@ -1547,6 +1547,32 @@ it('keeps the selection that edits return, shows it, hands it to the next edit a
   expect(selections()[1]).toMatchObject({ selection: { selected: false } });
 });
 
+it('finds the layers painted under a point of the canvas, without touching the history', async () => {
+  const paint = defineDocumentEdit({
+    id: 'paint-tile',
+    parse: (input: unknown) => input as string,
+    async run({ active }, key) {
+      return {
+        changes: [{ layerId: active!.id, key, before: undefined, after: new Uint8Array(TILE_BYTES).fill(200) }]
+      };
+    }
+  });
+  const { runtime, document, events, waitFor } = await start({ edits: [paint] });
+  runtime.send(paint.command('0,0'));
+  await waitFor(() => document.active.tiles.size === 1);
+  const id = document.active.id;
+  const { revision } = document;
+  // The view's middle is the drawing's origin, the corner of the painted tile.
+  runtime.send({ type: 'layers-at', requestId: 'on', point: { x: 138, y: 138 } });
+  runtime.send({ type: 'layers-at', requestId: 'off', point: { x: 100, y: 100 } });
+  await waitFor(() => events.filter((event) => event.type === 'layers-found').length === 2);
+  expect(events.filter((event) => event.type === 'layers-found')).toEqual([
+    { type: 'layers-found', requestId: 'on', result: { ok: true, value: [id] } },
+    { type: 'layers-found', requestId: 'off', result: { ok: true, value: [] } }
+  ]);
+  expect(document.revision).toBe(revision);
+});
+
 it('lists and reads the tile versions a live viewer lacks, and a viewer applies them outside history', async () => {
   const paint = defineDocumentEdit({
     id: 'paint-tile',

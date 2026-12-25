@@ -48,6 +48,7 @@ function setup() {
         putResources: async () => ok(undefined),
         runBrushCommand: async () => ok(undefined),
         pickColor: async () => ok({ color: '#112233' }),
+        layersAt: async () => ok([]),
         state: () => documentState
       },
       camera: {
@@ -81,6 +82,7 @@ function setup() {
       canStartEdit: () => true,
       edit,
       runEdit: async () => ({ status: 'committed' }),
+      selectLayer: vi.fn(),
       onError
     });
     return { library, tools, sessionTools };

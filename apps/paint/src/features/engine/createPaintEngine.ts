@@ -176,6 +176,7 @@ export function createPaintEngine(options: {
     putResources,
     runBrushCommand,
     pickColor,
+    layersAt,
     runEdit,
     liveList,
     liveRead,
@@ -316,6 +317,14 @@ export function createPaintEngine(options: {
   }
 
   /**
+   * Finds the raster layers painted within a pen's reach of `point`, in CSS pixels of the canvas: their ids, topmost
+   * first; see `layersAt`. Never rejects.
+   */
+  function layersAt(point: Point): Promise<Result<string[], PaintError>> {
+    return rpc.request('layers', (requestId) => post({ type: 'layers-at', requestId, point }));
+  }
+
+  /**
    * Exports the document as a `.paint` file (`document`) or the presented view as a PNG (`view`), or the
    * `region` of the drawing at 100% in place of the view, and resolves the file instead of downloading it. The engine commits a stroke in progress first. Never rejects.
    */
@@ -384,6 +393,7 @@ type EngineReplies = {
   color: WireReply<'picked-color'>;
   edit: EditReply;
   operation: WireReply<'operated'>;
+  layers: WireReply<'layers-found'>;
   liveList: WireReply<'live-listed'>;
   liveTiles: WireReply<'live-tiles'>;
   export: Blob;

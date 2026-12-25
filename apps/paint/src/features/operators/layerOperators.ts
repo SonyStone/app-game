@@ -4,20 +4,22 @@ import { layerBlendSchema, layerPlaceSchema, type LayerAction } from '@app-game/
 import { latest } from 'solid-js';
 import { z } from 'zod';
 import type { PaintEngine } from '../engine';
-import { layerCommand } from '../layers';
+import { layerCommand, type createLayerPicker } from '../layers';
 import { propertyOperations } from '../properties';
 import { OperatorUnavailable } from './operatorSettlement';
-import { defineDocumentOperator, type OperationHost, type AnyOperator } from './defineOperator';
+import { defineDocumentOperator, defineLocalOperator, type OperationHost, type AnyOperator } from './defineOperator';
 
 /** Dependencies of the layer commands, shared by editor and catalogue hosts. */
 export type LayerOperatorContext = OperationHost & {
   ready: PaintEngine['ready'];
   engine: Pick<PaintEngine, 'state'>;
+  layerPicker: Pick<ReturnType<typeof createLayerPicker>, 'toggle'>;
 };
 
 /** Defines the layer commands in registry order. */
 export function createLayerOperators(): readonly AnyOperator<LayerOperatorContext>[] {
   const documentOperator = defineDocumentOperator<LayerOperatorContext>();
+  const localOperator = defineLocalOperator<LayerOperatorContext>();
   const runLayer = (s: LayerOperatorContext, action: LayerAction, requestId: string) =>
     s.operate({ id: documentOperations.layer.id, params: action }, requestId);
 
@@ -159,6 +161,14 @@ export function createLayerOperators(): readonly AnyOperator<LayerOperatorContex
       when: (s) => s.ready(),
       run: (s, { id, target }, requestId) =>
         runLayer(s, { type: 'select', id, ...(target ? { target } : {}) }, requestId)
+    }),
+    localOperator({
+      id: 'layer.pick',
+      label: 'Pick a layer from the drawing',
+      category: 'layer',
+      description: 'Makes the next touch of the canvas choose the layer painted there, or stops waiting for it.',
+      when: (s) => s.ready(),
+      run: (s) => s.layerPicker.toggle()
     }),
     documentOperator({
       id: 'layer.setVisibility',

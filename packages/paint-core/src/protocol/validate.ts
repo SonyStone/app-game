@@ -49,6 +49,7 @@ export function validInput(
     case 'brush-command': return id(value.requestId) && validBrush(value.brush);
     case 'edit': return id(value.edit) && optional(value.requestId, id) && optional(value.previewOpId, positiveInteger);
     case 'pick-color': return id(value.requestId) && point(value.point) && optional(value.sample, colorSample);
+    case 'layers-at': return id(value.requestId) && point(value.point);
     case 'debug-probe': return id(value.requestId) && debugProbe(value.probe);
     case 'operation': return operationCommandSchema.safeParse(value).success;
     case 'download': return optional(value.requestId, id);
@@ -126,7 +127,7 @@ export function validOutput(value: unknown): value is PaintConnectionEvent {
     case 'edited':
       return id(value.requestId) && result(value.result) && optional(value.previewOpId, positiveInteger) &&
         optional(value.settlement, (settlement) => operationSettlementSchema.safeParse(settlement).success);
-    case 'brush-resources': case 'brush-command': case 'imported': case 'picked-color':
+    case 'brush-resources': case 'brush-command': case 'imported': case 'picked-color': case 'layers-found':
     case 'debug-probed': case 'live-listed': case 'live-tiles':
       return id(value.requestId) && result(value.result);
     case 'ingress-warning':

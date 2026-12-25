@@ -21,6 +21,7 @@ describe('createSessionCanvasRouter', () => {
     const router = createSessionCanvasRouter({
       mixer: action(),
       colorPicker: action(),
+      layerPicker: action(),
       transform: action(),
       hiddenLayer: action(),
       localUndo: action(),
@@ -30,6 +31,7 @@ describe('createSessionCanvasRouter', () => {
 
     expect(router.routes.map((route) => route.id)).toEqual([
       'color-picker',
+      'layer-picker',
       'transform',
       'hidden-layer',
       'mixer',
@@ -48,6 +50,7 @@ describe('createSessionCanvasRouter', () => {
     const router = createSessionCanvasRouter({
       mixer,
       colorPicker,
+      layerPicker: action(),
       transform,
       hiddenLayer: action(false),
       localUndo: action(true),
@@ -83,6 +86,7 @@ describe('createSessionCanvasRouter', () => {
     const router = createSessionCanvasRouter({
       mixer: action(false),
       colorPicker: action(false),
+      layerPicker: action(),
       transform: action(false),
       hiddenLayer: action(false),
       localUndo,

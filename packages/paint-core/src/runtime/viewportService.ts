@@ -1,6 +1,7 @@
 import { attempt } from '../asyncResult';
 import { screenToWorld } from '../camera';
 import { averageOpaque, defaultColorSample, sampleLayer, type PickedColor } from '../colorSample';
+import { layersAt } from '../layersAt';
 import { layersInRect, layersInView } from '../layersInView';
 import type { CanvasTargetValue } from '../composition/contracts';
 import type { PaintRendererOptions } from '../gpu/renderer';
@@ -578,6 +579,28 @@ export async function pickColor(runtime: DrawRuntime, command: Command<'pick-col
     result: result.ok ? result : { ok: false, error: result.error.message }
   });
 }
+
+/** Lists the layers painted within a pen's reach of a point of the canvas, as the drawing was last committed. */
+export async function findLayers(runtime: DrawRuntime, command: Command<'layers-at'>) {
+  const { camera, size } = runtime.view;
+  const result = await attempt(() => {
+    const { x, y } = screenToWorld(command.point, camera, size);
+    const reach = penReach / camera.zoom;
+    return layersAt(
+      runtime.document.nodes,
+      { left: x - reach, top: y - reach, width: 2 * reach, height: 2 * reach },
+      requireStore(runtime).read
+    );
+  });
+  runtime.post({
+    type: 'layers-found',
+    requestId: command.requestId,
+    result: result.ok ? result : { ok: false, error: result.error.message }
+  });
+}
+
+/** CSS pixels around a point that count as the point: a thin line is hard to hit exactly. */
+const penReach = 3;
 
 /** Publishes a state snapshot before a dependent reply or secondary target submission. */
 export function status(runtime: StatusRuntime) {

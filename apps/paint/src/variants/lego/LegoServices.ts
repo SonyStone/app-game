@@ -6,7 +6,7 @@ import { dispatchPropertyWrite } from '../../features/operators';
 import { path } from '../../features/properties';
 import type { PaintSession } from '../../features/session';
 import { createLegoOperators } from './legoOperators';
-import type { Span } from './board';
+import type { Point, Span } from './board';
 import {
   defaultAccent,
   defaultCorners,
@@ -50,6 +50,8 @@ export function createLegoServices(
     exitEdit?: () => void;
     /** Whether the board is hidden for Zen mode; reactive. */
     zen?: () => boolean;
+    /** Where over the drawing the open pen menu was called, in CSS pixels of the canvas; reactive. */
+    penPoint?: () => Point | undefined;
     toggleZen?: () => void;
     togglePenMenu?: () => void;
     workspaces?: WorkspaceControls;
@@ -178,7 +180,9 @@ export function createLegoServices(
       maskView: session.document.engine.maskView,
       /** Asks for layer images of `cssSize` while the returned release is not called; see `createLayerThumbnails`. */
       wantThumbnails: (cssSize?: number) => thumbnails?.want(cssSize) ?? (() => {}),
-      thumbnail: (id: string) => thumbnails?.thumbnail(id)?.src
+      thumbnail: (id: string) => thumbnails?.thumbnail(id)?.src,
+      /** The layers painted at a point of the canvas, in CSS pixels, topmost first; see `PaintEngine.layersAt`. */
+      layersAt: session.tools.layerPicker.find
     },
     /** Active tool, eraser mode, QuickShape, transform modal state, and live pen pressure probes. */
     tools: {
@@ -187,6 +191,8 @@ export function createLegoServices(
       /** The brush paints with the clear color, erasing with its own tip; `canClear` tells whether it can. */
       paintsClear: brushTools.paintsClear,
       canClear: brushTools.canClear,
+      /** The next canvas contact picks a layer; see `createLayerPicker`. */
+      pickingLayer: session.tools.layerPicker.armed,
       quickShape: createMemo(() => session.tools.quickShape.settings().enabled),
       transforming: session.canvas.transform.active,
       /** Live pen pressure telemetry beside the `pen.pressureCurve` property. */
@@ -204,6 +210,7 @@ export function createLegoServices(
       accent: options.accent ?? (() => defaultAccent),
       corners: options.corners ?? (() => defaultCorners),
       zen: options.zen ?? (() => false),
+      penPoint: options.penPoint ?? (() => undefined),
       workspaces: options.workspaces,
       onBoard: options.onBoard,
       placePart: options.placePart,
@@ -235,6 +242,7 @@ export type LegoSession = {
     >;
     library: Pick<PaintSession['tools']['library'], 'presets' | 'resources' | 'find'>;
     quickShape: Pick<PaintSession['tools']['quickShape'], 'settings'>;
+    layerPicker: Pick<PaintSession['tools']['layerPicker'], 'armed' | 'find'>;
     recentPresets: Pick<PaintSession['tools']['recentPresets'], 'recent'>;
   };
   canvas: {

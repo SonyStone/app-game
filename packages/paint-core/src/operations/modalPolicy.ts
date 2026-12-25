@@ -81,6 +81,7 @@ const commandModalIntents = {
   'brush-command': 'edit',
   'brush-resources': 'edit',
   'pick-color': 'edit',
+  'layers-at': 'edit',
   'live-list': 'edit',
   'live-read': 'edit',
   'live-apply': 'edit',

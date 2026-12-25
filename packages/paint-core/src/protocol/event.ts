@@ -38,7 +38,7 @@ export type ProtocolEvent = Tagged<PaintEvent, keyof typeof lifecycleTags> | Mil
 
 export const replyTags = {
   'brush-resources': true, 'debug-probed': true, imported: true, 'brush-command': true, edited: true, operated: true,
-  'picked-color': true, 'live-listed': true, 'live-tiles': true, checkpointed: true
+  'picked-color': true, 'layers-found': true, 'live-listed': true, 'live-tiles': true, checkpointed: true
 } as const satisfies Partial<Record<PaintEvent['type'], true>>;
 
 /** A checkpoint handshake or the result of an RPC. */

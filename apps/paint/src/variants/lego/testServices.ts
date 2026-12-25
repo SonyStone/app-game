@@ -96,6 +96,7 @@ export function createTestServices() {
     symmetryToggle: vi.fn(),
     symmetrySetMode: vi.fn((mode: PaintSymmetry['mode']) => setSymmetryModeSignal(mode)),
     quickShapeToggle: vi.fn(),
+    pickLayer: vi.fn(),
     windowToggle: vi.fn(),
     openBrushStudio: vi.fn(),
     openPen: vi.fn(),
@@ -235,6 +236,7 @@ export function createTestServices() {
     canUpdateSymmetry: () => true,
     mixer: { cancelPick: vi.fn(), command: vi.fn(), pick: vi.fn(), available: off },
     colorPicker: { cancel: vi.fn(), arm: vi.fn(), settings: { update: vi.fn() } },
+    layerPicker: { cancel: vi.fn(), toggle: () => spies.pickLayer() },
     fill: { update: vi.fn() },
     gradient: { fillSelection: vi.fn(), update: vi.fn() },
     pictures: {
@@ -359,6 +361,7 @@ export function createTestServices() {
         },
         library: { ...library, presets: () => [], resources: async () => ok([]) },
         quickShape: context.quickShape,
+        layerPicker: { armed: off, find: async () => ok([]) },
         recentPresets: { recent: () => [] }
       },
       canvas: {

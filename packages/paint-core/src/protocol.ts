@@ -83,6 +83,8 @@ export type PaintCommand =
    * detail without it. See `ColorSample`.
    */
   | { type: 'pick-color'; requestId: string; point: Point; sample?: ColorSample }
+  /** Asks which layers are painted at `point` in CSS pixels of the primary canvas, or within a pen's reach of it. */
+  | { type: 'layers-at'; requestId: string; point: Point }
   | { type: 'live-tail'; enabled: boolean }
   | { type: 'adaptive-quality'; enabled: boolean }
   /** Whether every layer blends in linear light ("Smooth color") or in encoded sRGB; saved with the document. */
@@ -368,6 +370,8 @@ export type PaintEvent =
     }
   /** The `#rrggbb` color at a `pick-color` point, or `null` where the active layer has no paint to pick. */
   | { type: 'picked-color'; requestId: string; result: Result<PickedColor, string> }
+  /** Ids of the raster layers painted at a `layers-at` point, topmost first; see `layersAt`. */
+  | { type: 'layers-found'; requestId: string; result: Result<string[], string> }
   | { type: 'live-listed'; requestId: string; result: Result<LiveListing, string> }
   | { type: 'live-tiles'; requestId: string; result: Result<LiveTileBytes[], string> }
   | ObserverEvent

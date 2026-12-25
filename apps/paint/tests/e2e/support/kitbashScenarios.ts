@@ -162,8 +162,15 @@ export async function runKitbashScenarios(
     const { nodes } = await layers();
     const below = nodes[0]!;
     const t = scenario('haze-between', 'Paint haze between two planes', 4);
-    await openLayers(t);
-    await t.click('Plane below', 'tap', page.getByRole('button', { name: `Select layer ${below.name}`, exact: true }));
+    if (workspace === 'zen') {
+      // Over the end of the plane's own stroke, which nothing above it covers.
+      await t.callPenMenu({ x: origin.x + 62, y: origin.y + 26 });
+      await t.click('Layer here', 'tap', page.getByRole('button', { name: `Layer here: ${below.name}`, exact: true }));
+    } else {
+      await openLayers(t);
+      await t.click('Plane below', 'tap', page.getByRole('button', { name: `Select layer ${below.name}`, exact: true }));
+    }
+
     await expect.poll(async () => (await layers()).activeId).toBe(below.id);
     await newLayer(t);
     await expect.poll(async () => (await layers()).nodes.length).toBe(nodes.length + 1);

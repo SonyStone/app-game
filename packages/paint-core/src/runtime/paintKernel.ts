@@ -138,6 +138,7 @@ export function assemblePaintKernel(
     'pixel-view': viewport.setPixelView,
     view: viewport.view,
     'pick-color': viewport.pickColor,
+    'layers-at': viewport.findLayers,
     png: io.png,
     recover,
     checkpoint: storage.checkpoint,

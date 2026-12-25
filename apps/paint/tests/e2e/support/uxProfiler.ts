@@ -165,11 +165,10 @@ export class UxScenarioTracer {
   }
 
   /**
-   * Calls the pen menu to the work point with the pen's side button, or puts the open one away: a step of the pen hand
+   * Calls the pen menu to the work point, or another place of the drawing, with the pen's side button, or puts the open one away: a step of the pen hand
    * without travel, the palm staying down.
    */
-  async callPenMenu(): Promise<void> {
-    const { x, y } = this.meta.origin;
+  async callPenMenu({ x, y }: UxPoint = this.meta.origin): Promise<void> {
     this.#canvasReturnDistance += Math.hypot(x - this.#cursor.x, y - this.#cursor.y);
     this.#bimanualPenDistance += Math.hypot(x - this.#penCursor.x, y - this.#penCursor.y);
     this.#penOnCanvas = true;

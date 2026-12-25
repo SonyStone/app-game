@@ -20,7 +20,7 @@ export function toolControls(
   toolset: SessionTools, operators: Dispatcher
 ) {
   const {
-    uploads, mixer, brushAdjust, colorPicker, fill, gradient, quickShape, recentPresets,
+    uploads, mixer, brushAdjust, colorPicker, layerPicker, fill, gradient, quickShape, recentPresets,
     canChangeBrush, selectionTool, paintsWithBrush, supportsSymmetry, masksWithBrush
   } = toolset;
   const presets = createAbrPresets({
@@ -65,6 +65,7 @@ export function toolControls(
       ...sessionView(colorPicker, 'armed', 'preview', 'canvasAction'),
       settings: sessionView(colorPicker.settings, 'source', 'size')
     },
+    layerPicker: sessionView(layerPicker, 'armed', 'find'),
     fill: sessionView(fill, 'settings'),
     gradient: sessionView(gradient, 'settings', 'preview'),
     quickShape: sessionView(quickShape, 'settings', 'hint'),

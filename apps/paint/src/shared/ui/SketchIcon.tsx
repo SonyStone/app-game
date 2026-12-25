@@ -58,6 +58,7 @@ const paths = {
   folder: 'M3 5h7l2 3h9v12H3Z',
   mergeDown: 'M5 3h14v5H5ZM12 9v7m-3-3 3 3 3-3M4 20h16',
   layers: 'm12 3 10 5-10 5L2 8Zm-10 9 10 5 10-5M2 16l10 5 10-5',
+  layerPick: 'm11 2 9 4.5-9 4.5-9-4.5ZM2 11.5l7 3.5M2 16l6 3M13 12l8 4-3.4 1.4L16 21Z',
   brush: 'm14 3 7 7-9 9-7-7ZM6 13c-4 0-4 5-4 8 3 0 8 0 8-4M12 5l7 7',
   scene: 'm12 2 9 5v10l-9 5-9-5V7Zm0 10v10M3 7l9 5 9-5M12 2v10',
   animation: 'M3 5h18v14H3ZM7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4',

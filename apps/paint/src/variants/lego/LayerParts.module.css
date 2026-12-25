@@ -49,6 +49,59 @@
   }
 }
 
+/* The layer painted under the pen menu: its picture, ringed once it is the active one, with its place from the top. */
+.layerHere {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  padding: 4px;
+  border: 0;
+  background: transparent;
+  color: var(--lego-ink);
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background: var(--lego-hover);
+  }
+
+  &[aria-pressed='true'] {
+    background: var(--lego-accent-soft);
+    box-shadow: inset 0 0 0 2px var(--lego-accent);
+  }
+
+  &:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+
+  img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: var(--lego-r-inner);
+    /* The drawing's paper, as the layer shows on it. */
+    background: #faf8f4;
+    object-fit: cover;
+  }
+}
+
+.layerHereMark {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  display: grid;
+  place-items: center;
+  min-width: 14px;
+  height: 13px;
+  padding: 0 2px;
+  border-radius: var(--lego-r-inner);
+  background: var(--lego-modal);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1;
+}
+
 .name {
   padding: 0 8px;
   background: var(--lego-well);

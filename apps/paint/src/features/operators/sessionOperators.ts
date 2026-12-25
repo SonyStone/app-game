@@ -2,6 +2,7 @@ import { documentOperations } from '@app-game/paint-core/operations/document';
 import type { createMixerBrush } from '../brush';
 import type { createPaintCamera } from '../camera';
 import type { createCanvasColorPicker } from '../color';
+import type { createLayerPicker } from '../layers';
 import type { createLocalUndo } from '../local-undo';
 import type { createQuickShape } from '../quickshape';
 import type { createSelection } from '../selection';
@@ -15,6 +16,7 @@ export type SessionOperatorContext = OperationHost & {
   camera: { navigation: Pick<ReturnType<typeof createPaintCamera>['navigation'], 'close'> };
   mixer: Pick<ReturnType<typeof createMixerBrush>, 'cancelPick'>;
   colorPicker: Pick<ReturnType<typeof createCanvasColorPicker>, 'cancel'>;
+  layerPicker: Pick<ReturnType<typeof createLayerPicker>, 'cancel'>;
   quickShape: Pick<ReturnType<typeof createQuickShape>, 'cancel'>;
   transform: Pick<ReturnType<typeof createTransform>, 'active' | 'end' | 'cancelAndWait'>;
   localUndo: Pick<ReturnType<typeof createLocalUndo>, 'open' | 'apply' | 'cancelAndWait'>;
@@ -51,7 +53,7 @@ export function createSessionOperators(): readonly AnyOperator<SessionOperatorCo
       category: 'session',
       scope: 'document',
       modal: 'safe',
-      description: 'Cancels QuickShape, local undo, transform, color/paint picks, navigation puck, or selection.',
+      description: 'Cancels QuickShape, local undo, transform, color, paint and layer picks, navigation puck, or selection.',
       run: async (s, _params, requestId) => {
         s.quickShape.cancel();
         // Escape ends a local undo session without deselecting.
@@ -64,6 +66,7 @@ export function createSessionOperators(): readonly AnyOperator<SessionOperatorCo
         const transform = s.transform.cancelAndWait();
         s.mixer.cancelPick();
         s.colorPicker.cancel();
+        s.layerPicker.cancel();
         s.camera.navigation.close();
         // Escape ends a selection gesture, and otherwise deselects.
         const drawing = s.selection.drawing();
