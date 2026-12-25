@@ -46,17 +46,7 @@ for (const mode of ['worker', 'main'] as const) {
     const redone = await paint.waitSettled();
     expect(await dispatch('transform.toggle')).toMatchObject({ status: 'committed' });
     await paint.waitSettled();
-    const blocked = await page.evaluate((id) => {
-      const debug = window.__paintDebug!;
-      return Promise.all([
-        debug.setProperty(`layer[${id}].opacity`, 0.3),
-        debug.dispatch('layer.setOpacity', { opacity: 0.5 }),
-        debug.dispatch('layer.action', { type: 'select', id })
-      ]);
-    }, drawn.activeId);
-    for (const outcome of blocked) {
-      expect(outcome).toMatchObject({ status: 'refused', requestId: expect.any(String), reason: expect.stringContaining('transform') });
-    }
+    expect(await dispatch('history.redo')).toMatchObject({ status: 'refused', reason: expect.stringContaining('transform') });
 
     await page.keyboard.press('Control+z');
     await expect.poll(() => page.evaluate(() => window.__paintDebug!.getTrace().operators.at(-1))).toMatchObject({

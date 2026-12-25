@@ -28,6 +28,7 @@ function setup(overrides: {
   const send = vi.fn<(command: EditCommand) => void>();
   const cancelSelection = vi.fn();
   const cancelTransform = vi.fn<Parameters<typeof createEditGate>[0]['transform']['cancel']>(async () => ok(undefined));
+  const endTransform = vi.fn<Parameters<typeof createEditGate>[0]['transform']['end']>(async () => ok(undefined));
   const cancelLocalUndo = vi.fn<Parameters<typeof createEditGate>[0]['localUndo']['cancel']>(async () => ok(undefined));
   const recordCommand = vi.fn();
   const operate = vi.fn(async () => ({ status: 'committed' as const }));
@@ -35,7 +36,7 @@ function setup(overrides: {
   const gate = createEditGate({
     engine: { send, operate, runEdit: vi.fn(), session: overrides.session ?? (() => engineSession) },
     selection: overrides.selection ?? { cancel: cancelSelection, action: vi.fn() },
-    transform: overrides.transform ?? { cancel: cancelTransform },
+    transform: overrides.transform ?? { cancel: cancelTransform, end: endTransform },
     localUndo: overrides.localUndo ?? { cancel: cancelLocalUndo },
     active: overrides.active ?? (() => {
       const result = new Set<ActiveModal>();
@@ -77,7 +78,7 @@ describe('createEditGate', () => {
     expect(operate).not.toHaveBeenCalled();
   });
 
-  it('cancels an active transform on undo, blocks mutating edits, and allows view/export commands', async () => {
+  it('cancels an active transform on undo, blocks redo, and allows view/export commands', async () => {
     const { gate, send, operate, cancelTransform } = setup({ transformActive: true });
 
     await expect(gate.operate({ id: 'history.undo' }, 'undo')).resolves.toEqual({
@@ -94,6 +95,32 @@ describe('createEditGate', () => {
     const allowed = gate.edit({ type: 'png' });
     expect(allowed).toBeUndefined();
     expect(send).toHaveBeenCalledWith({ type: 'png' });
+  });
+
+  it('applies an open transform before another edit of the drawing, and sends the edit in the same turn without one', async () => {
+    const order: string[] = [];
+    let open = true;
+    const { gate, operate } = setup({
+      active: () => new Set<ActiveModal>(open ? ['transform'] : []),
+      transform: {
+        cancel: async () => ok(undefined),
+        end: async () => {
+          order.push('end');
+          open = false;
+          return ok(undefined);
+        }
+      }
+    });
+    operate.mockImplementation(async () => {
+      order.push('operate');
+      return { status: 'committed' };
+    });
+    const add = { id: 'layer.action', params: { type: 'add', id: 'new', name: 'New' } } as Parameters<typeof gate.operate>[0];
+
+    await expect(gate.operate(add, 'add')).resolves.toEqual({ status: 'committed' });
+    expect(order).toEqual(['end', 'operate']);
+    void gate.operate(add, 'again');
+    expect(order).toEqual(['end', 'operate', 'operate']);
   });
 
   it('posts Undo after a real transform controller finishes its queued Apply', async () => {
@@ -115,7 +142,7 @@ describe('createEditGate', () => {
     try {
       const { gate, operate } = setup({
         active: () => new Set(transform.active() ? ['transform'] : []),
-        transform: { cancel: transform.cancelAndWait }, finishes
+        transform: { cancel: transform.cancelAndWait, end: transform.end }, finishes
       });
       await transform.start();
       flush();
@@ -298,7 +325,7 @@ describe('createEditGate', () => {
     }
   });
 
-  it('refuses pixel edits during Transform and captures the revision after Apply', async () => {
+  it('applies the Transform before a pixel edit and captures the revision after Apply', async () => {
     const applying = Promise.withResolvers<Result<unknown, PaintError>>();
     const run = vi.fn<Parameters<typeof createTransform>[0]['run']>()
       .mockResolvedValueOnce(openPreview(3))
@@ -307,16 +334,12 @@ describe('createEditGate', () => {
     try {
       overlay.selection.receive({ type: 'selection', selection: summarizeSelection({ ...emptySelection, outside: 255 }), hasClipboard: false });
       await overlay.transform.start();
-      await expect(gate.selectionAction('cut', 'blocked')).resolves.toMatchObject({ status: 'refused', code: 'modal' });
-
-      const end = overlay.transform.end();
       const cut = gate.selectionAction('cut', 'after-apply');
       expect(operate).not.toHaveBeenCalled();
       expect(overlay.canStartEdit()).toBe(false);
       document.changeLayer({ type: 'add' });
       publishState(document.state());
       applying.resolve(ok(undefined));
-      await end;
       await expect(cut).resolves.toEqual({ status: 'committed' });
       expect(operate).toHaveBeenCalledExactlyOnceWith({
         type: 'operation', requestId: 'after-apply', operation: {
@@ -400,7 +423,7 @@ function setupOverlays(run: Parameters<typeof createTransform>[0]['run']) {
   }));
   const { gate, operate } = setup({
     selection: overlay.selection,
-    transform: { cancel: overlay.transform.cancelAndWait },
+    transform: { cancel: overlay.transform.cancelAndWait, end: overlay.transform.end },
     localUndo: { cancel: overlay.localUndo.cancelAndWait },
     session,
     active: overlay.activeModals,

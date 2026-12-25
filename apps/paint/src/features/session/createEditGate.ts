@@ -17,13 +17,14 @@ import type { Selection } from '../selection';
  * Coordinates document-mutating commands through the session's active modal guards and input recorder.
  *
  * Commands with concrete targets are recorded before guard checks. Pixel edits capture and record their target after
- * pending preview finishes settle. Undo closes a Local Undo or Transform preview when one opened.
+ * pending preview finishes settle. Undo closes a Local Undo or Transform preview when one opened. An edit of the drawing,
+ * such as a new layer, applies an open transform first, as choosing another tool does.
  */
 export function createEditGate(options: {
   engine: Pick<PaintEngine, 'operate' | 'runEdit'> & { send: (command: EditCommand) => void; session: () => object | undefined };
   selection: Pick<Selection, 'cancel' | 'action'>;
-  transform: { cancel: CancelModal };
-  localUndo: { cancel: CancelModal };
+  transform: { cancel: FinishModal; end: FinishModal };
+  localUndo: { cancel: FinishModal };
   active: () => ReadonlySet<ActiveModal>;
   finishes: ModalFinishes;
   recorder: Pick<ReturnType<typeof createInputRecorder>, 'command'>;
@@ -84,6 +85,10 @@ export function createEditGate(options: {
 
   /** Runs a user-triggered module edit through the same gate as other document operations. */
   async function runEdit(command: Extract<EditCommand, { type: 'edit' }>, requestId: string = crypto.randomUUID()) {
+    if (appliesTransform(commandModalOperation(command.type))) {
+      await options.transform.end();
+    }
+
     const result = await applyEdit({ ...command, requestId }, options.engine.runEdit);
     return result instanceof OperatorUnavailable
       ? { status: 'refused', code: result.code, reason: result.message } as const
@@ -116,6 +121,10 @@ export function createEditGate(options: {
   async function runOperation(
     definition: ModalOperation, requestId: string, send: () => Promise<OperationSettlement>
   ): Promise<OperationSettlement> {
+    if (appliesTransform(definition)) {
+      await options.transform.end();
+    }
+
     if (waitsForFinish(definition)) {
       let pending: Promise<void> | undefined;
       while ((pending = options.finishes.pending())) {
@@ -137,6 +146,11 @@ export function createEditGate(options: {
     }
 
     return send();
+  }
+
+  /** Whether an open transform is applied ahead of the operation; one that fails to apply reports why and closes. */
+  function appliesTransform({ modal }: ModalOperation) {
+    return (modal === 'edit' || modal === 'selection') && untrack(active).has('transform');
   }
 
   /** Undo still has work to do when an opening preview never acquired a transaction. */
@@ -185,4 +199,4 @@ export type EditCommand = Exclude<Parameters<PaintEngine['send']>[0], { type: 'o
 /** The session's gated edit commands; see {@link createEditGate}. */
 export type EditGate = ReturnType<typeof createEditGate>;
 
-type CancelModal = (requestId?: string) => Promise<void | (Result<unknown, PaintError> & { settlement?: OperationSettlement })>;
+type FinishModal = (requestId?: string) => Promise<void | (Result<unknown, PaintError> & { settlement?: OperationSettlement })>;

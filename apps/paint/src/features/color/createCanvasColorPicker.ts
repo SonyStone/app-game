@@ -2,7 +2,7 @@ import type { Point } from '@app-game/paint-core/camera';
 import type { ColorSample, PickedColor } from '@app-game/paint-core/colorSample';
 import { createEventListener } from '@solid-primitives/event-listener';
 import type { Result } from 'neverthrow';
-import { createEffect, createSignal, getOwner, isDisposed, type Accessor } from 'solid-js';
+import { createEffect, createSignal, getOwner, isDisposed, type Accessor, untrack } from 'solid-js';
 import { createTransactionalStore } from '../../shared/createTransactionalStore';
 import { createStoredSettings } from '../../shared/createStoredSettings';
 import type { PaintError } from '../../shared/errors';
@@ -171,7 +171,11 @@ export function createCanvasColorPicker(options: {
 
   /** A preview at `point` before its first sample arrives. */
   function blankPreview(point: Point): PickerPreview {
-    return { point, color: undefined, current: options.current(), size: settings.size(), loupeSide };
+    // What a pick replaces is the color as the preview begins.
+    return untrack(
+      () => ({ point, color: undefined, current: options.current(), size: settings.size(), loupeSide }),
+      false
+    );
   }
 }
 

@@ -122,7 +122,7 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
     }
   }
   const editGate = createEditGate({
-    engine, selection, transform: { cancel: transform.cancelAndWait }, localUndo: { cancel: localUndo.cancelAndWait },
+    engine, selection, transform: { cancel: transform.cancelAndWait, end: transform.end }, localUndo: { cancel: localUndo.cancelAndWait },
     active: activeModals, finishes,
     recorder: {
       command: (sent) => {

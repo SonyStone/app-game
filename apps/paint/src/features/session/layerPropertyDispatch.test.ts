@@ -24,7 +24,7 @@ it('routes property and explicit opacity writes through the gate with their own 
       const gate = createEditGate({
         engine: { operate, send: vi.fn(), runEdit: vi.fn(), session: () => undefined },
         selection: { cancel: vi.fn(), action: vi.fn() },
-        transform: { cancel: vi.fn() },
+        transform: { cancel: vi.fn(), end: vi.fn() },
         localUndo: { cancel: vi.fn() },
         active: () => new Set(),
         recorder: { command: vi.fn() },

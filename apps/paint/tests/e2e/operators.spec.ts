@@ -150,8 +150,8 @@ test('settles queued opacity writes against the captured layer and reports a rej
   });
   expect(second).not.toBe(first);
 
-  // Attempt to move the active layer selection away from the transform's target.
-  const blockedSelection = await page.evaluate(async (id) => {
+  // Another edit, such as choosing a layer, applies the open transform first.
+  const applied = await page.evaluate(async (id) => {
     const debug = window.__paintDebug!;
     const { width, height } = debug.getState().canvas;
     await debug.synthStroke({ points: [
@@ -163,14 +163,15 @@ test('settles queued opacity writes against the captured layer and reports a rej
     const outcome = await debug.dispatch('layer.action', { type: 'select', id });
     const missingWrite = await debug.setProperty('layer[missing-layer].opacity', 0.2);
     const activeId = debug.getState().activeId;
-    const undo = await debug.dispatch('history.undo');
-    return { outcome, missingWrite, activeId, undo };
+    const transforming = debug.listOperators().find((operator) => operator.id === 'transform.confirm')?.enabled;
+    return { outcome, missingWrite, activeId, transforming };
   }, first);
-  expect(blockedSelection).toMatchObject({
-    outcome: { status: 'refused', reason: expect.stringContaining('transform') },
-    missingWrite: { status: 'refused', code: 'modal', requestId: expect.any(String) },
-    activeId: second, undo: { status: 'rolled-back' }
+  expect(applied).toMatchObject({
+    outcome: { status: 'committed' },
+    missingWrite: { status: 'refused', code: 'missing-target', requestId: expect.any(String) },
+    activeId: first, transforming: false
   });
+  await page.evaluate((id) => window.__paintDebug!.dispatch('layer.action', { type: 'select', id }), second);
 
   const updates = await page.evaluate(async (first) => {
     const debug = window.__paintDebug!;
