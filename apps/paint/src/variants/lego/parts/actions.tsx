@@ -147,7 +147,14 @@ export const actionParts = [
           onDeleteGroup: f.command((group: string) =>
             s.operators.dispatch('brush.deleteGroup', { group }, { source: 'part' })
           ),
-          onChoose: f.command((id: string) => s.operators.dispatch('brush.usePreset', { id }, { source: 'part' })),
+          onChoose: f.command((id: string) => {
+            // Over the place the pen works at, the library would take the strokes the brush was chosen for.
+            if (s.workspace.popupAtPen?.() && !s.workspace.popupKept?.()) {
+              f.onDone();
+            }
+
+            return s.operators.dispatch('brush.usePreset', { id }, { source: 'part' });
+          }),
           pinToBoard: s.workspace.placePart
             ? {
                 isPinned: (id: string) => s.workspace.onBoard?.(`preset:${id}`) ?? false,

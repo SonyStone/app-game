@@ -61,6 +61,8 @@ export function createLegoServices(
     placePart?: (kind: string, span?: Span) => void;
     /** Whether the open popup stays beside the drawing; reactive. */
     popupKept?: () => boolean;
+    /** Whether the open popup was called to the pen and lies over the place it works at; reactive. */
+    popupAtPen?: () => boolean;
     /** Keeps the open popup beside the drawing until it is closed. */
     keepPopup?: () => void;
   } = {
@@ -215,6 +217,7 @@ export function createLegoServices(
       onBoard: options.onBoard,
       placePart: options.placePart,
       popupKept: options.popupKept,
+      popupAtPen: options.popupAtPen,
       keepPopup: options.keepPopup
     }
   };

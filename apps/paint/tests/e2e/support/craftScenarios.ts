@@ -163,13 +163,6 @@ export async function runCraftScenarios(
       await press(t, 'Brushes', 'menu', 'brushes');
       await t.click(name, 'tap', page.getByRole('option', { name: new RegExp(`^${name}`) }).first());
       await expect.poll(async () => (await state()).brush.id).toBe(id);
-      if (workspace === 'zen' && (await page.getByRole('listbox').count()) > 0) {
-        // The brushes lie over the very place they were called from.
-        await t.key('Tap beside the brushes');
-        await page.mouse.click(60, 660);
-        await settled();
-      }
-
       await draw(t, line(origin.y - 100 - index * 24));
     }
   });

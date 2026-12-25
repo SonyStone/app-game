@@ -286,6 +286,7 @@ export function LegoStudio(
       onBoard,
       placePart: (kind, span) => boardControls()?.place(kind, span ?? partDefaultSpan(kind)),
       popupKept: () => popup()?.kept === true,
+      popupAtPen: () => popup()?.at !== undefined,
       keepPopup: () => send({ type: 'keepPopup' })
     }
   );

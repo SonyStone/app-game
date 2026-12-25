@@ -130,6 +130,27 @@ test('Space held pans with the main button', async ({ paint }) => {
   expect(await page.evaluate(() => window.__paintDebug!.getState().canUndo)).toBe(false);
 });
 
+test('a brush chosen at the pen makes way for the stroke, unless the library is kept', async ({ paint }) => {
+  await paint.goto();
+  const { page } = paint;
+  const brushes = page.getByRole('listbox');
+  const choose = async (name: string) => {
+    await page.mouse.click(at.x, at.y, { button: 'right' });
+    await page.locator('[data-pen-menu] [data-part="pen-brushes"]').getByRole('button').click();
+    await brushes.getByRole('option', { name: new RegExp(`^${name}`) }).click();
+  };
+
+  await choose('Hard ink');
+  await expect(brushes).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => window.__paintDebug!.getState().brush.id)).toBe('builtin:hard-ink');
+
+  await page.mouse.click(at.x, at.y, { button: 'right' });
+  await page.locator('[data-pen-menu] [data-part="pen-brushes"]').getByRole('button').click();
+  await page.getByRole('button', { name: 'Keep open', exact: true }).click();
+  await brushes.getByRole('option', { name: /^Pencil/ }).click();
+  await expect(brushes).toBeVisible();
+});
+
 test('Escape puts the menu away while the pen rests on a value whose name shows', async ({ paint }) => {
   await paint.goto();
   const { page } = paint;
