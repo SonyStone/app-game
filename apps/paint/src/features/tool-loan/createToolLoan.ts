@@ -93,10 +93,34 @@ export function createToolLoan(options: {
           }
         },
         lose() {
-          returning = true;
-          if (contact === undefined) {
-            lapse = setTimeout(drew ? giveBack : end, lostFor);
+          const over = () => (drew ? giveBack() : end());
+          const wait = (time: number) => {
+            clearTimeout(lapse);
+            lapse = setTimeout(over, time);
+          };
+          wait(arrivesWithin);
+          for (const type of ['pointermove', 'pointerdown'] as const) {
+            window.addEventListener(
+              type,
+              (event) => {
+                if (event.pointerType !== 'touch') {
+                  clearTimeout(lapse);
+                }
+              },
+              { capture: true, signal }
+            );
           }
+
+          // A pen going out of its range, or off a screen that senses none, leaves for no other element.
+          window.addEventListener(
+            'pointerout',
+            (event) => {
+              if (event.pointerType !== 'touch' && !event.relatedTarget) {
+                wait(awayFor);
+              }
+            },
+            { capture: true, signal }
+          );
         },
         keep: end
       };
@@ -142,12 +166,15 @@ export type ToolLoan = {
   giveBack: (always?: boolean) => void;
   /**
    * The system took the control's touch away, as Android does where a pen comes near: nothing will tell when the finger
-   * lifts, so the next stroke is the last with the borrowed tool, if it comes soon.
+   * lifts. The loan then lasts for as long as the pen stays near, through all its strokes, and ends once it is gone.
    */
   lose: () => void;
   /** Ends the loan and leaves the borrowed tool in use. */
   keep: () => void;
 };
 
-/** Milliseconds a stroke may still start in after the control's touch was taken away. */
-const lostFor = 2000;
+/** Milliseconds a pen that made the system take the control's touch away has to show itself to the page. */
+const arrivesWithin = 2000;
+
+/** Milliseconds a pen is out of range before it counts as gone: longer than the lift between two strokes. */
+const awayFor = 500;

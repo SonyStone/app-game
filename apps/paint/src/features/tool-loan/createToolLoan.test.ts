@@ -57,24 +57,34 @@ it('waits for the stroke still drawn when its control is let go', () => {
   expect(state.tool()).toBe('brush');
 });
 
-it('ends with the next stroke where the control was taken away, or with none that comes soon', () => {
+it('lasts while the pen stays near where the control was taken away, through several strokes', () => {
   const { loans, state, stage } = setup();
   loans.borrow()!.lose();
   state.setTool('eraser');
-  vi.advanceTimersByTime(500);
-  contact(stage, 'pointerdown');
-  vi.advanceTimersByTime(5000);
-  expect(state.tool()).toBe('eraser');
-  contact(stage, 'pointerup');
-  vi.runAllTimers();
+  for (let stroke = 0; stroke < 3; stroke++) {
+    contact(stage, 'pointermove');
+    vi.advanceTimersByTime(5000);
+    contact(stage, 'pointerdown');
+    contact(stage, 'pointerup');
+    // Where the screen senses no hover, every lift is a leave.
+    contact(stage, 'pointerout');
+    vi.advanceTimersByTime(300);
+    expect(state.tool()).toBe('eraser');
+  }
+
+  vi.advanceTimersByTime(300);
   flush();
   expect(state.tool()).toBe('brush');
+});
 
+it('keeps the tool where the control was taken away and nothing was drawn', () => {
+  const { loans, state, stage } = setup();
   loans.borrow()!.lose();
   state.setTool('eraser');
   vi.advanceTimersByTime(3000);
   contact(stage, 'pointerdown');
   contact(stage, 'pointerup');
+  contact(stage, 'pointerout');
   vi.runAllTimers();
   flush();
   expect(state.tool()).toBe('eraser');
