@@ -246,8 +246,8 @@ const dropDown = { column: -5, row: 2 };
 /**
  * Procreate's layout: a slim bar across the top, at its left the menu, the file commands, the selection and transform tools, undo and
  * redo and Zen mode, at its right the brush library, the eraser, the layers button and the color swatch, as Procreate orders them;
- * and on the left edge the size slider over the opacity slider, as Procreate's sidebar. Nothing else lies on the
- * canvas: the layers button opens the layers in their wide tree look, and the swatch the pickers, each dropping down
+ * and on the left edge the size slider over the opacity slider, as Procreate's sidebar, with the clear color between
+ * them, where Procreate has the button the free hand holds while the pen draws. Nothing else lies on the canvas: the layers button opens the layers in their wide tree look, and the swatch the pickers, each dropping down
  * under the bar with its right edge under the button, as Procreate's popovers do.
  */
 export const procreateBoard: Board = {
@@ -278,7 +278,11 @@ export const procreateBoard: Board = {
     {
       id: 'pc-sliders',
       at: { x: 0, y: 0.22 },
-      parts: [part('pc-size', 'value:size', 0, 0, 1, 6), part('pc-opacity', 'value:opacity', 0, 6, 1, 6)]
+      parts: [
+        part('pc-size', 'value:size', 0, 0, 1, 6),
+        part('pc-clear', 'color:clear', 0, 6),
+        part('pc-opacity', 'value:opacity', 0, 7, 1, 6)
+      ]
     },
     ownedPanel('pc-layers', layersPanelParts, dropDown),
     ownedPanel('pc-color', swatchPanelParts, dropDown)

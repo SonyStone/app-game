@@ -188,7 +188,7 @@ export function ClearPart(props: { on: boolean; disabled: boolean; toggle: () =>
       class={[styles.clearSwatch, styles.clearColor]}
       aria-label="Clear color"
       aria-pressed={props.on ? 'true' : 'false'}
-      title={props.disabled ? 'This brush cannot erase' : 'Clear color: erase with the current brush · C'}
+      title={props.disabled ? 'This brush cannot erase' : 'Clear color: erase with the current brush, or hold it while you draw · C'}
       disabled={props.disabled}
       onClick={props.toggle}
     />
