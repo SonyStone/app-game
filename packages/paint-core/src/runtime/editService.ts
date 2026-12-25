@@ -8,14 +8,15 @@ import type { Layer, TileChange } from '../document';
 import { canonicalJson } from '../documentFeatures';
 import { coverageReader } from '../layerMask';
 import { appliedMaskTiles, mergeDownTiles, mergeStyledTiles } from '../layerMerge';
-import { blendsWithClipped, siblingBelow } from '../layerTree';
+import { orderEffects, type LayerEffect } from '../layerEffects';
+import { blendsWithClipped, shownLayers as shownNodes, siblingBelow } from '../layerTree';
 import type { OperationSettlement } from '../operations/documentOperations';
 import { commandModalOperation, modalEditPolicy, type EditInterrupt } from '../operations/modalPolicy';
 import { unpackTile, type TileData } from '../tilePixels';
 import type { Command } from './context';
 import { dirtyDocumentLayers } from './receiptDocument';
 import type { EditTransaction } from './transactions';
-import { finishEffects, type CoverageRuntime } from './effectService';
+import { currentEffectPreview, finishOwnEffects, type CoverageRuntime } from './effectService';
 import { loadTile, stage } from './storageService';
 import { publishCommit } from './drawingState';
 import { changeSelection } from './selectionService';
@@ -285,6 +286,10 @@ function checkLayerAction(runtime: Pick<RuntimeState, 'document'>, action: Comma
       // Older rasters omit these flags when disabled, which is equivalent to an explicit false, and a full Fill.
       if (key === 'fill') {
         return (current ?? 1) === (value ?? 1);
+      }
+
+      if (key === 'effects') {
+        return canonicalJson(current ?? []) === canonicalJson(orderEffects(value as LayerEffect[]));
       }
 
       return key === 'alphaLock' || key === 'clipping' ? (current ?? false) === (value ?? false) : current === value;
@@ -605,10 +610,22 @@ export function previewAdjustment(
   );
 }
 
+/** Shows node `id` with other effects until the document changes; the latest command wins. */
+export function previewEffects(
+  runtime: Pick<RuntimeState, 'document' | 'edit' | 'emit'>,
+  { id, effects }: { id: string; effects?: LayerEffect[] }
+) {
+  const { document, edit, emit } = runtime;
+  const nodes = document.nodes.map((node) => (node.id === id && effects ? { ...node, effects } : node));
+  edit.effectPreview = effects && { nodes, revision: document.layerRevision };
+  emit({ frameDirty: true });
+}
+
 /**
- * The layers as the views show them: the document's, with the colors of an adjustment being dragged, and with the
- * tiles of the edit preview in place of their own, as new maps over the same immutable tiles. Overview pages derived from previewed tiles may stay in the renderer's
- * page cache, which is content-addressed and pruned like any other derived page.
+ * The layers as the views show them: the document's, with the colors of an adjustment or the effects being dragged, or
+ * with the tiles of the edit preview in place of their own, as new maps over the same immutable tiles. Overview pages
+ * derived from previewed tiles may stay in the renderer's page cache, which is content-addressed and pruned like any
+ * other derived page.
  */
 export function shownLayers(runtime: Pick<RuntimeState, 'document' | 'edit'>): Layer[] {
   const { document } = runtime;
@@ -617,6 +634,16 @@ export function shownLayers(runtime: Pick<RuntimeState, 'document' | 'edit'>): L
   if (adjusted?.table && adjusted.revision === document.layerRevision) {
     const { id, table } = adjusted;
     return document.layers.map((layer) => (layer.id === id && layer.adjustment ? { ...layer, adjustment: table } : layer));
+  }
+
+  const styled = edits.previewHidden ? undefined : currentEffectPreview(runtime);
+  if (styled) {
+    const coverage = document.effectCoverage;
+    if (styled.shown?.coverage !== coverage) {
+      styled.shown = { coverage, layers: shownNodes(styled.nodes, coverage) as Layer[] };
+    }
+
+    return styled.shown.layers;
   }
 
   if (!edits.tilePreview || edits.previewHidden) {
@@ -726,7 +753,7 @@ async function mergeDown(
   const stage = (pixels: Uint8Array) => stageLayerTile(runtime, pixels);
   let merged: Awaited<ReturnType<typeof mergeDownTiles<TileData>>>;
   if (upper.effects || below.effects) {
-    await finishEffects(runtime);
+    await finishOwnEffects(runtime);
     merged = await mergeStyledTiles(upper, lower, { clipped, coverage: document.effectCoverage, linear, read, stage });
   } else {
     merged = await mergeDownTiles(upper, lower, { clipped, within, linear, read, stage });

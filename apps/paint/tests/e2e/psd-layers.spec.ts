@@ -69,7 +69,7 @@ test('Curves put on a layer show while they are dragged, undo as one step and sa
     });
   const before = await paint.waitSettled();
   await page.locator('[data-layer-tile]').filter({ hasText: 'Background' }).click({ button: 'right' });
-  await page.getByRole('button', { name: 'Adjust', exact: true }).click();
+  await page.getByRole('button', { name: 'Effects', exact: true }).click();
   await page.getByRole('button', { name: 'Curves', exact: true }).click();
 
   // The popover goes on to the new layer, clipped to the one it adjusts.
@@ -157,6 +157,68 @@ test('a copy stamped while transforming has the effects of the layer it came fro
   expect(nodes[2]!.drawnEffects).toEqual(nodes[1]!.drawnEffects);
   expect(nodes[2]!.drawnEffects).toHaveLength(2);
   expect(share(await layersOf(stamped), await pictureOf(stamped))).toBeLessThan(0.01);
+  await paint.assertNoUnexpectedErrors();
+});
+
+test('effects added in Paint show while they are changed, undo step by step and save as Photoshop effects', async ({
+  paint
+}, testInfo) => {
+  const { page } = paint;
+  await paint.goto('worker');
+  await paint.waitSettled();
+  const size = page.viewportSize()!;
+  await page.mouse.move(size.width * 0.35, size.height * 0.4);
+  await page.mouse.down();
+  await page.mouse.move(size.width * 0.5, size.height * 0.5, { steps: 12 });
+  await page.mouse.move(size.width * 0.55, size.height * 0.35, { steps: 12 });
+  await page.mouse.up();
+  await paint.waitSettled();
+  const pixels = () => page.evaluate(async () => (await window.__paintDebug!.readPresentedPixels()).data);
+  const plain = await pixels();
+
+  await page.locator('[data-layer-tile]').first().click({ button: 'right' });
+  await page.getByRole('button', { name: 'Effects', exact: true }).click();
+  await page.screenshot({ path: testInfo.outputPath('effects-page.png') });
+  await page.getByRole('button', { name: '+ Drop Shadow' }).click();
+  await paint.waitSettled();
+  const added = await pixels();
+  expect(added).not.toBe(plain);
+
+  // The canvas follows the drag, which is one undo step.
+  const slider = page.getByRole('slider', { name: 'Distance' });
+  const box = (await slider.boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.1, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.3, box.y + box.height / 2, { steps: 5 });
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height / 2, { steps: 5 });
+  await expect.poll(pixels).not.toBe(added);
+  await page.screenshot({ path: testInfo.outputPath('shadow-page.png') });
+  await page.mouse.up();
+  await paint.waitSettled();
+
+  await page.getByRole('button', { name: 'Effects', exact: true }).click();
+  await page.getByRole('button', { name: '+ Stroke' }).click();
+  await page.getByRole('button', { name: 'Effects', exact: true }).click();
+  await page.getByRole('button', { name: 'Hide Drop Shadow' }).click();
+  await paint.waitSettled();
+  await page.screenshot({ path: testInfo.outputPath('list.png') });
+
+  const [layer] = (await readPsdLayers(await exportPsd(paint))).nodes;
+  expect(layer!.drawnEffects).toMatchObject([
+    { kind: 'dropShadow', distance: 50, hidden: true },
+    { kind: 'stroke', position: 'outside', size: 4 }
+  ]);
+
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Parts and Options' })).toHaveCount(0);
+  await paint.waitSettled();
+  // Hiding, the stroke, the drag and the shadow.
+  for (let step = 0; step < 4; step++) {
+    await page.keyboard.press('ControlOrMeta+z');
+    await paint.waitSettled();
+  }
+
+  await expect.poll(pixels).toBe(plain);
   await paint.assertNoUnexpectedErrors();
 });
 

@@ -1,5 +1,6 @@
 import { newAdjustmentSettings, type AdjustmentSettings } from '@app-game/paint-core/adjustments';
 import type { LayerAction } from '@app-game/paint-core/document';
+import type { LayerEffect } from '@app-game/paint-core/layerEffects';
 import { editLayerTree, subtreeIds, type LayerPlace } from '@app-game/paint-core/layerTree';
 import type { PaintCommand } from '@app-game/paint-core/protocol';
 import { createMemo, createSignal, getOwner, runWithOwner } from 'solid-js';
@@ -48,6 +49,10 @@ export function createDocumentLayers(options: {
   thumbnails: () => boolean;
   /** Shows an adjustment with other settings meanwhile: the part's guarded preview dispatch. */
   previewAdjustment: (id: string, settings: AdjustmentSettings | undefined) => void;
+  /** Shows a layer or folder with other effects meanwhile, likewise. */
+  previewEffects: (id: string, effects: LayerEffect[] | undefined) => void;
+  /** The brush's color, which new effects take. */
+  brushColor: () => LayerEffect['color'];
   /** The session's property registry, whose `bind(path.layer(id).*)` handles are the layer properties the model edits. */
   layerProperties: Pick<LegoServices['properties'], 'bind'>;
 }): LayersModel {
@@ -258,6 +263,11 @@ export function createDocumentLayers(options: {
       preview: options.previewAdjustment,
       set: (id, settings) => send({ type: 'adjust', id, settings })
     },
+    effects: {
+      preview: options.previewEffects,
+      set: (id, effects) => send({ type: 'update', id, patch: { effects } }),
+      color: options.brushColor
+    },
     groups: {
       blendOnly: true,
       stack,
@@ -396,6 +406,7 @@ function layerNode(layer: DocumentLayer, thumb: (id: string) => string | undefin
     clipping: !!layer.clipping,
     locks: { alpha: !!layer.alphaLock },
     thumb: layer.isAdjustment ? undefined : thumb(layer.id),
+    ...(layer.effects ? { effects: layer.effects } : {}),
     ...(layer.isAdjustment ? { icon: 'sliders' as const, adjustment: { settings: layer.adjustmentSettings } } : {}),
     ...maskNode(layer, thumb)
   };
@@ -418,6 +429,7 @@ function folderNode(
   return {
     id: folder.id,
     name: folder.name,
+    ...(folder.effects ? { effects: folder.effects } : {}),
     type: 'group',
     visible: folder.visible,
     blend: folder.blend,

@@ -1,4 +1,5 @@
 import { adjustmentSettingsSchema } from '../adjustments';
+import { layerEffectSchema } from '../layerEffects';
 import { z } from 'zod';
 import { layerActionSchema, layerOpacitySchema } from './layerAction';
 import type { ModalOperation } from './modalPolicy';
@@ -60,6 +61,12 @@ export const documentOperations = {
     id: 'layer.previewAdjustment', label: 'Preview adjustment',
     description: 'Shows an adjustment layer with other settings until the drawing changes, or its own again without them.',
     modal: 'edit', scope: 'view', params: z.object({ id: z.string().min(1), settings: adjustmentSettingsSchema.optional() })
+  },
+  previewEffects: {
+    id: 'layer.previewEffects', label: 'Preview layer effects',
+    description: 'Shows a layer or folder with other effects until the drawing changes, or its own again without them.',
+    modal: 'edit', scope: 'view',
+    params: z.object({ id: z.string().min(1), effects: z.array(layerEffectSchema).max(100).optional() })
   },
   undo: {
     id: 'history.undo',
@@ -173,6 +180,7 @@ export const documentOperationSchema = z.discriminatedUnion('id', [
   wireOperation(documentOperations.maskOverlay),
   wireOperation(documentOperations.maskPaint),
   wireOperation(documentOperations.previewAdjustment),
+  wireOperation(documentOperations.previewEffects),
   z.object({ id: z.literal(documentOperations.undo.id) }),
   z.object({ id: z.literal(documentOperations.redo.id) }),
   wireOperation(documentOperations.blending),

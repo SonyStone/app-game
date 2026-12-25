@@ -564,6 +564,50 @@ it('covers the effects of a drawing after a change, redraws where they paint, an
   expect(document.layers[0]!.group?.coats).toHaveLength(1);
 });
 
+it('previews effects without changing the drawing, and orders and compares the ones it is given', async () => {
+  const { runtime, renderer, document, events, waitFor } = await start({ debugBridge: true });
+  const id = document.active.id;
+  document.commit([{ layerId: id, key: '0,0', before: undefined, after: new Uint8Array(TILE_BYTES).fill(255) }]);
+  const settled = async (requestId: string) => {
+    runtime.send({ type: 'debug-probe', requestId, probe: { kind: 'settle', persisted: false } });
+    await waitFor(() => events.some((event) => event.type === 'debug-probed' && event.requestId === requestId));
+  };
+  const rows = () => {
+    const shown = renderer.render.mock.lastCall![0] as typeof document.layers;
+    const coat = shown[0]!.group?.coats?.[0];
+    return coat && [...coat.coverage.tiles.keys()].map((key) => Number(key.split(',')[1])).sort();
+  };
+  const stroke = { ...strokeEffect };
+  runtime.send({ type: 'layer', action: { type: 'update', id, patch: { effects: [stroke, shadowEffect] } } });
+  await settled('added');
+  expect(document.active.effects!.map(({ kind }) => kind)).toEqual(['dropShadow', 'stroke']);
+  expect(rows()).toEqual([0, 1]);
+
+  const revision = document.revision;
+  const far = { ...shadowEffect, distance: 300 };
+  const preview = (effects?: LayerEffect[]) =>
+    runtime.send({ type: 'operation', requestId: 'preview', operation: { id: 'layer.previewEffects', params: { id, effects } } });
+  preview([far, stroke]);
+  await settled('previewed');
+  expect(rows()).toEqual([1, 2]);
+  expect(document.revision).toBe(revision);
+
+  preview();
+  await settled('cancelled');
+  expect(rows()).toEqual([0, 1]);
+
+  // The same effects in another order change nothing; one switched off stays and does not show.
+  runtime.send({ type: 'layer', action: { type: 'update', id, patch: { effects: [stroke, shadowEffect] } } });
+  await settled('same');
+  expect(document.revision).toBe(revision);
+  const off = [{ ...shadowEffect, hidden: true as const }, stroke];
+  runtime.send({ type: 'layer', action: { type: 'update', id, patch: { effects: off } } });
+  await settled('off');
+  expect(document.layers[0]!.group!.coats!.map(({ effect }) => effect.kind)).toEqual(['stroke']);
+  document.undo();
+  expect(document.active.effects![0]).not.toHaveProperty('hidden');
+});
+
 it('merges layer effects into the pixels', async () => {
   const { runtime, document, storage, waitFor } = await start();
   const lower = document.active.id;
@@ -1746,6 +1790,10 @@ function receiptPreview() {
  * Starts a runtime with volatile storage and a renderer double, then waits until it is ready. Runtimes sharing
  * `openStorage` share their documents by storage name.
  */
+const strokeEffect: LayerEffect = {
+  kind: 'stroke', blend: 'normal', opacity: 1, color: [9, 9, 9], position: 'outside', size: 2, replaces: true
+};
+
 /** A hard shadow of half black, 20 pixels down. */
 const shadowEffect: LayerEffect = {
   kind: 'dropShadow', blend: 'normal', opacity: 128 / 255, color: [0, 0, 0], angle: 90, globalLight: false, distance: 20,

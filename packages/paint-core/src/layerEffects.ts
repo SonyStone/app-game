@@ -47,15 +47,92 @@ export type EffectCoat = {
   coverage: LayerMask;
 };
 
-/** The coats of `effects`, bottom first, each with its coverage of the same index. */
+/** The coats of the `effects` that are on, bottom first, each with its coverage of the same index. */
 export function effectCoats(effects: readonly LayerEffect[], coverage: readonly LayerMask[]): EffectCoat[] {
-  return effects.map((effect, index) => ({
-    effect,
-    stage: stageOf(effect),
-    replaces: effect.kind === 'stroke' && effect.replaces,
-    showsThrough: effect.kind === 'dropShadow' && !effect.knockedOut,
-    coverage: coverage[index]!
-  }));
+  return effects.flatMap((effect, index) =>
+    effect.hidden
+      ? []
+      : {
+          effect,
+          stage: stageOf(effect),
+          replaces: effect.kind === 'stroke' && effect.replaces,
+          showsThrough: effect.kind === 'dropShadow' && !effect.knockedOut,
+          coverage: coverage[index]!
+        }
+  );
+}
+
+/** `effects` in the order Photoshop paints them, whatever order they were added in; several of a kind keep theirs. */
+export function orderEffects(effects: readonly LayerEffect[]): LayerEffect[] {
+  const rank = (effect: LayerEffect) =>
+    paintOrder.indexOf(effect.kind === 'stroke' ? `stroke-${effect.position}` : effect.kind);
+  return [...effects].sort((a, b) => rank(a) - rank(b));
+}
+
+const paintOrder = [
+  'dropShadow',
+  'outerGlow',
+  'stroke-outside',
+  'colorOverlay',
+  'satin',
+  'innerGlow',
+  'innerShadow',
+  'stroke-inside',
+  'stroke-center'
+];
+
+/** The kinds of effect a painting program offers to add, the most used first. Satin is only kept and edited. */
+export const newEffectKinds = [
+  'dropShadow',
+  'stroke',
+  'outerGlow',
+  'innerShadow',
+  'innerGlow',
+  'colorOverlay'
+] as const satisfies readonly LayerEffect['kind'][];
+
+/**
+ * A new effect of `kind` that shows at once on what `color`, the brush's, painted: shadows are black, an Outer Glow is
+ * of the color, and what lies on or along the paint is of a lighter or darker tone of it.
+ */
+export function newEffect(kind: (typeof newEffectKinds)[number], color: LayerEffect['color']): LayerEffect {
+  const curve = { smoothContour: false, noise: 0, spread: 0 };
+  const shadow = { ...curve, color: [0, 0, 0] as [number, number, number], angle: 120, globalLight: false };
+  const tone = contrastingTone(color);
+  const glow = { ...curve, blend: 'normal' as const, precise: false, range: 50, fromCenter: false };
+  switch (kind) {
+    case 'dropShadow':
+      return { ...shadow, kind, blend: 'multiply', opacity: 0.5, distance: 10, size: 16, knockedOut: true };
+    case 'innerShadow':
+      return { ...shadow, kind, blend: 'multiply', opacity: 0.5, distance: 6, size: 12, knockedOut: true };
+    case 'outerGlow':
+      return { ...glow, kind, color, opacity: 0.8, size: 24 };
+    case 'innerGlow':
+      return { ...glow, kind, color: tone, opacity: 0.8, size: 16 };
+    case 'stroke':
+      return { kind, blend: 'normal', opacity: 1, color: tone, position: 'outside', size: 4, replaces: true };
+    case 'colorOverlay':
+      return { kind, blend: 'normal', opacity: 1, color: tone };
+  }
+}
+
+/** `color` moved more than halfway to white, or to black when it is light. */
+function contrastingTone(color: LayerEffect['color']): LayerEffect['color'] {
+  const [red, green, blue] = color;
+  const end = 0.3 * red + 0.59 * green + 0.11 * blue > 128 ? 0 : 255;
+  const moved = (value: number) => Math.round(value + (end - value) * 0.6);
+  return [moved(red), moved(green), moved(blue)];
+}
+
+/**
+ * `effect`, a stroke, at another `position`, painting there as Photoshop does: every stroke outside and the Normal
+ * ones elsewhere replace what they cover.
+ */
+export function placeStroke(
+  effect: Extract<LayerEffect, { kind: 'stroke' }>,
+  position: (typeof effect)['position']
+): LayerEffect {
+  return { ...effect, position, replaces: position === 'outside' || effect.blend === 'normal' };
 }
 
 /** The stage of a coat of `effect`; see {@link EffectCoat}. */
@@ -85,7 +162,8 @@ const contour = z
 const common = {
   blend: z.enum(blendModes),
   opacity: z.number().min(0).max(1),
-  color: z.tuple([byte, byte, byte])
+  color: z.tuple([byte, byte, byte]),
+  hidden: z.literal(true).optional()
 };
 const light = { angle: z.number().finite(), distance: z.number().min(0).max(30000), size };
 const curve = { contour, smoothContour: z.boolean() };

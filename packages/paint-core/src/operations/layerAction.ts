@@ -1,6 +1,7 @@
 import { blendModes } from '@app-game/paint-gpu/blendModes';
 import { z } from 'zod';
 import { adjustmentSettingsSchema } from '../adjustments';
+import { layerEffectSchema } from '../layerEffects';
 
 const layerId = z.string().min(1);
 
@@ -62,7 +63,9 @@ export const layerActionSchema = z.union([
       fill: layerOpacitySchema.optional(),
       alphaLock: z.boolean().optional(),
       clipping: z.boolean().optional(),
-      blend: layerBlendSchema.optional()
+      blend: layerBlendSchema.optional(),
+      /** All the layer's effects; an empty list leaves none, in a saved PSD too. */
+      effects: z.array(layerEffectSchema).max(100).optional()
     })
   })
 ]);

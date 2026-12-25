@@ -130,5 +130,5 @@ const contents: Partial<Record<string, string>> = {
   shape: 'A vector shape, as Photoshop last drew it. It stays one in a saved PSD until you paint on it here.',
   fill: 'A fill layer. It stays one in a saved PSD until you paint on it here.',
   adjustment:
-    'Recolors the layers below. Paint on its mask to choose where; its settings can only be edited in Photoshop.'
+    'Recolors the layers below. Paint on its mask to choose where; these settings can only be edited in Photoshop.'
 };

@@ -149,7 +149,8 @@ export function shownLayers(
   /** The effects of `node` to composite, once their coverage is known. */
   const coatsOf = (node: DocumentNode) => {
     const masks = coverage.get(node.id);
-    return node.effects && masks?.length === node.effects.length ? effectCoats(node.effects, masks) : undefined;
+    const coats = node.effects && masks?.length === node.effects.length ? effectCoats(node.effects, masks) : [];
+    return coats.length ? coats : undefined;
   };
   /** The nodes a unit forms around: with the layers clipped to them, where one of those shows, or a layer's effects. */
   const heads = new Set<string>();

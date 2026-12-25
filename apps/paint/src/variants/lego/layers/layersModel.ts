@@ -1,4 +1,5 @@
 import type { AdjustmentKind, AdjustmentSettings } from '@app-game/paint-core/adjustments';
+import type { LayerEffect } from '@app-game/paint-core/layerEffects';
 import type { Accessor } from 'solid-js';
 import type { SketchIconName } from '../../../shared/ui/SketchIcon';
 import { blendModeCatalog } from '../../../features/layers';
@@ -69,6 +70,7 @@ export type LayersModel = {
   groups?: LayerGroups;
   masks?: LayerMasks;
   adjustments?: LayerAdjustments;
+  effects?: LayerEffects;
 };
 
 /**
@@ -119,6 +121,16 @@ type LayerAdjustments = {
   preview: (id: string, settings: AdjustmentSettings | undefined) => void;
   /** Gives adjustment `id` its settings as one change. */
   set: (id: string, settings: AdjustmentSettings) => void;
+};
+
+/** The effects of layers and folders, such as shadows and outlines, which follow their shape. */
+type LayerEffects = {
+  /** Shows `id` with other effects until the drawing changes, or its own again without them. */
+  preview: (id: string, effects: LayerEffect[] | undefined) => void;
+  /** Gives `id` its effects as one change. */
+  set: (id: string, effects: LayerEffect[]) => void;
+  /** The color new effects take: the brush's. */
+  color: () => LayerEffect['color'];
 };
 
 /** Layer masks and painting on them, with the red overlay that shows a mask on the canvas. */
@@ -172,6 +184,8 @@ export type LayerNode = {
   /** The layer is an adjustment, without pixels; `settings` when they can be edited. */
   adjustment?: { settings?: AdjustmentSettings };
   mask?: LayerMask;
+  /** The effects it has, bottom first, those switched off included. */
+  effects?: readonly LayerEffect[];
   children?: readonly LayerNode[];
 };
 

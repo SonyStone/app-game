@@ -26,7 +26,7 @@ import {
   type EffectCoverage,
   type ShownLayer
 } from './layerTree';
-import type { LayerEffect } from './layerEffects';
+import { orderEffects, type LayerEffect } from './layerEffects';
 import { packTile, type TileData } from './tilePixels';
 import { canonicalJson, snapshotFeatures } from './documentFeatures';
 export type { BlendMode } from '@app-game/paint-gpu/blendModes';
@@ -631,7 +631,10 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID(), 
           const current = node(action.id);
           if (!current) return;
           checkPatch(current, action.patch);
-          next = nodes.map((node) => (node.id === action.id ? ({ ...node, ...action.patch } as DocumentNode) : node));
+          const patch = action.patch.effects
+            ? { ...action.patch, effects: orderEffects(action.patch.effects) }
+            : action.patch;
+          next = nodes.map((node) => (node.id === action.id ? ({ ...node, ...patch } as DocumentNode) : node));
           break;
         }
         case 'merge-down':
@@ -1369,6 +1372,10 @@ function checkPatch(node: DocumentNode, patch: Extract<LayerAction, { type: 'upd
   if (node.kind !== 'group') {
     if (patch.blend === 'pass-through') {
       throw new Error('Only a folder can be Pass Through.');
+    }
+
+    if (patch.effects?.length && node.adjustment) {
+      throw new Error('An adjustment has no pixels for effects to follow.');
     }
 
     return;

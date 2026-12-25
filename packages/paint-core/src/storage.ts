@@ -73,7 +73,7 @@ export function snapshotDocument(
       (node) =>
         (node.fill ?? 1) < 1 ||
         node.alphaFills ||
-        node.effects ||
+        node.effects?.length ||
         node.psd ||
         (node.kind !== 'group' && node.adjustment) ||
         (node.blend !== 'pass-through' && !isBasicBlend(blendModes.indexOf(node.blend)))

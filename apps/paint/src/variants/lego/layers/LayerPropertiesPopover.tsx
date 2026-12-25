@@ -1,16 +1,18 @@
 import { adjustmentNames, type AdjustmentKind } from '@app-game/paint-core/adjustments';
+import { effectNames } from '@app-game/paint-core/layerEffects';
 import { createEventListener } from '@solid-primitives/event-listener';
 import type { JSX } from '@solidjs/web';
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js';
 import { SketchIcon, type SketchIconName } from '../../../shared/ui/SketchIcon';
 import { besideRect } from '../board';
 import { AdjustmentPage, resetSettings } from './AdjustmentPage';
+import { EffectList, EffectSettings } from './EffectPages';
 import type { LayersStripExtension } from './layersExtension';
 import { blendModeGroups, blendModeInfo, type LayerField, type LayerNode, type LayersModel } from './layersModel';
 import styles from './LayersStrip.module.css';
 import { LegoSlider } from './LegoSlider';
 
-/** The popover's own pages, `main`, `blending`, `mask`, `adjust` and `adjustment`, or the ID of a page the host plugs in. */
+/** The popover's own pages, `main`, `blending`, `mask`, `effects`, `effect` and `adjustment`, or the ID of a page the host plugs in. */
 type PopoverPage = string;
 
 /**
@@ -39,6 +41,8 @@ export function LayerPropertiesPopover(props: {
   /** Whether the Blending page lists every mode rather than the common ones and the layer's own. */
   const [everyMode, setEveryMode] = createSignal(false);
   const [editingName, setEditingName] = createSignal(false);
+  /** The effect that the `effect` page shows, by its place in the layer's effects. */
+  const [openEffect, setOpenEffect] = createSignal(0);
   const [element, setElement] = createSignal<HTMLDivElement>();
   const [place, setPlace] = createSignal<{ x: number; y: number }>({ x: 16, y: 16 });
 
@@ -138,7 +142,7 @@ export function LayerPropertiesPopover(props: {
       nameDraft = false;
       setEditingName(false);
     } else if (page() !== 'main') {
-      setPage('main');
+      setPage(page() === 'effect' ? 'effects' : 'main');
     } else {
       props.onClose();
     }
@@ -393,10 +397,10 @@ export function LayerPropertiesPopover(props: {
                 </button>
               )}
             </Show>
-            <Show when={model().adjustments && !layer().adjustment}>
-              <button type="button" class={styles.actionTile} disabled={busy()} onClick={() => setPage('adjust')}>
+            <Show when={(model().adjustments || model().effects) && !layer().adjustment}>
+              <button type="button" class={styles.actionTile} disabled={busy()} onClick={() => setPage('effects')}>
                 <SketchIcon name="sliders" size={16} />
-                <span>Adjust</span>
+                <span>Effects</span>
               </button>
             </Show>
             {props.extension?.actions?.(layer, props.onClose)}
@@ -515,35 +519,98 @@ export function LayerPropertiesPopover(props: {
         </div>
       </Show>
 
-      {/* SUBPAGE: ADJUST (the adjustments that can be put on this layer) */}
-      <Show when={page() === 'adjust' ? model().adjustments : undefined}>
-        {(adjustments) => (
-          <div class={styles.popGrid}>
-            <div class={styles.subHeader}>
-              <button type="button" class={styles.popBack} onClick={() => setPage('main')}>
-                ‹ Back
-              </button>
-              <h3 class={styles.popTitle}>Adjust {layer().name}</h3>
-            </div>
-            <div class={styles.lightToggleGrid}>
-              <For each={adjustmentKinds}>
-                {(kind) => (
-                  <button
-                    type="button"
-                    class={styles.lightToggleTile}
-                    disabled={busy()}
-                    onClick={() => {
-                      props.onFollowActive();
-                      adjustments().add(layer().id, kind);
-                    }}
-                  >
-                    {adjustmentNames[kind]}
-                  </button>
-                )}
-              </For>
-            </div>
+      {/* SUBPAGE: EFFECTS (those of this layer, and the effects and adjustments that can be put on it) */}
+      <Show when={page() === 'effects'}>
+        <div class={styles.popGrid}>
+          <div class={styles.subHeader}>
+            <button type="button" class={styles.popBack} onClick={() => setPage('main')}>
+              ‹ Back
+            </button>
+            <h3 class={styles.popTitle}>Effects</h3>
           </div>
-        )}
+          <Show when={model().effects}>
+            {(effects) => (
+              <EffectList
+                effects={layer().effects ?? []}
+                color={effects().color()}
+                disabled={busy()}
+                onChange={(next) => effects().set(layer().id, next)}
+                onOpen={(index) => {
+                  setOpenEffect(index);
+                  setPage('effect');
+                }}
+              />
+            )}
+          </Show>
+          <Show when={model().adjustments}>
+            {(adjustments) => (
+              <>
+                <p class={styles.sectionLabel}>Recolor</p>
+                <div class={styles.lightToggleGrid} role="group" aria-label="Add adjustment">
+                  <For each={adjustmentKinds}>
+                    {(kind) => (
+                      <button
+                        type="button"
+                        class={styles.lightToggleTile}
+                        disabled={busy()}
+                        onClick={() => {
+                          props.onFollowActive();
+                          adjustments().add(layer().id, kind);
+                        }}
+                      >
+                        {adjustmentNames[kind]}
+                      </button>
+                    )}
+                  </For>
+                </div>
+              </>
+            )}
+          </Show>
+        </div>
+      </Show>
+
+      {/* SUBPAGE: EFFECT (the settings of one effect) */}
+      <Show when={page() === 'effect' ? model().effects : undefined}>
+        {(effects) => {
+          const list = () => layer().effects ?? [];
+          const name = () => {
+            const effect = list()[openEffect()];
+            return effect && effectNames[effect.kind];
+          };
+          return (
+            <div class={styles.popGrid}>
+              <div class={styles.subHeader}>
+                <button type="button" class={styles.popBack} aria-label="Effects" onClick={() => setPage('effects')}>
+                  ‹
+                </button>
+                <h3 class={styles.popTitle}>{name() ?? 'Effect'}</h3>
+                <button
+                  type="button"
+                  class={styles.popBack}
+                  aria-label={`Delete ${name() ?? 'effect'}`}
+                  onClick={() => {
+                    const removed = openEffect();
+                    setPage('effects');
+                    effects().set(
+                      layer().id,
+                      list().filter((_, index) => index !== removed)
+                    );
+                  }}
+                >
+                  <SketchIcon name="trash" size={14} />
+                </button>
+              </div>
+              <EffectSettings
+                effects={list()}
+                index={openEffect()}
+                color={effects().color()}
+                onPreview={(next) => effects().preview(layer().id, next)}
+                onChange={(next) => effects().set(layer().id, next)}
+                onMove={setOpenEffect}
+              />
+            </div>
+          );
+        }}
       </Show>
 
       {/* SUBPAGE: ADJUSTMENT (the settings of an adjustment layer) */}

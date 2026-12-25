@@ -67,6 +67,56 @@ it('names the effects a layer shows apart from those it only keeps', () => {
   expect([...page.querySelectorAll('li')].map((item) => item.textContent)).toEqual(['Bevel & Emboss']);
 });
 
+it('adds effects to a layer, changes them, switches them off and deletes them', () => {
+  const { popover, action, previewEffects, drawing } = mount([raster('Paint', {})]);
+  const element = popover('Paint');
+  const click = (label: string) => {
+    const button = [...element.querySelectorAll<HTMLButtonElement>('button')].find(
+      (candidate) => candidate.getAttribute('aria-label') === label || candidate.textContent === label
+    );
+    button!.click();
+    flush();
+  };
+  const effects = () => drawing.state().nodes[0]!.effects!;
+  click('Effects');
+  click('+ Stroke');
+  expect(effects()).toMatchObject([{ kind: 'stroke', size: 4 }]);
+  click('Use the brush color');
+  expect(effects()).toMatchObject([{ color: [10, 20, 30] }]);
+
+  // The popover goes on to the new effect; a drag previews and commits once.
+  const size = element.querySelector<HTMLElement>('[role="slider"][aria-label="Size"]')!;
+  size.getBoundingClientRect = () => ({ left: 0, top: 0, width: 98, height: 20 }) as DOMRect;
+  const calls = action.mock.calls.length;
+  press(size, 'pointerdown', 0);
+  press(window, 'pointermove', 20);
+  expect(previewEffects).toHaveBeenLastCalledWith('Paint', [expect.objectContaining({ size: 11 })]);
+  press(window, 'pointerup', 20);
+  flush();
+  expect(action).toHaveBeenCalledTimes(calls + 1);
+  expect(effects()).toMatchObject([{ size: 11 }]);
+
+  click('‹');
+  click('+ Drop Shadow');
+  click('‹');
+  // The shadow is under the stroke, wherever it was added.
+  expect(effects().map(({ kind }) => kind)).toEqual(['dropShadow', 'stroke']);
+  expect(element.querySelector('[aria-label="Add effect"]')!.textContent).not.toContain('Stroke');
+  click('Hide Stroke');
+  expect(effects()[1]).toMatchObject({ kind: 'stroke', hidden: true, size: 11 });
+  click('Show Stroke');
+  expect(effects()[1]).not.toHaveProperty('hidden');
+
+  click('Open Stroke');
+  click('Center');
+  expect(effects()[1]).toMatchObject({ position: 'center', replaces: true });
+  click('Delete Stroke');
+  expect(effects().map(({ kind }) => kind)).toEqual(['dropShadow']);
+  click('Open Drop Shadow');
+  click('Delete Drop Shadow');
+  expect(effects()).toEqual([]);
+});
+
 it('offers Fill only where it differs from Opacity', () => {
   const { popover, action } = mount([
     raster('Paint', {}),
@@ -157,7 +207,7 @@ it('adds an adjustment to a layer from its properties, clipped to it', () => {
   const { popover, action } = mount([raster('Paint', {}), raster('Top', {})]);
   action.mockImplementation(() => undefined);
   const element = popover('Paint');
-  [...element.querySelectorAll('button')].find((button) => button.textContent === 'Adjust')!.click();
+  [...element.querySelectorAll('button')].find((button) => button.textContent === 'Effects')!.click();
   flush();
   [...element.querySelectorAll('button')].find((button) => button.textContent === 'Curves')!.click();
   expect(action).toHaveBeenLastCalledWith({
@@ -188,6 +238,7 @@ function mount(nodes: DocumentNode[]) {
     setState(drawing.state());
   });
   const preview = vi.fn();
+  const previewEffects = vi.fn();
   const host = document.createElement('div');
   document.body.append(host);
   dispose = render(() => {
@@ -203,6 +254,8 @@ function mount(nodes: DocumentNode[]) {
       send: action,
       view: () => undefined,
       previewAdjustment: preview,
+      previewEffects,
+      brushColor: () => [10, 20, 30],
       thumbnails: () => false,
       layerProperties: {
         bind: ((address: { layerId: string; field: keyof ReturnType<typeof properties.layer> }) =>
@@ -219,6 +272,7 @@ function mount(nodes: DocumentNode[]) {
   return {
     action,
     preview,
+    previewEffects,
     drawing,
     refresh: () => setState(drawing.state()),
     badge: (name: string) => tile(name).querySelector('[class*="originBadge"]')?.textContent,

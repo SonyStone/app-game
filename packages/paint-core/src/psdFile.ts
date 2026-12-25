@@ -216,7 +216,7 @@ function folderRecord(folder: LayerGroup, end: boolean): PsdLayer {
 
 /** Whether a flat document says all there is about `node`. */
 function isOrdinary(node: DocumentNode) {
-  return node.kind !== 'group' && !node.mask && !node.adjustment && !node.alphaFills && !node.clipsApart && !node.effects && !node.psd;
+  return node.kind !== 'group' && !node.mask && !node.adjustment && !node.alphaFills && !node.clipsApart && !node.effects?.length && !node.psd;
 }
 
 /** What `node`'s record has beyond the flat document's: its folder, mask and further blending, relative to `canvas`. */

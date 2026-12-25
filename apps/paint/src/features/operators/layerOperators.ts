@@ -280,6 +280,10 @@ export function createLayerOperators(): readonly AnyOperator<LayerOperatorContex
       run: (s, params, requestId) => s.operate({ id: documentOperations.previewAdjustment.id, params }, requestId)
     }),
     documentOperator({
+      ...documentOperations.previewEffects,
+      run: (s, params, requestId) => s.operate({ id: documentOperations.previewEffects.id, params }, requestId)
+    }),
+    documentOperator({
       ...documentOperations.blending,
       run: (s, params, requestId) => s.operate({ id: documentOperations.blending.id, params }, requestId)
     }),

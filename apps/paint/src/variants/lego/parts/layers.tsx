@@ -1,4 +1,5 @@
 import { createMemo, merge, onSettled, Show } from 'solid-js';
+import { hexToRgb } from '../../../features/color';
 import {
   blendModeLabel,
   BlendModePicker,
@@ -418,6 +419,7 @@ function WantThumbnails(props: { want: LegoServices['document']['wantThumbnails'
  * Edit mode never send them, and thumbnails are read only outside previews.
  */
 export function documentLayersModel(services: LegoServices, frame: PartBinding) {
+  const color = services.properties.bind(path.color.value);
   return createDocumentLayers({
     layers: services.document,
     layerProperties: services.properties,
@@ -430,6 +432,13 @@ export function documentLayersModel(services: LegoServices, frame: PartBinding) 
     previewAdjustment: frame.command((id, settings) =>
       services.operators.dispatch('layer.previewAdjustment', { id, settings }, { source: 'part' })
     ),
+    previewEffects: frame.command((id, effects) =>
+      services.operators.dispatch('layer.previewEffects', { id, effects }, { source: 'part' })
+    ),
+    brushColor: () => {
+      const { r, g, b } = hexToRgb(color.read());
+      return [r, g, b];
+    },
     thumbnails: () => frame.mode !== 'preview'
   });
 }

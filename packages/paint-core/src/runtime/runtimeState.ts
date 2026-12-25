@@ -5,8 +5,9 @@ import type { Sample } from '../brush';
 import { defaultCamera, type Camera } from '../camera';
 import type { BrushSession, CanvasTargetValue, DocumentObserver, PaintDocument, PaintModules, PaintRenderer, PaintStorage } from '../composition/contracts';
 import type { PreviewTile } from '../composition/documentEdit';
-import type { Layer } from '../document';
+import type { DocumentNode, Layer } from '../document';
 import type { createEffectCoverage } from '../effectCoverage';
+import type { EffectCoverage } from '../layerTree';
 import type { FloatingPixels } from '../gpu/floatingPixels';
 import type { DocumentRect } from '../layersInView';
 import type { StateEvent } from '../protocol';
@@ -129,6 +130,12 @@ export type EditState = {
   previewHidden: boolean;
   /** Settings of an adjustment being dragged; see `previewAdjustment`. `table` follows once it is made. */
   adjustmentPreview?: { id: string; revision: number; table?: ColorTable };
+  /** The drawing with effects being dragged; see `previewEffects`. `shown` is how its layers composite. */
+  effectPreview?: {
+    nodes: readonly DocumentNode[];
+    revision: number;
+    shown?: { coverage: EffectCoverage; layers: Layer[] };
+  };
   shown?: { layers: Layer[]; revision: number; preview: EditState['tilePreview']; result: Layer[] };
 };
 
@@ -168,14 +175,19 @@ export type SaveState = {
   folderPoll?: FolderPoll;
 };
 
+/** The drawing at a layer revision, or with effects being dragged. */
+export type CoverageTarget = { revision: number; preview?: EditState['effectPreview'] };
+
 /**
  * Where layer effects paint, derived from the drawing between strokes; see `scheduleEffects`.
  * Written by the effect service.
  */
 export type EffectState = {
   coverage?: ReturnType<typeof createEffectCoverage>;
-  /** The layer revision the coverage is of. */
-  revision: number;
+  /** What the coverage is of, once it is done. */
+  covered?: CoverageTarget;
+  /** What it is being made of; `shows` once it is done in view. */
+  target?: CoverageTarget & { shows?: boolean };
   /** An update waits in the queue or runs. */
   queued: boolean;
   /** Settles once the update under way, if any, stops. */
@@ -231,7 +243,7 @@ export function createRuntimeTables(generation: number, document: PaintDocument,
       memoryStorage: false, stopped: false, leaseLost: false, importing: false,
       saved: true, saveVersion: 0, savedVersion: 0, pendingSaves: 0
     } satisfies SaveState,
-    effects: { revision: -1, queued: false, work: Promise.resolve() } satisfies EffectState,
+    effects: { queued: false, work: Promise.resolve() } satisfies EffectState,
     live: { liveVersions: new Map<string, TileData>() },
     observers: new Map<string, ReturnType<DocumentObserver['open']>>()
   };

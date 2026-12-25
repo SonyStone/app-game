@@ -24,35 +24,55 @@ export function createEffectCoverage(
   return {
     /**
      * Brings the coverage up to date with `nodes`, the drawing's layer tree, which blends in linear light with
-     * `linear`. Stops after the work under way once `pause` returns true; call again to go on. The masks of `coverage`
-     * change in place. Returns the tiles that changed, whether all is done, and `coverage`, a new map only when a mask
-     * was added or removed.
+     * `linear`. The tiles `first` names, such as those in view, are made before the others, and those of one node change
+     * together. Stops after the work under way once `pause` returns true; call again to go on. The masks of `coverage`
+     * change in place. Returns the tiles that changed; whether the `first` ones are done, and whether all are; and
+     * `coverage`, a new map only when a mask was added or removed.
      */
-    async update(nodes: readonly DocumentNode[], linear: boolean, pause: () => boolean = () => false) {
+    async update(
+      nodes: readonly DocumentNode[],
+      linear: boolean,
+      { pause = () => false, first = () => true }: { pause?: () => boolean; first?: (key: string) => boolean } = {}
+    ) {
       const changes: TileChange[] = [];
       let replaced = retain(nodes);
-      for (const node of nodes) {
-        if (!hasEffects(node)) {
-          continue;
-        }
+      const result = (firstDone: boolean, done: boolean) => ({
+        changes,
+        firstDone,
+        done,
+        coverage: replaced ? publish() : coverage
+      });
+      for (const pass of ['first', 'rest'] as const) {
+        for (const node of nodes) {
+          if (!hasEffects(node)) {
+            continue;
+          }
 
-        painter ??= await loadPainter();
-        const kinds = node.effects.map(({ kind }) => kind).join();
-        let state = styled.get(node.id);
-        if (state?.kinds !== kinds) {
-          state = newStyledNode(node, kinds);
-          styled.set(node.id, state);
-          replaced = true;
-        }
+          painter ??= await loadPainter();
+          const kinds = node.effects.map(({ kind }) => kind).join();
+          let state = styled.get(node.id);
+          if (state?.kinds !== kinds) {
+            state = newStyledNode(node, kinds);
+            styled.set(node.id, state);
+            replaced = true;
+          }
 
-        const shape = node.kind === 'group' ? folderShape(node, nodes, linear) : layerShape(node);
-        findStale(node.effects, state, shape, painter);
-        if (!(await refresh(node.effects, state, shape, painter, changes, pause))) {
-          return { changes, done: false, coverage: replaced ? publish() : coverage };
+          // The effects of what is inside a folder change its shape, so it is looked at again in each pass.
+          const shape = node.kind === 'group' ? folderShape(node, nodes, linear) : layerShape(node);
+          findStale(node.effects, state, shape, painter);
+          const wanted = pass === 'first' ? first : () => true;
+          const paused = await refresh(node.effects, state, shape, painter, wanted, pause);
+          if (!paused || pass === 'rest') {
+            publishTiles(state, changes);
+          }
+
+          if (paused) {
+            return result(pass === 'rest', false);
+          }
         }
       }
 
-      return { changes, done: true, coverage: replaced ? publish() : coverage };
+      return result(true, true);
     },
 
     /** The coverage as the last update left it. */
@@ -175,15 +195,15 @@ function findStale(effects: readonly LayerEffect[], state: StyledNode, shape: Sh
       state.flat[index]!.clear();
     }
 
-    if (effect.kind === 'colorOverlay') {
-      // It covers the whole canvas, and shows where the layer does.
+    // A Color Overlay covers the whole canvas and shows where the layer does; an effect that is off waits.
+    if (effect.kind === 'colorOverlay' || effect.hidden) {
       continue;
     }
 
     const stale = state.stale[index]!;
     // Coverage that reached farther before goes too.
     if (own !== changed) {
-      for (const key of state.masks[index]!.tiles.keys()) {
+      for (const key of [...state.masks[index]!.tiles.keys(), ...state.fresh[index]!.keys()]) {
         stale.add(key);
       }
     }
@@ -201,15 +221,15 @@ function findStale(effects: readonly LayerEffect[], state: StyledNode, shape: Sh
 }
 
 /**
- * Makes the stale tiles of `state` again, a block of neighbours at a time, and adds what changed to `changes`. Returns
- * false when `pause` stopped it before the end.
+ * Makes the stale tiles of `state` that are `wanted` again, a block of neighbours at a time, and keeps them in
+ * `state.fresh`. Returns true when `pause` stopped it, after at least one block, before the last of them.
  */
 async function refresh(
   effects: readonly LayerEffect[],
   state: StyledNode,
   shape: Shape,
   painter: PsdEffectPainter,
-  changes: TileChange[],
+  wanted: (key: string) => boolean,
   pause: () => boolean
 ) {
   const { alphas } = state;
@@ -228,41 +248,54 @@ async function refresh(
 
     return alpha;
   };
-  for (const [index, effect] of effects.entries()) {
-    const stale = state.stale[index]!;
-    const mask = state.masks[index]!;
-    for (const keys of blocks(stale, isSlow(effect) ? 1 : BLOCK_SIDE)) {
-      const inside = stageOf(effect) === 'inside';
-      const wanted = inside ? keys.filter((key) => state.tiles.has(key)) : keys;
-      const covered = wanted.length
-        ? await coverBlock(effect, wanted, alphaOf, painter, state.flat[index]!)
-        : new Map<string, Uint8Array>();
-      for (const key of keys) {
-        const before = mask.tiles.get(key);
-        const after = covered.get(key);
-        if (after) {
-          mask.tiles.set(key, after);
-        } else {
-          mask.tiles.delete(key);
-        }
+  const work = effects.flatMap((effect, index) =>
+    blocks([...state.stale[index]!].filter(wanted), isSlow(effect) ? 1 : BLOCK_SIDE).map((keys) => ({
+      effect,
+      index,
+      keys
+    }))
+  );
+  for (const [done, { effect, index, keys }] of work.entries()) {
+    const shown = stageOf(effect) === 'inside' ? keys.filter((key) => state.tiles.has(key)) : keys;
+    const covered = shown.length
+      ? await coverBlock(effect, shown, alphaOf, painter, state.flat[index]!)
+      : new Map<string, Uint8Array>();
+    for (const key of keys) {
+      state.fresh[index]!.set(key, covered.get(key));
+      state.stale[index]!.delete(key);
+    }
 
-        stale.delete(key);
-        if (before || after) {
-          changes.push({ layerId: mask.id, key, before, after });
-        }
-      }
-
-      if (pause()) {
-        return !state.stale.some(({ size }) => size > 0);
-      }
+    if (done < work.length - 1 && pause()) {
+      return true;
     }
   }
 
-  if (!shape.composited) {
+  if (!shape.composited && state.stale.every(({ size }) => size === 0)) {
     alphas.clear();
   }
 
-  return true;
+  return false;
+}
+
+/** Puts the tiles made since the last time into the masks and adds those that differ to `changes`. */
+function publishTiles(state: StyledNode, changes: TileChange[]) {
+  for (const [index, fresh] of state.fresh.entries()) {
+    const mask = state.masks[index]!;
+    for (const [key, after] of fresh) {
+      const before = mask.tiles.get(key);
+      if (after) {
+        mask.tiles.set(key, after);
+      } else {
+        mask.tiles.delete(key);
+      }
+
+      if (before || after) {
+        changes.push({ layerId: mask.id, key, before, after });
+      }
+    }
+
+    fresh.clear();
+  }
 }
 
 /**
@@ -415,6 +448,7 @@ function newStyledNode(node: Styled, kinds: string): StyledNode {
     })),
     geometry: [],
     stale: node.effects.map(() => new Set()),
+    fresh: node.effects.map(() => new Map()),
     flat: node.effects.map(() => new Map()),
     alphas: new Map(),
     settings: [],
@@ -431,6 +465,8 @@ type StyledNode = {
   geometry: string[];
   /** The tiles of each mask that are out of date. */
   stale: Set<string>[];
+  /** Tiles made again that the masks do not have yet. */
+  fresh: Map<string, Uint8Array | undefined>[];
   /** The coverage each mask has far inside a shape of one alpha, by that alpha. */
   flat: Map<number, number>[];
   /** Tiles of the shape read so far: while an update is under way, or for good where `Shape.composited` says so. */

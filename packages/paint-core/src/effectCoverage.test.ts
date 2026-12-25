@@ -70,10 +70,10 @@ describe('effect coverage', () => {
 
     const effects = createEffectCoverage(async (data) => data as Uint8Array);
     let rounds = 0;
-    let result = await effects.update([layer], false, () => true);
+    let result = await effects.update([layer], false, { pause: () => true });
     while (!result.done && rounds < 100) {
       rounds++;
-      result = await effects.update([layer], false, () => true);
+      result = await effects.update([layer], false, { pause: () => true });
     }
 
     expect(rounds).toBeGreaterThan(2);
@@ -82,6 +82,23 @@ describe('effect coverage', () => {
     const expected = bytes(whole);
     expect(bytes(result).map(([key]) => key)).toEqual(expected.map(([key]) => key));
     expect(bytes(result).every(([, tile], index) => tile.equals(expected[index]![1]))).toBe(true);
+  });
+
+  it('changes the tiles asked for first together, before the others', async () => {
+    const tiles = Object.fromEntries(Array.from({ length: 6 }, (_, index) => [`${index * 8},0`, filled()]));
+    const layer = styled('a', tiles);
+    const effects = createEffectCoverage(async (data) => data as Uint8Array);
+    const first = (key: string) => Number(key.split(',')[0]) >= 30;
+    const options = { pause: () => true, first };
+    let result = await effects.update([layer], false, options);
+    while (!result.firstDone) {
+      expect(result.changes).toEqual([]);
+      result = await effects.update([layer], false, options);
+    }
+
+    expect(result.done).toBe(false);
+    expect(result.changes.filter(({ key }) => first(key)).length).toBeGreaterThan(4);
+    expect(result.coverage.get('a')![0]!.tiles.has('0,0')).toBe(false);
   });
 
   it('takes the shape through the mask, and a Color Overlay as covering everything', async () => {
