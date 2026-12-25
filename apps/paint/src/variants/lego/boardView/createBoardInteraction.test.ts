@@ -70,7 +70,7 @@ describe('createBoardInteraction', () => {
         } as PointerEvent)
       );
       const highlighted = [...selection()];
-      expect(highlighted).toHaveLength(13);
+      expect(highlighted).toHaveLength(14);
       flush(() => surfaceProps.onPointerUp({ ...start, clientX: 54, clientY: 20, type: 'pointerup' } as PointerEvent));
       expect([...selection()]).toEqual(highlighted);
       expect(b.committed).toHaveLength(0);
@@ -151,7 +151,7 @@ describe('createBoardInteraction', () => {
     // Remove all top-row parts; the bar should stay at its session y instead of jumping mid-edit.
     flush(() =>
       b.interaction.debug!.putAwayParts(
-        new Set(['ps-menu', 'ps-brushes', 'ps-brush-settings', 'ps-size', 'ps-opacity', 'ps-undo', 'ps-redo'])
+        new Set(['ps-menu', 'ps-file', 'ps-brushes', 'ps-brush-settings', 'ps-size', 'ps-opacity', 'ps-undo', 'ps-redo'])
       )
     );
     expect(b.interaction.editBarPos().y).toBe(beforeY);

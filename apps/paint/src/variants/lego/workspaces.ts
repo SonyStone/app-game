@@ -172,7 +172,7 @@ export type WorkspaceControls = Pick<Workspaces, 'list' | 'active' | 'boardOf' |
 
 /**
  * Photoshop's layout at the reference cells: the tools in a column docked to the left edge (move, lasso, the brush,
- * the eraser, the fill, and the local undo where Photoshop has its History Brush); along the top the options strip, starting with the menu and then the brush's own options as
+ * the eraser, the fill, and the local undo where Photoshop has its History Brush); along the top the options strip, starting with the menu and the file commands, then the brush's own options as
  * Photoshop's options bar has them (the brush library, Brush settings, then size and opacity as numbers that a drag
  * scrubs, as Photoshop's fields are) with undo and redo; the view's
  * zoom, rotation, full screen and Zen mode at the bottom left, where Photoshop shows the zoom; and on the right edge, docked, the
@@ -201,12 +201,13 @@ export const photoshopBoard: Board = {
       at: { x: 0, y: 0 },
       parts: [
         part('ps-menu', 'action:options', 0, 0),
-        part('ps-brushes', 'action:brushes', 1, 0),
-        part('ps-brush-settings', 'action:brush-editor', 2, 0),
-        { ...part('ps-size', 'value:size', 3, 0, 3), looks: { '3x1': 'number' } },
-        { ...part('ps-opacity', 'value:opacity', 6, 0, 3), looks: { '3x1': 'number' } },
-        part('ps-undo', 'action:undo', 9, 0),
-        part('ps-redo', 'action:redo', 10, 0)
+        part('ps-file', 'action:file', 1, 0),
+        part('ps-brushes', 'action:brushes', 2, 0),
+        part('ps-brush-settings', 'action:brush-editor', 3, 0),
+        { ...part('ps-size', 'value:size', 4, 0, 3), looks: { '3x1': 'number' } },
+        { ...part('ps-opacity', 'value:opacity', 7, 0, 3), looks: { '3x1': 'number' } },
+        part('ps-undo', 'action:undo', 10, 0),
+        part('ps-redo', 'action:redo', 11, 0)
       ]
     },
     {
