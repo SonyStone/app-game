@@ -12,7 +12,7 @@ Home restores the saved three-quarter view. This demo applies every request inst
 
 ## How to build it
 
-Use `ViewCube` from `@app-game/solid-view-cube` and import its `style.css`. The package supplies the hit geometry, native buttons, pointer capture, separate orbit/compass/roll gestures and optional snapping. No copy of its gesture implementation belongs in this entry.
+Use `ViewCube` from `@app-game/solid-view-cube`. Inside this repository it comes from source with its styles; the built package needs its `style.css` imported too. The package supplies the hit geometry, native buttons, pointer capture, separate orbit/compass/roll gestures and optional snapping. No copy of its gesture implementation belongs in this entry.
 
 Store the full `ViewOrientation`, including both `direction` and `up`. Direction points from the orbit target toward the camera; screen right is `cross(up, direction)`. Feed the displayed frame back through `orientation` and apply `onNavigate` requests synchronously during drags. The demo projects its GPU scene with these same vectors, so roll also works at Top and Bottom. The lit pipeline follows the transform-gizmo example and Grease Pencil camera conventions. Keep the scene's pivot, distance and projection under host control.
 

@@ -1,5 +1,4 @@
 import { ViewCube, type ViewOrientation } from '@app-game/solid-view-cube';
-import '@app-game/solid-view-cube/style.css';
 import { createEffect, createSignal } from 'solid-js';
 import { GpuView } from '../../src/gpu/GpuView';
 import { createViewportRenderer } from '../../src/gpu/mesh3d/sceneRenderer';
