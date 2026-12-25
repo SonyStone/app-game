@@ -534,11 +534,12 @@ export function attachInput(
           touchStart.distance > 0
             ? (touchStart.camera.zoom * metrics.distance) / touchStart.distance
             : touchStart.camera.zoom;
-        const angle =
+        const angle = uprightNear(
           touchStart.camera.angle +
-          (touchStart.distance > 0
-            ? Math.atan2(Math.sin(metrics.angle - touchStart.angle), Math.cos(metrics.angle - touchStart.angle))
-            : 0);
+            (touchStart.distance > 0
+              ? Math.atan2(Math.sin(metrics.angle - touchStart.angle), Math.cos(metrics.angle - touchStart.angle))
+              : 0)
+        );
         const next = transformAt(touchStart.camera, options.size(), touchStart.center, zoom, angle);
         options.navigate(
           panCamera(next, options.size(), {
@@ -728,6 +729,17 @@ function canvasContact(event: PointerEvent): CanvasContact {
     shiftKey: event.shiftKey
   };
 }
+
+/**
+ * The angle a twist of two fingers gives the view, in radians: `angle`, or the quarter turn it is a few degrees from.
+ * Fingers that only zoom twist a little, and none finds its way back to an upright view exactly.
+ */
+export function uprightNear(angle: number) {
+  const quarter = (Math.round(angle / (Math.PI / 2)) * Math.PI) / 2;
+  return Math.abs(angle - quarter) < uprightReach ? quarter : angle;
+}
+
+const uprightReach = (4 * Math.PI) / 180;
 
 /** Longest touch, in milliseconds, that still counts as a tap. */
 const touchTapMs = 350;
