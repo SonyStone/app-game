@@ -77,3 +77,37 @@ it('bridges sub-cell wall gaps even with floating-point coordinate drift', () =>
   const d = plateContour([first, second], 36, false, [], view);
   expect(d.match(/A /g)).toHaveLength(4);
 });
+
+it('gives the canvas corner in a notch the radius of the tile beside it, and an outward corner the plate radius', () => {
+  // A 32 px cell: plates have 18 / 44 of it, tiles 6 px less. Two parts at the left wall, the lower one a cell wider.
+  const plate = (18 * 32) / 44;
+  const tile = plate - 6;
+  const wide = { left: 0, top: 100, width: 116, height: 44 };
+  const arcs = [
+    ...plateContour([{ left: 0, top: 20, width: 80, height: 80 }, wide], 36, false, [], view).matchAll(/A ([\d.]+)/g)
+  ].map(([, r]) => Number(r));
+  const inward = arcs.filter((r) => Math.abs(r - tile) < 0.01);
+  const outward = arcs.filter((r) => Math.abs(r - plate) < 0.01);
+
+  // The canvas turns in at the step and where the plate leaves the wall above and below.
+  expect(inward).toHaveLength(3);
+  expect(outward).toHaveLength(3);
+});
+
+it('splits a step too short for both corners so that the small one keeps its radius', () => {
+  const steps = [
+    { left: 0, top: 20, width: 80, height: 80 },
+    { left: 0, top: 100, width: 98, height: 80 }
+  ];
+  const arcs = [...plateContour(steps, 36, false, [], view).matchAll(/A ([\d.]+)/g)].map(([, r]) => Number(r));
+  const tile = (18 * 32) / 44 - 6;
+  expect(arcs.some((r) => Math.abs(r - (18 - tile)) < 0.01)).toBe(true);
+});
+
+it('keeps a hole inside its tile, so that the tile covers the smoothed edge of the plate', () => {
+  const tile = { left: 26, top: 26, width: 68, height: 68 };
+  const hole = plateContour([{ left: 20, top: 20, width: 80, height: 80 }], 36, true, [tile]).split('Z')[1]!;
+  const numbers = hole.match(/[\d.]+/g)!.map(Number);
+  expect(Math.min(...numbers)).toBe(27);
+  expect(Math.max(...numbers)).toBe(93);
+});

@@ -202,21 +202,35 @@
   background: transparent;
 }
 
-/* Translucent frosted canvas cutout for sliders, knobs, scrubbable values, and Zoom/Rotation wells. */
+/*
+ * Translucent frosted canvas cutout for sliders, knobs, scrubbable values, and Zoom/Rotation wells. The blur is a layer
+ * over the tint, not the tile's own: a browser draws a blurred backdrop a fraction of a pixel wider than the background,
+ * and the canvas, blurred but not tinted, was a bright line along the tile's edge.
+ */
 .part[data-cutout] {
   background: var(--lego-cutout);
-  backdrop-filter: var(--lego-cutout-blur);
-  -webkit-backdrop-filter: var(--lego-cutout-blur);
   color: var(--lego-cutout-ink);
+
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    backdrop-filter: var(--lego-cutout-blur);
+    -webkit-backdrop-filter: var(--lego-cutout-blur);
+    pointer-events: none;
+  }
 }
 
 /* In Edit Mode or while carrying, every part materializes with a distinct subtle tonal lift so footprints read clearly. */
 .board[data-editing] .part,
 .board[data-carrying] .part {
   background: var(--lego-edit-tile);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   color: var(--lego-ink);
+
+  &::before {
+    content: none;
+  }
 
   .action,
   .preset {
@@ -2134,8 +2148,10 @@ a.editButton {
  */
 .part[data-cutout]:has(.valueState[data-inactive]) {
   background: var(--lego-well);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+
+  &::before {
+    content: none;
+  }
 }
 
 .part:not([data-cutout]):has(.valueState[data-inactive]),

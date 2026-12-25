@@ -5,6 +5,9 @@ import { squircleCornerScale, squircleSteps } from './cutoutPath';
 /**
  * Trace the union once. For a wall-mounted surface trace the exposed canvas instead, subtracting it from
  * the viewport. A wall junction is then an ordinary rounded corner of the canvas. Cutouts share this path.
+ *
+ * An outward corner of a plate goes round the tile in it, so it has the plate's radius. Where the canvas cuts into a
+ * plate its corner lies beside a tile's, back to back, and has the same radius as that one.
  */
 export function plateContour(regions: Rect[], pitch: number, squircle: boolean, holes: Rect[] = [], view?: View) {
   if (!regions.length) {
@@ -13,23 +16,29 @@ export function plateContour(regions: Rect[], pitch: number, squircle: boolean, 
 
   const radius = plateRadius(pitch - cellGap);
   const scale = squircle ? squircleCornerScale : 1;
+  const outward = radius * scale;
+  const inward = Math.max(0, radius - panelPadding) * scale;
   const boxes = view ? [...regions, ...bridges(regions, pitch, view)] : regions;
   const path = view ? ['M0 0H' + view.width + 'V' + view.height + 'H0Z'] : [];
 
   for (const loop of outlines(boxes, view)) {
-    path.push(rounded(loop, radius * scale, squircle, view));
+    path.push(rounded(loop, (turn) => (turn > 0 === !view ? outward : inward), squircle, view));
   }
 
-  for (const { left: x, top: y, width: w, height: h } of holes) {
+  for (const { left, top, width, height } of holes) {
+    const x = left + holeInset;
+    const y = top + holeInset;
+    const right = left + width - holeInset;
+    const bottom = top + height - holeInset;
     path.push(
       rounded(
         [
           { x, y },
-          { x: x + w, y },
-          { x: x + w, y: y + h },
-          { x, y: y + h }
+          { x: right, y },
+          { x: right, y: bottom },
+          { x, y: bottom }
         ],
-        Math.max(0, radius - panelPadding) * scale,
+        () => Math.max(0, radius - panelPadding - holeInset) * scale,
         squircle
       )
     );
@@ -37,6 +46,12 @@ export function plateContour(regions: Rect[], pitch: number, squircle: boolean, 
 
   return path.join(' ');
 }
+
+/**
+ * How far a hole stays inside its frosted tile, in CSS pixels. Along a shared edge both are smoothed apart, and the bare
+ * canvas shone through between them as a bright line; now the tile's edge lies on the plate, and its blur hides the step.
+ */
+const holeInset = 1;
 
 /** Fill only sub-cell gaps sharing a wall. Use the shallower neighbour's depth. */
 function bridges(boxes: Rect[], pitch: number, view: View) {
@@ -185,10 +200,13 @@ function outlines(boxes: Rect[], view?: View) {
   return loops;
 }
 
-function rounded(loop: Point[], radius: number, squircle: boolean, view?: View) {
+/**
+ * The closed path of `loop` with its corners rounded by `radiusOf` their turn: above zero is clockwise. Two corners
+ * whose radii do not fit the edge between them split it, and the smaller one keeps its radius if it is under half.
+ */
+function rounded(loop: Point[], radiusOf: (turn: number) => number, squircle: boolean, view?: View) {
   const commands: string[] = [];
-
-  for (const [i, p] of loop.entries()) {
+  const corners = loop.map((p, i) => {
     const a = loop.at(i - 1)!;
     const b = loop[(i + 1) % loop.length]!;
     const dx = Math.sign(p.x - a.x);
@@ -196,14 +214,17 @@ function rounded(loop: Point[], radius: number, squircle: boolean, view?: View) 
     const ex = Math.sign(b.x - p.x);
     const ey = Math.sign(b.y - p.y);
     const turn = dx * ey - dy * ex;
-    const corner =
+    const onViewCorner =
       view &&
       (Math.abs(p.x) < 0.01 || Math.abs(p.x - view.width) < 0.01) &&
       (Math.abs(p.y) < 0.01 || Math.abs(p.y - view.height) < 0.01);
-    const r =
-      corner || turn === 0
-        ? 0
-        : Math.min(radius, Math.hypot(p.x - a.x, p.y - a.y) / 2, Math.hypot(b.x - p.x, b.y - p.y) / 2);
+    return { p, dx, dy, ex, ey, turn, radius: onViewCorner || turn === 0 ? 0 : radiusOf(turn) };
+  });
+
+  for (const [i, { p, dx, dy, ex, ey, turn, radius }] of corners.entries()) {
+    const before = corners.at(i - 1)!;
+    const after = corners[(i + 1) % corners.length]!;
+    const r = Math.min(radius, share(p, before), share(p, after));
     const start = { x: p.x - dx * r, y: p.y - dy * r };
     commands.push(i ? 'L' : 'M', pair(start.x, start.y));
 
@@ -221,6 +242,12 @@ function rounded(loop: Point[], radius: number, squircle: boolean, view?: View) 
   }
 
   return commands.join(' ') + 'Z';
+}
+
+/** What the edge from `p` to the neighbouring corner leaves to the corner at `p`: at least half of it. */
+function share(p: Point, other: { p: Point; radius: number }) {
+  const length = Math.hypot(p.x - other.p.x, p.y - other.p.y);
+  return Math.max(length / 2, length - other.radius);
 }
 
 function pair(x: number, y: number) {

@@ -167,6 +167,54 @@ test('free multi-tile marquee block stays rigid across portrait rotation and ren
   await paint.assertNoUnexpectedErrors();
 });
 
+test('a frosted tile meets its plate without a bright line of canvas between them', async ({ paint }) => {
+  const { page } = paint;
+  await seedBoard(paint, structuredClone(photoshopBoard.panels), { width: 1280, height: 720 });
+  // At this density, a tablet's, the tiles' edges fall between device pixels.
+  const scale = 1.75;
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setDeviceMetricsOverride', {
+    width: 1280,
+    height: 720,
+    deviceScaleFactor: scale,
+    mobile: false
+  });
+  await paint.waitSettled();
+
+  for (const kind of ['action:zoom', 'action:rotation']) {
+    const tile = page.locator('[data-cutout]').filter({ has: page.locator(`[data-part-kind="${kind}"]`) });
+    const box = (await tile.boundingBox())!;
+    const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' });
+    const [edge, inside] = await page.evaluate(
+      async ({ data, box, scale }) => {
+        const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+        const context = new OffscreenCanvas(image.width, image.height).getContext('2d')!;
+        context.drawImage(image, 0, 0);
+
+        /** The brightest pixel of the frame between `outer` and `inner` CSS pixels inside the tile's edges. */
+        const brightest = (outer: number, inner: number) => {
+          let most = 0;
+          const [left, top, right, bottom] = [box.x, box.y, box.x + box.width, box.y + box.height];
+          for (let y = top + outer; y < bottom - outer; y += 1 / scale) {
+            for (let x = left + outer; x < right - outer; x += 1 / scale) {
+              if (Math.min(x - left, right - x, y - top, bottom - y) < inner) {
+                const [r, g, b] = context.getImageData(Math.floor(x * scale), Math.floor(y * scale), 1, 1).data;
+                most = Math.max(most, (r! + g! + b!) / 3);
+              }
+            }
+          }
+          return most;
+        };
+        return [brightest(-2, 2), brightest(3, 4)];
+      },
+      { data, box, scale }
+    );
+    expect(edge, kind).toBeLessThan(inside! + 8);
+  }
+
+  await paint.assertNoUnexpectedErrors();
+});
+
 test('board stays frozen during layers drag and pushed tiles persist after blocker moves away', async ({ paint }) => {
   const { page } = paint;
   await seedBoard(paint, structuredClone(photoshopBoard.panels), { width: 1280, height: 720 });
