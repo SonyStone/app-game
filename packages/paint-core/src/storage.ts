@@ -2,6 +2,7 @@ import { blendModes, isBasicBlend } from '@app-game/paint-gpu/blendModes';
 import type { RendererToolState } from '@app-game/abr-paint/gpu/toolState';
 import { z } from 'zod';
 import { adjustmentSettingsSchema } from './adjustments';
+import { layerEffectSchema } from './layerEffects';
 import { TILE_SIZE } from './brush';
 import type { Camera } from './camera';
 import {
@@ -39,7 +40,7 @@ import { packTile, unpackTile, type TileData, type TileReference } from './tileP
  * version 5 otherwise. `snapshotDocument` writes it only for a drawing with a mask, so a build before masks refuses
  * such a drawing rather than open it without them, which would show what they hide.
  *
- * Version 7 has the shape of version 6 with all of `blendModes`, Fill, `clipsApart`, `alphaFills`, adjustments, and
+ * Version 7 has the shape of version 6 with all of `blendModes`, Fill, `clipsApart`, `alphaFills`, adjustments, layer effects, and
  * what an opened Photoshop document keeps: each node's `psd` and `psdSource`, whose pieces are saved as tiles are. In it a clipping base blends as
  * one with the layers clipped to it (see `blendsWithClipped`); before it each clipped layer blended by itself, so older
  * versions open with `clipsApart` set on every base. Written only for a drawing that looks different in older builds.
@@ -72,6 +73,7 @@ export function snapshotDocument(
       (node) =>
         (node.fill ?? 1) < 1 ||
         node.alphaFills ||
+        node.effects ||
         node.psd ||
         (node.kind !== 'group' && node.adjustment) ||
         (node.blend !== 'pass-through' && !isBasicBlend(blendModes.indexOf(node.blend)))
@@ -450,6 +452,8 @@ const psdOriginSchema = z.object({
     .optional()
     .catch(undefined)
 });
+/** Unreadable effects are left out; a saved PSD still puts back the ones of its source. */
+const effectsSchema = z.array(layerEffectSchema).max(100).optional().catch(undefined);
 const rasterFields = {
   id: nodeId,
   name: z.string().max(200),
@@ -463,6 +467,7 @@ const rasterFields = {
   adjustment: adjustmentSchema.optional(),
   /** Unreadable settings leave an adjustment that shows as it did and cannot be edited. */
   adjustmentSettings: adjustmentSettingsSchema.optional().catch(undefined),
+  effects: effectsSchema,
   psd: psdOriginSchema.optional(),
   alphaLock: z.boolean().optional(),
   clipping: z.boolean().optional(),
@@ -484,6 +489,7 @@ const groupFields = {
   fill: unit.optional(),
   clipsApart: z.literal(true).optional(),
   alphaFills: z.literal(true).optional(),
+  effects: effectsSchema,
   psd: psdOriginSchema.optional(),
   clipping: z.boolean().optional()
 };

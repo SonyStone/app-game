@@ -23,6 +23,7 @@ import { polygonSelection, selectionBounds, type SelectionMask } from './selecti
 import { encodeDocument, snapshotDocument } from './storage';
 import { defaultPaintSymmetry } from './symmetry';
 import { documentHash } from './tileHash';
+import type { LayerEffect } from './layerEffects';
 import { TILE_BYTES, unpackTile, type TileData } from './tilePixels';
 
 beforeEach(() => {
@@ -547,6 +548,39 @@ it.each([1, 0])('merges a layer at opacity %s into its translucent clipping base
   const merged = document.active.tiles.get('0,0')!;
   const pixels = unpackTile(merged instanceof Uint8Array ? merged : await storage.read(merged));
   expect([...pixels.subarray(0, 4)]).toEqual(opacity ? [128, 0, 0, 128] : [0, 0, 128, 128]);
+});
+
+it('covers the effects of a drawing after a change, redraws where they paint, and settles with them done', async () => {
+  const { runtime, renderer, document, events, waitFor } = await start({ debugBridge: true });
+  const id = document.active.id;
+  document.replace([{ ...document.active, effects: [shadowEffect] }], id);
+  document.commit([{ layerId: id, key: '0,0', before: undefined, after: new Uint8Array(TILE_BYTES).fill(255) }]);
+  runtime.send({ type: 'layer', action: { type: 'update', id, patch: { name: 'Styled' } } });
+  runtime.send({ type: 'debug-probe', requestId: 'settled', probe: { kind: 'settle', persisted: false } });
+  await waitFor(() => events.some((event) => event.type === 'debug-probed'));
+
+  expect([...document.effectCoverage.get(id)![0]!.tiles.keys()].sort()).toEqual(['0,0', '0,1'].sort());
+  expect(renderer.refreshTiles).toHaveBeenCalled();
+  expect(document.layers[0]!.group?.coats).toHaveLength(1);
+});
+
+it('merges layer effects into the pixels', async () => {
+  const { runtime, document, storage, waitFor } = await start();
+  const lower = document.active.id;
+  document.changeLayer({ type: 'add' });
+  const upper = document.active.id;
+  document.replace([document.node(lower)!, { ...document.active, effects: [shadowEffect] }], upper);
+  document.commit([{ layerId: upper, key: '0,0', before: undefined, after: new Uint8Array(TILE_BYTES).fill(255) }]);
+
+  runtime.send({ type: 'layer', action: { type: 'merge-down', id: upper } });
+  await waitFor(() => document.layers.length === 1);
+
+  const [merged] = document.nodes;
+  expect(merged!.effects).toBeUndefined();
+  const tile = document.active.tiles.get('0,1')!;
+  const pixels = unpackTile(tile instanceof Uint8Array ? tile : await storage.read(tile));
+  expect([...pixels.subarray(5 * 1024, 5 * 1024 + 4)]).toEqual([0, 0, 0, 128]);
+  expect([...pixels.subarray(30 * 1024, 30 * 1024 + 4)]).toEqual([0, 0, 0, 0]);
 });
 
 it('applies document feature commands and keeps the data of features it does not have', async () => {
@@ -1686,6 +1720,12 @@ function receiptPreview() {
  * Starts a runtime with volatile storage and a renderer double, then waits until it is ready. Runtimes sharing
  * `openStorage` share their documents by storage name.
  */
+/** A hard shadow of half black, 20 pixels down. */
+const shadowEffect: LayerEffect = {
+  kind: 'dropShadow', blend: 'normal', opacity: 128 / 255, color: [0, 0, 0], angle: 90, globalLight: false, distance: 20,
+  spread: 0, size: 0, noise: 0, smoothContour: false, knockedOut: true
+};
+
 async function start(
   options: {
     features?: readonly DocumentFeature[];

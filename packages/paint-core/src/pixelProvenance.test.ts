@@ -1,3 +1,5 @@
+import { createEffectCoverage } from './effectCoverage';
+import type { LayerEffect } from './layerEffects';
 import { describe, expect, it } from 'vitest';
 import { debugLayerTileHashes } from './debugDocument';
 import type { PixelProvenance, Rgba8 } from './debugProtocol';
@@ -250,6 +252,31 @@ describe('inspectPixel', () => {
     expect(result.layers[1]).toMatchObject({ effectiveRgba: [0, 0, 0, 0], compositedRgba: [0, 0, 0, 0] });
     expect(result.finalRgba).toEqual(await reference(doc, 6, 6));
     expect(await reference(doc, 6, 6, {})).toEqual([0, 0, 0, 1]);
+  });
+
+  it('explains a pixel that a layer effect paints beside its layer', async () => {
+    const doc = createDocument();
+    const id = doc.activeId;
+    fill(doc, id, [0, 0, 0, 255]);
+    const effect = {
+      kind: 'dropShadow', blend: 'normal', opacity: 1, color: [200, 100, 0], angle: 90, globalLight: false, distance: 20,
+      spread: 0, size: 0, noise: 0, smoothContour: false, knockedOut: true
+    } satisfies LayerEffect;
+    doc.replace([{ ...doc.nodes[0]!, effects: [effect] }], id, doc.linearBlending());
+    const { coverage } = await createEffectCoverage(load).update(doc.nodes, doc.linearBlending());
+    doc.setEffectCoverage(coverage);
+
+    const result = await inspectPixel(
+      {
+        nodes: doc.nodes, effectCoverage: coverage, linearBlending: doc.linearBlending(), halfRounding: 'nearest-even',
+        revision: 0, documentHash: 'hash', transient: null
+      },
+      { x: 5, y: 260 },
+      load
+    );
+    expect(result.finalRgba).toEqual([200, 100, 0, 255]);
+    expect(result.repro.layers[0]!.effects).toEqual([{ effect, coverage: 255 }]);
+    expect(await replayPixelRepro(result.repro)).toEqual(result.finalRgba);
   });
 
   it('rounds levels as the device does, and a repro replays with the same rounding', async () => {

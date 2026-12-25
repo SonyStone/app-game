@@ -2,8 +2,8 @@ import { TILE_SIZE } from './brush';
 import { blendHow, compositePixel, type BlendHow } from './blendMath';
 import type { BlendMode, Layer } from './document';
 import { coverageFactors, maskCoverage, maskPixels, type LayerMask } from './layerMask';
-import { compositePixels, normalized, quantized } from './layerStack';
-import { shownMask } from './layerTree';
+import { composeStack, compositePixels, normalized, quantized, tileSources } from './layerStack';
+import { shownLayers, shownMask, type EffectCoverage } from './layerTree';
 import { TILE_BYTES, packTile, unpackTile, type TileData } from './tilePixels';
 
 /**
@@ -133,6 +133,59 @@ export async function mergeDownTiles<T extends TileData>(
           )
         : base;
     merged.set(key, pixels && await options.stage(packTile(pixels)));
+  }
+
+  return merged;
+}
+
+/**
+ * The lower layer's new tiles when `upper` or `lower` has effects, which become a part of the pixels: the two layers
+ * composited on their own, `upper` clipped to `lower` when `clipped`, in every tile that they or their effects, by
+ * `coverage`, reach. The mode of `lower` is left to the merged layer. `read` and `stage` are as for `mergeDownTiles`.
+ */
+export async function mergeStyledTiles<T extends TileData>(
+  upper: Layer,
+  lower: Layer,
+  options: {
+    clipped: boolean;
+    coverage: EffectCoverage;
+    linear: boolean;
+    read: (data: TileData) => Promise<Uint8Array>;
+    stage: (packed: Uint8Array) => Promise<T>;
+  }
+): Promise<Map<string, T | undefined>> {
+  const { clipped, coverage, linear, read, stage } = options;
+  const layers = shownLayers(
+    [
+      { ...lower, blend: 'normal', clipping: false, parentId: undefined },
+      { ...upper, clipping: clipped, parentId: undefined }
+    ],
+    coverage
+  );
+  const keys = new Set([...upper.tiles.keys(), ...lower.tiles.keys()]);
+  for (const { id } of [upper, lower]) {
+    for (const { tiles } of coverage.get(id) ?? []) {
+      for (const key of tiles.keys()) {
+        keys.add(key);
+      }
+    }
+  }
+
+  const merged = new Map<string, T | undefined>();
+  for (const key of keys) {
+    const sources = tileSources(key, (data) => (data instanceof Uint8Array ? data : read(data)));
+    const image = await composeStack(
+      layers,
+      TILE_BYTES / 4,
+      sources.read,
+      linear,
+      undefined,
+      sources.readMask,
+      undefined,
+      { origin: tileOrigin(key) }
+    );
+    const pixels = quantized(image);
+    merged.set(key, hasAlpha(pixels) ? await stage(packTile(pixels)) : undefined);
   }
 
   return merged;

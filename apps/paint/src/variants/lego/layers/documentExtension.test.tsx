@@ -40,6 +40,33 @@ it('marks only layers that are more than pixels in Photoshop, and tells what of 
   expect(popover('Paint').querySelector('[aria-label="Open blend modes"]')).not.toBeNull();
 });
 
+it('names the effects a layer shows apart from those it only keeps', () => {
+  const color: [number, number, number] = [0, 0, 0];
+  const stroke = {
+    kind: 'stroke',
+    blend: 'normal',
+    opacity: 1,
+    color,
+    position: 'outside',
+    size: 3,
+    replaces: true
+  } as const;
+  const { popover, badge } = mount([
+    raster('Outlined', {
+      effects: [stroke, { ...stroke, size: 6 }, { kind: 'colorOverlay', blend: 'normal', opacity: 1, color }],
+      psd: { record: 0, effects: ['Bevel & Emboss'] }
+    })
+  ]);
+  expect(badge('Outlined')).toBe('fx');
+  const row = popover('Outlined').querySelector<HTMLButtonElement>('[aria-label="Open Photoshop"]')!;
+  expect(row.textContent).toContain('Stroke, Color Overlay, 1 not shown');
+  row.click();
+  flush();
+  const page = popover('Outlined');
+  expect(page.querySelector('p')!.textContent).toBe('Effects: Stroke, Color Overlay. They follow what you paint.');
+  expect([...page.querySelectorAll('li')].map((item) => item.textContent)).toEqual(['Bevel & Emboss']);
+});
+
 it('offers Fill only where it differs from Opacity', () => {
   const { popover, action } = mount([
     raster('Paint', {}),

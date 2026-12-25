@@ -1,5 +1,6 @@
 import type { LayerAction, LayerPlace } from './operations/layerAction';
 import type { DocumentNode, GroupBlendMode, Layer, LayerGroup } from './document';
+import { effectCoats, type EffectCoat } from './layerEffects';
 import type { LayerMask } from './layerMask';
 
 /**
@@ -118,10 +119,16 @@ export function parentKey(parentId: string | null | undefined): string {
  * `CompositeGroup` of their own that carries the base's mode and opacity, while the base itself shows as Normal at full
  * opacity: compositors need no other rule for it.
  *
- * Without folders and such bases, returns `nodes` itself. Otherwise a raster that shows as it is stays the same object; one that
- * does not becomes a copy with the shown `visible` and `clipping` and its `group` and `clipGroup`, sharing its tiles.
+ * A node with effects also blends as one, its effects around and over its pixels, once `coverage` has theirs.
+ *
+ * Without folders, such bases and effects, returns `nodes` itself. Otherwise a raster that shows as it is stays the
+ * same object; one that does not becomes a copy with the shown `visible` and `clipping` and its `group` and
+ * `clipGroup`, sharing its tiles.
  */
-export function shownLayers(nodes: readonly DocumentNode[]): readonly ShownLayer[] {
+export function shownLayers(
+  nodes: readonly DocumentNode[],
+  coverage: EffectCoverage = noCoverage
+): readonly ShownLayer[] {
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const shownFolders = new Map<string, boolean>();
   const folderShown = (id: string | undefined): boolean => {
@@ -139,41 +146,69 @@ export function shownLayers(nodes: readonly DocumentNode[]): readonly ShownLayer
     return shown;
   };
   const bases = clipBases(nodes);
-  /** The bases that blend with their clipped layers, where one of those shows. */
-  const runBases = new Set<string>();
+  /** The effects of `node` to composite, once their coverage is known. */
+  const coatsOf = (node: DocumentNode) => {
+    const masks = coverage.get(node.id);
+    return node.effects && masks?.length === node.effects.length ? effectCoats(node.effects, masks) : undefined;
+  };
+  /** The nodes a unit forms around: with the layers clipped to them, where one of those shows, or a layer's effects. */
+  const heads = new Set<string>();
   for (const node of nodes) {
+    if (node.kind !== 'group' && coatsOf(node)) {
+      heads.add(node.id);
+    }
+
     const base = bases.get(node.id);
     const shows = node.visible && node.opacity > 0 && folderShown(node.parentId);
     if (base?.visible && shows && blendsWithClipped(base)) {
-      runBases.add(base.id);
+      heads.add(base.id);
     }
   }
 
-  if (!runBases.size && !nodes.some((node) => node.kind === 'group')) {
+  if (!heads.size && !nodes.some((node) => node.kind === 'group')) {
     return nodes as readonly Layer[];
   }
 
   const baseFolders = new Set([...bases.values()].filter((base) => base.kind === 'group').map(({ id }) => id));
   const composites = new Map<string, CompositeGroup | undefined>();
-  const runs = new Map<string, CompositeGroup>();
-  /** The group that `base`, one of `runBases`, and its clipped layers blend as. */
-  const runOf = (base: DocumentNode): CompositeGroup => {
-    let run = runs.get(base.id);
-    if (!run) {
-      const parent = compositeOf(base.parentId);
-      run = {
-        id: `${base.id}:clip`,
-        visible: base.visible && folderShown(base.parentId),
-        opacity: base.opacity,
-        blend: base.blend,
-        base: false,
+  const units = new Map<string, CompositeGroup>();
+  /** The group that `head`, one of `heads`, blends as with the layers clipped to it and its effects. */
+  const unitOf = (head: DocumentNode): CompositeGroup => {
+    let unit = units.get(head.id);
+    if (!unit) {
+      const base = bases.get(head.id);
+      const parent = joinedUnit(base) ?? compositeOf(head.parentId);
+      const coats = coatsOf(head);
+      unit = {
+        id: `${head.id}:clip`,
+        visible: head.visible && folderShown(head.parentId),
+        opacity: head.opacity,
+        blend: head.blend,
+        ...(head.fill === undefined ? {} : { fill: head.fill }),
+        ...(head.alphaFills ? { alphaFills: true } : {}),
+        base: !blendsWithClipped(head),
         clipRun: true,
+        ...(coats ? { coats } : {}),
+        ...(base ? { clipping: true, ...clippedTo(base) } : {}),
         ...(parent ? { parent } : {})
       };
-      runs.set(base.id, run);
+      units.set(head.id, unit);
     }
 
-    return run;
+    return unit;
+  };
+  /** The unit that the layers clipped to `base` are in; none where they blend by themselves. */
+  const joinedUnit = (base: DocumentNode | undefined) =>
+    base && heads.has(base.id) && blendsWithClipped(base) ? unitOf(base) : undefined;
+  /** Names the group whose coverage clips the layers clipped to `base`; a painted base clips by its own pixels. */
+  const clippedTo = (base: DocumentNode): { clipGroup?: CompositeGroup } => {
+    const group =
+      base.kind === 'group'
+        ? compositeOf(base.id)
+        : heads.has(base.id) && !blendsWithClipped(base)
+          ? unitOf(base)
+          : undefined;
+    return group ? { clipGroup: group } : {};
   };
   /** The innermost folder around a node in folder `id` that composites on its own, if any. */
   const compositeOf = (id: string | undefined): CompositeGroup | undefined => {
@@ -183,19 +218,22 @@ export function shownLayers(nodes: readonly DocumentNode[]): readonly ShownLayer
 
     if (!composites.has(id)) {
       const folder = byId.get(id) as LayerGroup;
-      const run = runBases.has(id);
-      const parent = run ? runOf(folder) : compositeOf(folder.parentId);
-      const own = groupMode(folder) !== 'pass-through' || baseFolders.has(id);
+      const unit = heads.has(id) ? unitOf(folder) : undefined;
+      const parent = unit ?? compositeOf(folder.parentId);
+      const coats = unit ? undefined : coatsOf(folder);
+      const own = groupMode(folder) !== 'pass-through' || baseFolders.has(id) || !!coats;
       composites.set(
         id,
         own
           ? {
               id,
               visible: folderShown(id),
-              opacity: run ? 1 : folder.opacity,
-              blend: run ? 'normal' : folder.blend,
-              ...(folder.fill === undefined ? {} : { fill: folder.fill }),
-              ...(folder.alphaFills && !run ? { alphaFills: true } : {}),
+              opacity: unit ? 1 : folder.opacity,
+              // Effects need the shape of the whole folder, which Pass Through does not have.
+              blend: unit || (coats && folder.blend === 'pass-through') ? 'normal' : folder.blend,
+              ...(folder.fill === undefined || unit ? {} : { fill: folder.fill }),
+              ...(folder.alphaFills && !unit ? { alphaFills: true } : {}),
+              ...(coats ? { coats } : {}),
               base: baseFolders.has(id),
               ...(folder.mask?.enabled ? { mask: folder.mask } : {}),
               ...(parent ? { parent } : {})
@@ -213,28 +251,32 @@ export function shownLayers(nodes: readonly DocumentNode[]): readonly ShownLayer
     }
 
     const visible = node.visible && folderShown(node.parentId);
+    if (heads.has(node.id)) {
+      // The unit has the layer's own mode, strength and clipping.
+      const { fill: _fill, alphaFills: _alphaFills, ...plain } = node;
+      layers.push({ ...plain, opacity: 1, blend: 'normal', visible, clipping: false, group: unitOf(node) });
+      continue;
+    }
+
     const base = bases.get(node.id);
     const clipping = !!node.clipping && !!base;
-    const run = runBases.has(base?.id ?? node.id) ? runOf(base ?? node) : undefined;
-    const group = run ?? compositeOf(node.parentId);
-    const clipGroup = base?.kind === 'group' ? compositeOf(base.id) : undefined;
-    if (visible === node.visible && clipping === !!node.clipping && !group && !clipGroup) {
+    const group = joinedUnit(base) ?? compositeOf(node.parentId);
+    const clip = base ? clippedTo(base) : {};
+    if (visible === node.visible && clipping === !!node.clipping && !group && !clip.clipGroup) {
       layers.push(node);
       continue;
     }
 
-    layers.push({
-      ...node,
-      ...(run && !base ? { opacity: 1, blend: 'normal' as const } : {}),
-      visible,
-      clipping,
-      ...(group ? { group } : {}),
-      ...(clipGroup ? { clipGroup } : {})
-    });
+    layers.push({ ...node, visible, clipping, ...(group ? { group } : {}), ...clip });
   }
 
   return layers;
 }
+
+/** Where the effects of nodes paint, by node id: a mask for each of the node's effects, in their order. */
+export type EffectCoverage = ReadonlyMap<string, readonly LayerMask[]>;
+
+const noCoverage: EffectCoverage = new Map();
 
 /** A raster layer as it shows on the canvas; see {@link shownLayers}. Any `Layer` is one without folders. */
 export type ShownLayer = Layer & {
@@ -243,7 +285,10 @@ export type ShownLayer = Layer & {
    * Through at full strength and no clipping base, which composite as the layers do flat.
    */
   group?: CompositeGroup;
-  /** On a clipped layer whose clipping base is a folder: the layer shows only where the folder's layers cover. */
+  /**
+   * On a clipped layer whose clipping base composites on its own, a folder or a base with effects that blends apart:
+   * the layer shows only where that group covers.
+   */
   clipGroup?: CompositeGroup;
 };
 
@@ -261,8 +306,17 @@ export type CompositeGroup = {
   fill?: number;
   /** See `Layer.alphaFills`. */
   alphaFills?: true;
-  /** Not a folder: a clipping base with the layers clipped to it, blending as one (see {@link blendsWithClipped}). */
+  /**
+   * Not a folder: a layer or folder with the layers clipped to it and its own effects, blending as one (see
+   * {@link blendsWithClipped}).
+   */
   clipRun?: true;
+  /** The effects of the group's layer or folder, bottom first, on the shape the group composites to. */
+  coats?: readonly EffectCoat[];
+  /** The group shows only within its clipping base, as a clipped layer does; only a layer's own group is clipped. */
+  clipping?: true;
+  /** See `clipGroup` of {@link ShownLayer}. */
+  clipGroup?: CompositeGroup;
   /** The nearest folder around this one that composites on its own, if any. */
   parent?: CompositeGroup;
   /**

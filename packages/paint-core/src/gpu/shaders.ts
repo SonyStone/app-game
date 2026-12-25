@@ -185,7 +185,8 @@ export const maskedCompositeFragment = tgpu.fragmentFn({ in: { position: d.built
 
 /**
  * `fadeFragment` with a mask: a fading Pass Through folder with a mask fades by its opacity `settings.x` times the
- * mask's effective coverage, inverted when `settings.z` is set; `fadePixels` of `layerStack` is the CPU port.
+ * mask's effective coverage, inverted when `settings.z` is set. With `settings.y` set, `mask` is an image instead, whose
+ * alpha is the coverage. `fadePixels` of `layerStack` is the CPU port.
  */
 export const maskedFadeLayout = tgpu.bindGroupLayout({
   base: { texture: d.texture2d() },
@@ -196,7 +197,12 @@ export const maskedFadeLayout = tgpu.bindGroupLayout({
 export const maskedFadeFragment = tgpu.fragmentFn({ in: { position: d.builtin.position }, out: d.vec4f })((input) => {
   'use gpu';
   const pixel = d.vec2i(input.position.xy);
-  const k = maskFactor(std.textureLoad(maskedFadeLayout.$.mask, pixel, 0), maskedFadeLayout.$.settings.z > 0.5);
+  const texel = std.textureLoad(maskedFadeLayout.$.mask, pixel, 0);
+  const k = std.select(
+    maskFactor(texel, maskedFadeLayout.$.settings.z > 0.5),
+    texel.a,
+    maskedFadeLayout.$.settings.y > 0.5
+  );
   return mixPremultiplied(
     std.textureLoad(maskedFadeLayout.$.base, pixel, 0),
     std.textureLoad(maskedFadeLayout.$.layer, pixel, 0),

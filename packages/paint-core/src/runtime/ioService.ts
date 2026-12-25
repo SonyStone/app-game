@@ -11,6 +11,7 @@ import type { Command } from './context';
 import type { EditTransaction } from './transactions';
 import { publishCommit, replaceDocument, reportedFeatures, snapshot } from './drawingState';
 import { reset, withoutPreview } from './editService';
+import { finishEffects, type CoverageRuntime } from './effectService';
 import { dirtyDocumentLayers } from './receiptDocument';
 import { changeSelection } from './selectionService';
 import { beginImport, endImport, liveTiles, stage } from './storageService';
@@ -30,7 +31,8 @@ export async function download(runtime: DownloadRuntime, command: Command<'downl
   });
 }
 
-type ExportRuntime = Pick<RuntimeState, 'document' | 'drawInline' | 'edit' | 'emit' | 'frame' | 'post' | 'transactions' | 'view'>;
+type ExportRuntime = CoverageRuntime &
+  Pick<RuntimeState, 'document' | 'drawInline' | 'edit' | 'emit' | 'frame' | 'post' | 'transactions' | 'view'>;
 
 /** Exports a document rectangle or an exact primary frame with transient previews hidden. */
 export async function png(runtime: ExportRuntime, command: Command<'png'>) {
@@ -39,6 +41,7 @@ export async function png(runtime: ExportRuntime, command: Command<'png'>) {
     throw new Error('Attach a primary canvas before exporting the view.');
   }
   await transactions.interrupt('png');
+  await finishEffects(runtime);
   // An edit preview is not part of the drawing.
   await withoutPreview(runtime, async () => {
     if (command.region) {
@@ -63,11 +66,13 @@ export async function png(runtime: ExportRuntime, command: Command<'png'>) {
 
 /** Exports the committed document and its PSD identity after settling the current interaction. */
 export async function psd(
-  runtime: Pick<RuntimeState, 'document' | 'frame' | 'post' | 'save' | 'transactions'>,
+  runtime: CoverageRuntime &
+    Pick<RuntimeState, 'document' | 'frame' | 'post' | 'save' | 'transactions'>,
   command: Command<'psd'>
 ) {
   const { document, post, transactions } = runtime;
   await transactions.interrupt('psd');
+  await finishEffects(runtime);
   const name = command.name ?? 'drawing.psd';
   const { default: profileUrl } = await import('../assets/sRGB.icc?url');
   const profileResponse = await fetch(profileUrl);

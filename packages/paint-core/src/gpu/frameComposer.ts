@@ -2,6 +2,7 @@ import { commandBatch } from '@app-game/paint-gpu/commandBatch';
 import { d, type TgpuRoot } from 'typegpu';
 import { screenToWorld, type Camera, type ViewSize } from '../camera';
 import type { ColorTable } from '../colorTable';
+import type { EffectCoat } from '../layerEffects';
 import type { LayerMask } from '../layerMask';
 import { isFlatStack, shownMask, type ShownLayer } from '../layerTree';
 import { paintDebugEnabled } from '../paintDebugEnabled';
@@ -484,7 +485,7 @@ export function compositionSignature(layers: readonly ShownLayer[]) {
     signature += `${id.length}:${id},${visible},${opacity},${blend}${fillSignature(layer)}${tableSignature(layer.adjustment)},${!!clipping}${maskSignature(shownMask(layer))}`;
     for (let folder = group; folder; folder = folder.parent) {
       signature += `/${folder.id.length}:${folder.id},${folder.visible},${folder.opacity},${folder.blend}${fillSignature(folder)},${folder.base}`;
-      signature += maskSignature(folder.mask);
+      signature += maskSignature(folder.mask) + coatSignature(folder.coats) + (folder.clipping ? ',clipped' : '');
     }
 
     if (clipGroup) {
@@ -499,21 +500,27 @@ export function compositionSignature(layers: readonly ShownLayer[]) {
 
 /** What an adjustment adds to `compositionSignature`: a number of its table, which new settings replace. */
 function tableSignature(table: ColorTable | undefined) {
-  if (!table) {
-    return '';
-  }
-
-  let id = tableIds.get(table);
-  if (id === undefined) {
-    id = nextTableId++;
-    tableIds.set(table, id);
-  }
-
-  return `~${id}`;
+  return table ? `~${objectNumber(table)}` : '';
 }
 
-const tableIds = new WeakMap<ColorTable, number>();
-let nextTableId = 0;
+/** What the effects of a group add to `compositionSignature`: new settings are new objects, as with a table. */
+function coatSignature(coats: readonly EffectCoat[] | undefined) {
+  return (coats ?? []).map(({ effect, coverage }) => `+${objectNumber(effect)}:${coverage.id}`).join('');
+}
+
+/** A number of its own for every object. */
+function objectNumber(object: object) {
+  let number = objectNumbers.get(object);
+  if (number === undefined) {
+    number = nextObjectNumber++;
+    objectNumbers.set(object, number);
+  }
+
+  return number;
+}
+
+const objectNumbers = new WeakMap<object, number>();
+let nextObjectNumber = 0;
 
 /** What a Fill below full and `alphaFills` add to `compositionSignature`. */
 function fillSignature({ fill = 1, alphaFills }: { fill?: number; alphaFills?: true }) {

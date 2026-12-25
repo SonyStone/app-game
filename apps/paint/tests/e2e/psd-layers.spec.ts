@@ -1,4 +1,4 @@
-import { readPsdLayers } from '@app-game/psd';
+import { decoratePsdLayers, readPsdLayers, writePsd, type PsdLayer, type PsdLayerEffect } from '@app-game/psd';
 import { openPsd } from '@app-game/psd/viewer';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -52,22 +52,7 @@ test('adjustments recolor the canvas on the GPU as Photoshop does, and the expor
   await open(paint, 'adjustment-stack.psd');
   await paint.page.screenshot({ path: testInfo.outputPath('adjustments.png') });
   const expected = await layersOf(await readFile(sample('adjustment-stack.psd')));
-  const opened = await openPsd(await exportPsd(paint));
-  if (!opened.ok) {
-    throw new Error(opened.error.message);
-  }
-
-  const merged = opened.value.merged();
-  if (!merged.ok) {
-    throw new Error(merged.error.message);
-  }
-
-  let beyond = 0;
-  for (let index = 0; index < expected.length; index++) {
-    beyond += Number(Math.abs(expected[index]! - merged.value.pixels[index]!) > 4);
-  }
-
-  expect(beyond / expected.length).toBeLessThan(0.01);
+  expect(share(expected, await pictureOf(await exportPsd(paint)))).toBeLessThan(0.01);
   await paint.assertNoUnexpectedErrors();
 });
 
@@ -117,17 +102,90 @@ test('Curves put on a layer show while they are dragged, undo as one step and sa
   await paint.assertNoUnexpectedErrors();
 });
 
+test('layer effects show as Photoshop draws them, follow a new stroke, and stay effects in a saved PSD', async ({
+  paint
+}, testInfo) => {
+  const { page } = paint;
+  const file = await styledDocument();
+  await paint.goto('worker');
+  await open(paint, { name: 'styled.psd', mimeType: 'image/vnd.adobe.photoshop', buffer: Buffer.from(file) });
+  await page.screenshot({ path: testInfo.outputPath('effects.png') });
+  const opened = await exportPsd(paint);
+  expect(share(await layersOf(file), await pictureOf(opened))).toBeLessThan(0.01);
+
+  const size = page.viewportSize()!;
+  await page.locator('[data-layer-tile]').filter({ hasText: 'Styled' }).first().click();
+  await page.mouse.move(size.width * 0.35, size.height * 0.3);
+  await page.mouse.down();
+  await page.mouse.move(size.width * 0.5, size.height * 0.35, { steps: 12 });
+  await page.mouse.up();
+  await paint.waitSettled();
+  await page.screenshot({ path: testInfo.outputPath('drawn.png') });
+
+  const drawn = await exportPsd(paint);
+  expect(share(await pictureOf(opened), await pictureOf(drawn))).toBeGreaterThan(0.005);
+  expect(share(await layersOf(drawn), await pictureOf(drawn))).toBeLessThan(0.01);
+  const effects = async (bytes: Uint8Array) => (await readPsdLayers(bytes)).nodes.map((node) => node.drawnEffects);
+  expect(await effects(drawn)).toEqual(await effects(file));
+  await paint.assertNoUnexpectedErrors();
+});
+
+/** A white canvas with a round layer that has a shadow and an outline, on tile borders. */
+async function styledDocument() {
+  const width = 600;
+  const height = 400;
+  const layer = (name: string, color: (x: number, y: number) => number[]): PsdLayer => {
+    const pixels = new Uint8Array(width * height * 4);
+    for (let index = 0; index < width * height; index++) {
+      pixels.set(color(index % width, Math.floor(index / width)), index * 4);
+    }
+
+    return {
+      name,
+      left: 0,
+      top: 0,
+      width,
+      height,
+      pixels,
+      opacity: 1,
+      visible: true,
+      blend: 'normal',
+      clipping: false,
+      transparencyLocked: false
+    };
+  };
+  const flat = await writePsd(
+    {
+      width,
+      height,
+      layers: [
+        layer('Paper', () => [240, 236, 228, 255]),
+        layer('Styled', (x, y) => [230, 150, 60, Math.max(0, Math.min(255, (90 - Math.hypot(x - 256, y - 256)) * 60))])
+      ]
+    },
+    new Uint8Array(width * height * 4)
+  );
+  const common = { opacity: 1, color: [40, 30, 90] as [number, number, number] };
+  const shadow = { angle: 120, globalLight: false, distance: 18, spread: 0, size: 24, noise: 0, smoothContour: false };
+  const effects: PsdLayerEffect[] = [
+    { ...common, ...shadow, kind: 'dropShadow', blend: 'multiply', opacity: 0.6, knockedOut: true },
+    { ...common, kind: 'stroke', blend: 'normal', position: 'outside', size: 4, replaces: true }
+  ];
+  return decoratePsdLayers(flat, [{}, { effects }], undefined, false);
+}
+
 async function openFileMenu(page: PaintPage['page']) {
   await page.getByRole('button', { name: 'Options', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'File', exact: true }).click();
 }
 
-/** Opens a sample through the File menu's own file field. */
-async function open(paint: PaintPage, name: string) {
+/** Opens a sample, or a file of its own, through the File menu's file field. */
+async function open(paint: PaintPage, file: string | { name: string; mimeType: string; buffer: Buffer }) {
   const { page } = paint;
   await openFileMenu(page);
-  await page.locator('input[type="file"][accept*="psd"]').setInputFiles(sample(name));
-  const count = (await readPsdLayers(await readFile(sample(name)))).nodes.length;
+  await page.locator('input[type="file"][accept*="psd"]').setInputFiles(typeof file === 'string' ? sample(file) : file);
+  const bytes = typeof file === 'string' ? await readFile(sample(file)) : file.buffer;
+  const count = (await readPsdLayers(bytes)).nodes.length;
   await expect.poll(async () => page.evaluate(() => window.__paintDebug!.getState().layers.length)).toBe(count);
   await paint.waitSettled();
 }
@@ -138,6 +196,27 @@ async function exportPsd(paint: PaintPage): Promise<Uint8Array> {
   const download = page.waitForEvent('download');
   await page.getByRole('menuitem', { name: 'Export layers' }).click();
   return readFile(await (await download).path());
+}
+
+/** The flattened picture a PSD holds for programs that do not composite its layers. */
+async function pictureOf(bytes: Uint8Array): Promise<Uint8Array> {
+  const opened = await openPsd(bytes);
+  if (!opened.ok) {
+    throw new Error(opened.error.message);
+  }
+
+  const merged = opened.value.merged();
+  if (!merged.ok) {
+    throw new Error(merged.error.message);
+  }
+
+  return merged.value.pixels;
+}
+
+/** The share of values that differ by more than 4 levels. */
+function share(a: Uint8Array, b: Uint8Array) {
+  expect(a.length).toBe(b.length);
+  return a.reduce((count, value, index) => count + Number(Math.abs(value - b[index]!) > 4), 0) / a.length;
 }
 
 /** The document's layers as the codec composites them. */

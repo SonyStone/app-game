@@ -7,14 +7,15 @@ import type { PreviewTile } from '../composition/documentEdit';
 import type { Layer, TileChange } from '../document';
 import { canonicalJson } from '../documentFeatures';
 import { coverageReader } from '../layerMask';
-import { appliedMaskTiles, mergeDownTiles } from '../layerMerge';
+import { appliedMaskTiles, mergeDownTiles, mergeStyledTiles } from '../layerMerge';
 import { blendsWithClipped, siblingBelow } from '../layerTree';
 import type { OperationSettlement } from '../operations/documentOperations';
 import { commandModalOperation, modalEditPolicy, type EditInterrupt } from '../operations/modalPolicy';
-import { unpackTile } from '../tilePixels';
+import { unpackTile, type TileData } from '../tilePixels';
 import type { Command } from './context';
 import { dirtyDocumentLayers } from './receiptDocument';
 import type { EditTransaction } from './transactions';
+import { finishEffects, type CoverageRuntime } from './effectService';
 import { loadTile, stage } from './storageService';
 import { publishCommit } from './drawingState';
 import { changeSelection } from './selectionService';
@@ -171,7 +172,7 @@ export function setBlending(runtime: Pick<RuntimeState, 'document' | 'emit' | 't
   }, requestId);
 }
 
-type LayerRuntime = HistoryRuntime & Pick<RuntimeState, 'edit' | 'save'>;
+type LayerRuntime = CoverageRuntime & HistoryRuntime & Pick<RuntimeState, 'edit' | 'save'>;
 
 /** Applies the layer action and settles any preview it invalidates before publishing the layer commit. */
 export function changeLayer(runtime: LayerRuntime, command: Command<'layer'>, requestId?: string, policy?: MutationPolicy) {
@@ -696,35 +697,41 @@ export async function withoutPreview(runtime: PreviewRuntime, action: () => Prom
 /**
  * Bakes a raster layer into the raster layer right below it in the same folder with its blend mode and opacity,
  * clipped to the lower layer when that is its clipping base. Both must show, folders included; they are next to
- * each other on the canvas, so the result composites as they did. Returns the lower layer's changed tiles for
+ * each other on the canvas, so the result composites as they did; layer effects become pixels. Returns the lower layer's changed tiles for
  * `renderer.restore`, which reloads them by key.
  */
-async function mergeDown(runtime: Pick<RuntimeState, 'document' | 'edit' | 'save'>, upperId: string) {
+async function mergeDown(
+  runtime: CoverageRuntime & Pick<RuntimeState, 'document' | 'edit' | 'save'>,
+  upperId: string
+) {
   const { document } = runtime;
   const below = siblingBelow(document.nodes, upperId);
-  const shownUpper = document.layers.find((layer) => layer.id === upperId),
-    lower = document.layers.find((layer) => layer.id === below?.id);
-  const own = document.node(upperId);
-  if (!shownUpper || !lower || !own || own.kind === 'group') {
+  const upper = document.node(upperId);
+  if (!upper || upper.kind === 'group' || !below || below.kind === 'group' || below.adjustment) {
     throw new Error('There is no layer below to merge into.');
   }
 
-  // A clipping base shows as Normal inside the group it blends as; merging it down needs its own mode and opacity.
-  const upper = { ...shownUpper, opacity: own.opacity, blend: own.blend };
-  if (!upper.visible || !lower.visible) {
+  const showing = document.layers.filter(({ id, visible }) => visible && (id === upperId || id === below.id));
+  if (showing.length < 2) {
     throw new Error('Show both layers before merging them.');
   }
+
   // Layers clipped to the same base merge unclipped; the merged layer stays clipped to that base.
-  const clipped = !!upper.clipping && !lower.clipping;
-  const within = clipped && !!below && blendsWithClipped(below);
-  // A base that blends as one with its clipped layer keeps its opacity, so the pixels do not take it as well.
-  const merged = await mergeDownTiles(upper, within ? { ...lower, opacity: 1 } : lower, {
-    clipped,
-    within,
-    linear: document.linearBlending(),
-    read: (tile) => loadTile(runtime, tile),
-    stage: (pixels) => stageLayerTile(runtime, pixels)
-  });
+  const clipped = !!upper.clipping && !below.clipping;
+  const within = clipped && blendsWithClipped(below);
+  // A base that blends as one with its clipped layer keeps its opacity and Fill, so the pixels do not take them too.
+  const lower = within ? { ...below, opacity: 1, fill: 1 } : below;
+  const linear = document.linearBlending();
+  const read = (tile: TileData) => loadTile(runtime, tile);
+  const stage = (pixels: Uint8Array) => stageLayerTile(runtime, pixels);
+  let merged: Awaited<ReturnType<typeof mergeDownTiles<TileData>>>;
+  if (upper.effects || below.effects) {
+    await finishEffects(runtime);
+    merged = await mergeStyledTiles(upper, lower, { clipped, coverage: document.effectCoverage, linear, read, stage });
+  } else {
+    merged = await mergeDownTiles(upper, lower, { clipped, within, linear, read, stage });
+  }
+
   const masks = [upper.mask, lower.mask].flatMap((mask) => (mask ? [mask] : []));
   document.mergeDown(upperId, merged);
   return [

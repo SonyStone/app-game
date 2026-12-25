@@ -17,6 +17,7 @@ import { filterPaintSamples } from '../protocol/validate';
 import type { EngineHandoff } from '../storage';
 import { createFailureReporter, systemClock, type Command, type RuntimeClock } from './context';
 import * as edit from './editService';
+import * as effectService from './effectService';
 import * as io from './ioService';
 import * as live from './liveService';
 import { createEditLifecycle } from './lifecycle';
@@ -153,7 +154,10 @@ export function assemblePaintKernel(
     middleware?.connect?.({
       document, modules, frame, view, save: runtime.save, stroke: runtime.stroke, selection: runtime.selection,
       transactions, clock, lifetime, post, failure,
-      whenObserversIdle: () => Promise.all([...observers.values()].map((observer) => observer.whenIdle?.())),
+      whenObserversIdle: () => Promise.all([
+        effectService.finishEffects(runtime),
+        ...[...observers.values()].map((observer) => observer.whenIdle?.())
+      ]),
       shownLayers: () => edit.shownLayers(runtime),
       flushFrame: () => viewport.flushDraw(runtime),
       saveView: () => storage.startWrite(runtime, storage.saveView(runtime)),
@@ -781,6 +785,7 @@ export function assemblePaintKernel(
       case 'redraw': return viewport.redraw(runtime);
       case 'warm-frame': return viewport.warmFrame(runtime);
       case 'autosave': return storage.autosave(runtime);
+      case 'effects': return effectService.updateEffects(runtime);
       case 'save-view': return storage.persistView(runtime, work.timer);
       case 'shutdown': return shutdown();
     }
@@ -805,6 +810,7 @@ export function assemblePaintKernel(
     if (effects.frameDirty) {
       // Keep the legacy clock registration order. A due redraw still enters the same FIFO as a due save.
       viewport.armRedraw(runtime);
+      effectService.scheduleEffects(runtime);
     }
 
     if (effects.observersChanged) {

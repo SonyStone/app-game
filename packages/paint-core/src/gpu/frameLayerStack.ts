@@ -6,9 +6,10 @@ import { blendHow, type BlendHow } from '../blendMath';
 import type { ColorTable } from '../colorTable';
 import type { Point } from '../camera';
 import type { Layer } from '../document';
+import type { EffectCoat } from '../layerEffects';
 import type { LayerMask } from '../layerMask';
 import { stackItems, walkStack } from '../layerStack';
-import { isFlatStack, shownMask, type ShownLayer } from '../layerTree';
+import { isFlatStack, shownMask, type CompositeGroup, type ShownLayer } from '../layerTree';
 import type { DirtyRegion as Region } from './dirtyRegion';
 import * as shader from './shaders';
 import { compositionFormat, type ViewTexture, type ViewTextures } from './targetView';
@@ -110,13 +111,14 @@ export function createFrameLayerStack(root: TgpuRoot, stats: { folderLevels: num
 
   /**
    * Binds the pass that blends `source` onto `base` as `how` says, with the frame's `slot`-th settings: `composite` for
-   * the first four modes, whose Fill is one more opacity, `blendFragment` for the others. `mask` is a mask already drawn.
+   * the first four modes, whose Fill is one more opacity, `blendFragment` for the others. `mask` is a mask already
+   * drawn. `how.flat` paints that color instead of `source`, and `how.solid` takes `source` as opaque.
    */
   function bindBlend(
     view: ViewTextures,
     slot: number,
     textures: { base: ViewTexture; source: ViewTexture; clip: ViewTexture; mask?: ViewTexture },
-    how: BlendHow & { adjustment?: ColorTable },
+    how: BlendHow & { adjustment?: ColorTable; flat?: EffectCoat['effect']['color']; solid?: boolean },
     { clipped, within, inverted }: { clipped: boolean; within?: boolean; inverted: boolean },
     linear: number,
     { origin, stepX, stepY }: PixelPlacement
@@ -125,7 +127,7 @@ export function createFrameLayerStack(root: TgpuRoot, stats: { folderLevels: num
     const flags = (clipped ? 1 : 0) + (inverted ? 2 : 0);
     const { base, source, clip, mask } = textures;
     const { adjustment } = how;
-    if (!isBasicBlend(mode) || adjustment || within) {
+    if (!isBasicBlend(mode) || adjustment || within || how.flat || how.solid) {
       const { pipeline, noise, table } = (extended ??= createExtendedBlend(root));
       const alphaFills = how.alphaFills && fillShapesBlend(how.mode);
       const bound = view.bindBlend(slot, { base, source, clip, mask: mask ?? clip, table: table(adjustment) }, noise);
@@ -138,12 +140,15 @@ export function createFrameLayerStack(root: TgpuRoot, stats: { folderLevels: num
           (alphaFills ? 8 : 0) +
           (adjustment ? 16 : 0) +
           (adjustment?.cube ? 32 : 0) +
-          (within ? 64 : 0),
+          (within ? 64 : 0) +
+          (how.flat ? 128 : 0) +
+          (how.solid ? 256 : 0),
         linear,
         origin: d.vec2f(origin.x, origin.y),
         stepX: d.vec2f(stepX.x, stepX.y),
         stepY: d.vec2f(stepY.x, stepY.y),
-        fill: how.fill
+        fill: how.fill,
+        color: how.flat ? d.vec3f(how.flat[0] / 255, how.flat[1] / 255, how.flat[2] / 255) : d.vec3f()
       });
       return pipeline.with(bound.binding);
     }
@@ -291,17 +296,21 @@ export function createFrameLayerStack(root: TgpuRoot, stats: { folderLevels: num
     let slot = 0;
     /** Each level's result so far, and the folder coverage it keeps for clipped layers right above that folder. */
     const levels: { image: ViewTexture; kept?: ViewTexture }[] = [{ image }];
-    /** Draws `bind`'s pass, which reads the top level's result, into a new texture that becomes the result. */
-    const replaceTop = (bind: (base: ViewTexture) => ReturnType<typeof bindBlend>) => {
-      const level = levels.at(-1)!;
+    /** Draws `pipeline`'s pass into a new texture. */
+    const drawn = (pipeline: ReturnType<typeof bindBlend>) => {
       const target = pool.take();
-      const pipeline = bind(level.image);
       const pass = frame.encoder().beginRenderPass({
         colorAttachments: [{ view: target.render, loadOp: 'clear', storeOp: 'store' }]
       });
       pass.setScissorRect(region.x, region.y, region.width, region.height);
       pipeline.with(pass).draw(3);
       pass.end();
+      return target;
+    };
+    /** Draws `bind`'s pass, which reads the top level's result, into a new texture that becomes the result. */
+    const replaceTop = (bind: (base: ViewTexture) => ReturnType<typeof bindBlend>) => {
+      const level = levels.at(-1)!;
+      const target = drawn(bind(level.image));
       pool.release(level.image);
       level.image = target;
     };
@@ -344,6 +353,99 @@ export function createFrameLayerStack(root: TgpuRoot, stats: { folderLevels: num
       pool.release(image);
       return target;
     };
+    /** Interpolates `from` towards `to` by `amount` times the alpha of `shape` or the coverage drawn into `mask`. */
+    const mixed = (
+      from: ViewTexture,
+      to: ViewTexture,
+      amount: number,
+      { shape, mask }: { shape?: ViewTexture; mask?: ViewTexture } = {}
+    ) => {
+      const factor = shape ?? mask;
+      const bound = factor
+        ? view.bindMasked(slot++, 'fade', { base: from, source: to, mask: factor })
+        : view.bindComposite(slot++, from, to, view.entries.clip, true);
+      bound.settings.write(d.vec4f(amount, shape ? 1 : 0, 0, linear));
+      return drawn((factor ? pipelines.maskedFade : pipelines.fade).with(bound.binding));
+    };
+    /**
+     * Composites `content`, what `group` composites to on its own, onto the top level's result with the effects of
+     * `coats`, in the steps of `styledPixels` of `layerStack`.
+     */
+    const styleOnto = async (
+      content: ViewTexture,
+      group: CompositeGroup,
+      coats: readonly EffectCoat[],
+      clip: ViewTexture | undefined,
+      within: boolean
+    ) => {
+      const level = levels.at(-1)!;
+      const base = level.image;
+      const blended = (image: ViewTexture, how: Parameters<typeof bindBlend>[3], mask?: ViewTexture) =>
+        drawn(
+          bindBlend(
+            view,
+            slot++,
+            { base: image, source: content, clip: (within && clip) || view.entries.clip, mask },
+            how,
+            { clipped: within, within, inverted: false },
+            linear,
+            placement
+          )
+        );
+      /** `image` with `coat` painted onto it, in its place; `under` is what the coats that replace blend with. */
+      const paint = async (image: ViewTexture, under: ViewTexture, { effect, replaces, coverage }: EffectCoat) => {
+        const mask = await drawMask(coverage);
+        const how = { mode: effect.blend, opacity: 1, fill: effect.opacity, alphaFills: true, flat: effect.color };
+        let result: ViewTexture;
+        if (replaces) {
+          const stroke = blended(under, how);
+          result = mixed(image, stroke, 1, { mask });
+          pool.release(stroke);
+        } else {
+          result = blended(image, how, mask);
+        }
+
+        release(image);
+        return result;
+      };
+      /** Gives back a texture made here; the level still needs `base`. */
+      const release = (image: ViewTexture) => {
+        if (image !== base) {
+          pool.release(image);
+        }
+      };
+      let under = base;
+      let outside = base;
+      for (const coat of coats) {
+        if (coat.stage === 'outside') {
+          outside = await paint(outside, base, coat);
+          under = coat.showsThrough ? await paint(under, base, coat) : under;
+        }
+      }
+
+      const { mode, fill } = blendHow(group);
+      let inside = blended(under, { mode, fill, opacity: 1, solid: true });
+      for (const coat of coats) {
+        if (coat.stage === 'inside') {
+          inside = await paint(inside, under, coat);
+        }
+      }
+
+      let result = mixed(outside, inside, 1, { shape: content });
+      for (const image of [outside, inside, under]) {
+        release(image);
+      }
+
+      for (const coat of coats) {
+        if (coat.stage === 'top') {
+          result = await paint(result, base, coat);
+        }
+      }
+
+      level.image = mixed(base, result, group.opacity, { shape: within ? undefined : clip });
+      pool.release(result);
+      pool.release(base);
+    };
     const dropKept = (level: (typeof levels)[number]) => {
       if (level.kept) {
         pool.release(level.kept);
@@ -377,9 +479,12 @@ export function createFrameLayerStack(root: TgpuRoot, stats: { folderLevels: num
         blendOnto(view.entries.layer, howOf(layer), clipTexture, masked, mask?.inverted, !!clip && !!layer.group?.clipRun);
         return true;
       },
-      enter(_group, mode) {
+      enter(_group, mode, clipped) {
         const level = levels.at(-1)!;
-        dropKept(level);
+        if (!clipped) {
+          dropKept(level);
+        }
+
         const image = pool.take();
         if (mode === 'fade') {
           copyRegion(frame, level.image, image, region);
@@ -395,13 +500,27 @@ export function createFrameLayerStack(root: TgpuRoot, stats: { folderLevels: num
         levels.push({ image });
         stats.folderLevels = Math.max(stats.folderLevels, levels.length - 1);
       },
-      async leave(group, mode, drew, keep) {
+      async leave(group, mode, drew, keep, clip) {
         const { image } = levels.pop()!;
         const mask = group.mask;
         // The folder's mask scales its composite, or how far its fade goes, and its coverage for clipped layers.
         const masked = mask && (drew || keep) ? await drawMask(mask) : undefined;
+        const clipTexture = clip && (clip.type === 'group' ? levels.at(-1)!.kept! : view.entries.clip);
+        const within = !!clip && !!group.parent?.clipRun;
+        if (group.coats && mode === 'isolated') {
+          const content = masked ? maskedCopy(image, masked, mask!) : image;
+          await styleOnto(content, group, group.coats, clipTexture, within);
+          if (keep) {
+            levels.at(-1)!.kept = content;
+          } else {
+            pool.release(content);
+          }
+
+          return;
+        }
+
         if (drew && mode === 'isolated') {
-          blendOnto(image, blendHow(group), undefined, masked, mask?.inverted);
+          blendOnto(image, blendHow(group), clipTexture, masked, mask?.inverted, within);
         } else if (drew && mode === 'fade') {
           fadeOnto(image, group.opacity, masked, !!mask?.inverted);
         }

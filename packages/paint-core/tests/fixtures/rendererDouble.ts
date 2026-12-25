@@ -19,6 +19,7 @@ export function createRendererDouble<Overrides extends Partial<Record<keyof Pain
     cancel: vi.fn(),
     reset: vi.fn(),
     restore: vi.fn(),
+    refreshTiles: vi.fn(),
     render: vi.fn(async (..._args: unknown[]) => {}),
     submitted: vi.fn(async () => {}),
     invalidateView: vi.fn(),

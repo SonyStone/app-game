@@ -1,3 +1,4 @@
+import type { LayerEffect } from './layerEffects';
 import type { GroupBlendMode } from './document';
 import type { HalfRounding } from './layerStack';
 import type { PaintIntentReplay } from './intentLog/replay';
@@ -187,6 +188,8 @@ export type PixelReproLayer = {
   /** Whether the layer has a tile at the pixel at all; a layer without one is not drawn. */
   hasTile: boolean;
   mask: { id: string; enabled: boolean; linked: boolean; inverted: boolean; outside: number; coverage: number } | null;
+  /** The layer effects that show, bottom first, each with its coverage at the pixel, 0–255. */
+  effects?: { effect: LayerEffect; coverage: number }[];
 };
 
 /**

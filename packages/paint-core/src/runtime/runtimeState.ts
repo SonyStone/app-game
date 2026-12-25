@@ -6,6 +6,7 @@ import { defaultCamera, type Camera } from '../camera';
 import type { BrushSession, CanvasTargetValue, DocumentObserver, PaintDocument, PaintModules, PaintRenderer, PaintStorage } from '../composition/contracts';
 import type { PreviewTile } from '../composition/documentEdit';
 import type { Layer } from '../document';
+import type { createEffectCoverage } from '../effectCoverage';
 import type { FloatingPixels } from '../gpu/floatingPixels';
 import type { DocumentRect } from '../layersInView';
 import type { StateEvent } from '../protocol';
@@ -165,6 +166,20 @@ export type SaveState = {
   folderPoll?: FolderPoll;
 };
 
+/**
+ * Where layer effects paint, derived from the drawing between strokes; see `scheduleEffects`.
+ * Written by the effect service.
+ */
+export type EffectState = {
+  coverage?: ReturnType<typeof createEffectCoverage>;
+  /** The layer revision the coverage is of. */
+  revision: number;
+  /** An update waits in the queue or runs. */
+  queued: boolean;
+  /** Settles once the update under way, if any, stops. */
+  work: Promise<void>;
+};
+
 /** Tables for one Paint kernel. Phase handlers receive the same tables for the lifetime of the connection. */
 export type RuntimeState = RuntimeContext & {
   admission: AdmissionState;
@@ -177,6 +192,7 @@ export type RuntimeState = RuntimeContext & {
   edit: EditState;
   selection: SelectionState;
   save: SaveState;
+  effects: EffectState;
   /** Written by Live Drawing as it exports tile versions. */
   live: { liveVersions: Map<string, TileData> };
   /** Written by the kernel while connecting document observers. */
@@ -188,7 +204,7 @@ export type RuntimeState = RuntimeContext & {
 
 /** Initializes the tables before any renderer, observer or middleware can inspect them. */
 export function createRuntimeTables(generation: number, document: PaintDocument, clock: RuntimeClock):
-  Pick<RuntimeState, 'admission' | 'batch' | 'operation' | 'view' | 'frame' | 'stroke' | 'edit' | 'selection' | 'save' | 'live' | 'observers'> {
+  Pick<RuntimeState, 'admission' | 'batch' | 'operation' | 'view' | 'frame' | 'stroke' | 'edit' | 'selection' | 'save' | 'effects' | 'live' | 'observers'> {
   const documentState = document.state();
   const now = clock.now();
   return {
@@ -213,6 +229,7 @@ export function createRuntimeTables(generation: number, document: PaintDocument,
       memoryStorage: false, stopped: false, leaseLost: false, importing: false,
       saved: true, saveVersion: 0, savedVersion: 0, pendingSaves: 0
     } satisfies SaveState,
+    effects: { revision: -1, queued: false, work: Promise.resolve() } satisfies EffectState,
     live: { liveVersions: new Map<string, TileData>() },
     observers: new Map<string, ReturnType<DocumentObserver['open']>>()
   };

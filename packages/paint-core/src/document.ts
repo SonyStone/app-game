@@ -23,8 +23,10 @@ import {
   siblingBelow,
   subtreeIds,
   withParent,
+  type EffectCoverage,
   type ShownLayer
 } from './layerTree';
+import type { LayerEffect } from './layerEffects';
 import { packTile, type TileData } from './tilePixels';
 import { canonicalJson, snapshotFeatures } from './documentFeatures';
 export type { BlendMode } from '@app-game/paint-gpu/blendModes';
@@ -63,6 +65,11 @@ export type Layer = {
   adjustment?: ColorTable;
   /** What `adjustment` was made of, for the adjustments Paint can edit; see `setAdjustment` of {@link createDocument}. */
   adjustmentSettings?: AdjustmentSettings;
+  /**
+   * The layer effects Paint draws, bottom first, on the shape the layer has: around it and over its pixels, before its
+   * opacity. The pixels do not have them, and an adjustment shows none.
+   */
+  effects?: readonly LayerEffect[];
   /** What the layer is in the Photoshop document it was opened from; see `PsdOrigin`. */
   psd?: PsdOrigin;
   /** Painting keeps the alpha of the layer's pixels: it recolors them and leaves transparent pixels transparent. */
@@ -111,6 +118,11 @@ export type LayerGroup = {
    * old files.
    */
   alphaFills?: true;
+  /**
+   * The layer effects Paint draws, bottom first, on the shape of what is inside: around it and over it, before its
+   * opacity. A Pass Through folder with effects composites as a Normal one.
+   */
+  effects?: readonly LayerEffect[];
   /** What the folder is in the Photoshop document it was opened from; see `PsdOrigin`. */
   psd?: PsdOrigin;
   /** Always absent: a folder cannot be clipped. */
@@ -235,11 +247,12 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID(), 
   const undo: HistoryEntry[] = [],
     redo: HistoryEntry[] = [];
   let historyBytes = 0;
-  /** `shownLayers` of `nodes`, made again whenever a change replaces `nodes`. */
+  let effectCoverage: EffectCoverage = new Map();
+  /** `shownLayers` of `nodes`, made again whenever a change replaces `nodes` or the coverage of effects. */
   let shown = { nodes, layers: shownLayers(nodes) };
   const shownNow = () => {
     if (shown.nodes !== nodes) {
-      shown = { nodes, layers: shownLayers(nodes) };
+      shown = { nodes, layers: shownLayers(nodes, effectCoverage) };
     }
 
     return shown.layers;
@@ -383,6 +396,23 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID(), 
      */
     get layers(): ShownLayer[] {
       return shownNow() as ShownLayer[];
+    },
+    /**
+     * Gives the layers where their effects paint, as `createEffectCoverage` derives it from `nodes`; effects without
+     * coverage do not show. Not a change of the drawing. Returns whether `coverage` is another map than before.
+     */
+    setEffectCoverage(coverage: EffectCoverage) {
+      if (coverage === effectCoverage) {
+        return false;
+      }
+
+      effectCoverage = coverage;
+      shown = { nodes, layers: shownLayers(nodes, coverage) };
+      return true;
+    },
+    /** Where the effects of nodes paint, as `setEffectCoverage` last gave it. */
+    get effectCoverage() {
+      return effectCoverage;
     },
     /** Changes when committed layer state or persisted features change. Preview stamps leave it alone. */
     get revision() {
@@ -833,8 +863,8 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID(), 
      * removes the tile): every tile the upper layer covers and, when the lower layer has an enabled mask, every tile of
      * the lower layer, since the merge bakes enabled masks into the pixels. Both layers' masks go, enabled or not; their
      * tiles stay in the step for undo. The lower layer keeps its name, visibility and blend mode and becomes active,
-     * painting its pixels. Its opacity and Fill are in the merged pixels, so they reset, except for a base merged with a
-     * layer that blends as one with it (`blendsWithClipped`), which keeps its opacity. Throws when no raster sibling
+     * painting its pixels. Its opacity, Fill and effects are in the merged pixels, so they reset, except that a base
+     * merged with a layer that blends as one with it (`blendsWithClipped`) keeps its opacity and Fill. Throws when no raster sibling
      * is right below, as for the bottom layer of a folder or a folder below.
      */
     mergeDown(upperId: string, merged: ReadonlyMap<string, TileData | undefined>) {
@@ -842,7 +872,7 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID(), 
         lower = siblingBelow(nodes, upperId);
       if (!upper || upper.kind === 'group' || !lower || lower.kind === 'group' || lower.adjustment)
         throw new Error('There is no layer below to merge into.');
-      const opacity = upper.clipping && !lower.clipping && blendsWithClipped(lower) ? lower.opacity : 1;
+      const keeps = !!upper.clipping && !lower.clipping && blendsWithClipped(lower);
       const before = info(),
         activeBefore = active,
         maskBefore = maskTarget;
@@ -867,8 +897,8 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID(), 
             return node;
           }
 
-          const { fill: _fill, ...kept } = withoutContent(withoutMask(node));
-          return { ...kept, opacity } as DocumentNode;
+          const { fill, effects: _effects, ...kept } = withoutContent(withoutMask(node));
+          return (keeps ? { ...kept, ...(fill === undefined ? {} : { fill }) } : { ...kept, opacity: 1 }) as DocumentNode;
         });
       active = lower.id;
       maskTarget = false;

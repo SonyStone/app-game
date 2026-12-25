@@ -2,6 +2,7 @@ import { adjustPixel, blendHow, compositePixel, type BlendHow } from './blendMat
 import { TILE_SIZE } from './brush';
 import { adjustColor, type ColorTable } from './colorTable';
 import { coverageFactors, maskCoverage, type LayerMask } from './layerMask';
+import type { EffectCoat } from './layerEffects';
 import { groupMode, shownMask, type CompositeGroup, type ShownLayer } from './layerTree';
 import { unpackTile, type TileData } from './tilePixels';
 
@@ -63,15 +64,23 @@ export type StackVisitor = {
   layer(layer: ShownLayer, clip: StackClip | undefined, base: boolean): Promise<boolean> | boolean;
   /**
    * Pushes a level for `group`: transparent for `isolated` and `coverage`, a copy of the current level for `fade`.
-   * Ends any clipping base the current level kept.
+   * Ends any clipping base the current level kept, except for a group that is itself `clipped`.
    */
-  enter(group: CompositeGroup, mode: StackLevel): Promise<void> | void;
+  enter(group: CompositeGroup, mode: StackLevel, clipped: boolean): Promise<void> | void;
   /**
    * Pops `group`'s level. When `drew`, an `isolated` level is composited onto the level below with the folder's blend
    * mode and opacity, and a `fade` level replaces it, interpolated from it by the folder's opacity; a `coverage` level
-   * is not composited. With `keep`, clipped siblings follow: the popped level's alpha is their clipping base.
+   * is not composited. With `keep`, clipped siblings follow: the popped level's alpha is their clipping base. With
+   * `clip`, the group shows only within that coverage. A group with effects composites with them even when its
+   * layers drew nothing here, since a shadow reaches beyond its layer.
    */
-  leave(group: CompositeGroup, mode: StackLevel, drew: boolean, keep: boolean): Promise<void> | void;
+  leave(
+    group: CompositeGroup,
+    mode: StackLevel,
+    drew: boolean,
+    keep: boolean,
+    clip: StackClip | undefined
+  ): Promise<void> | void;
 };
 
 /** Why a level is pushed; see {@link StackVisitor}. */
@@ -91,25 +100,26 @@ export async function walkStack(items: readonly StackItem[], visitor: StackVisit
   let drew = false;
   for (const [index, item] of items.entries()) {
     const next = items[index + 1];
-    const clipsNext = next?.type === 'layer' && !!next.layer.clipping;
-    if (item.type === 'layer') {
-      const { layer } = item;
-      // As on a flat stack, a clipped layer with nothing below shows as an ordinary layer and is a base itself.
-      const clipped = !!layer.clipGroup || (!!layer.clipping && base !== 'none');
-      let clip: StackClip | undefined;
-      if (clipped) {
-        if (base === 'none' || base === 'hidden') {
-          continue;
-        }
-
-        // A layer clipped to a folder that composited nothing here, such as an empty one, has a hidden base.
-        if (layer.clipGroup && (base.type !== 'group' || base.group !== layer.clipGroup)) {
-          continue;
-        }
-
-        clip = base;
+    const clipsNext = !!next && !!(next.type === 'layer' ? next.layer : next.group).clipping;
+    const { clipping, clipGroup } = item.type === 'layer' ? item.layer : item.group;
+    // As on a flat stack, a clipped layer with nothing below shows as an ordinary layer and is a base itself.
+    const clipped = !!clipGroup || (!!clipping && base !== 'none');
+    let clip: StackClip | undefined;
+    if (clipped) {
+      if (base === 'none' || base === 'hidden') {
+        continue;
       }
 
+      // A layer clipped to a folder that composited nothing here, such as an empty one, has a hidden base.
+      if (clipGroup && (base.type !== 'group' || base.group !== clipGroup)) {
+        continue;
+      }
+
+      clip = base;
+    }
+
+    if (item.type === 'layer') {
+      const { layer } = item;
       if (!layer.visible || layer.opacity <= 0) {
         if (!clipped) {
           base = 'hidden';
@@ -129,7 +139,10 @@ export async function walkStack(items: readonly StackItem[], visitor: StackVisit
 
     const { group } = item;
     if (!group.visible || group.opacity <= 0) {
-      base = 'hidden';
+      if (!clipped) {
+        base = 'hidden';
+      }
+
       continue;
     }
 
@@ -138,18 +151,22 @@ export async function walkStack(items: readonly StackItem[], visitor: StackVisit
     if (mode === 'pass-through') {
       did = await walkStack(item.items, visitor);
     } else {
-      await visitor.enter(group, mode);
+      await visitor.enter(group, mode, clipped);
       did = await walkStack(item.items, visitor);
-      await visitor.leave(group, mode, did, mode === 'isolated' && clipsNext && did);
+      await visitor.leave(group, mode, did, !clipped && mode === 'isolated' && clipsNext && did, clip);
+    }
+
+    drew ||= did || !!group.coats?.length;
+    if (clipped) {
+      continue;
     }
 
     if (mode !== 'isolated' && clipsNext && did) {
-      await visitor.enter(group, 'coverage');
+      await visitor.enter(group, 'coverage', false);
       await walkStack(item.items, visitor);
-      await visitor.leave(group, 'coverage', true, true);
+      await visitor.leave(group, 'coverage', true, true, undefined);
     }
 
-    drew ||= did;
     base = did ? { type: 'group', group } : 'hidden';
   }
 
@@ -246,9 +263,13 @@ export async function composeStack(
 
       return true;
     },
-    enter(group, mode) {
+    enter(group, mode, clipped) {
       const level = levels.at(-1)!;
-      level.kept = undefined;
+      if (!clipped) {
+        level.kept = undefined;
+        level.rasterBase = undefined;
+      }
+
       levels.push({ image: mode === 'fade' ? level.image.slice() : new Float32Array(pixels * 4) });
       if (mode === 'coverage') {
         coverageDepth++;
@@ -256,7 +277,7 @@ export async function composeStack(
         emit({ type: 'enter', group, mode, image: levels.at(-1)!.image });
       }
     },
-    async leave(group, mode, drew, keep) {
+    async leave(group, mode, drew, keep, clip) {
       const popped = levels.pop()!.image;
       const level = levels.at(-1)!;
       if (mode === 'coverage') {
@@ -266,10 +287,18 @@ export async function composeStack(
       const k = group.mask && (await factors(group.mask));
       // A fade's mask scales how far it goes; any other level's mask scales the folder's own composite.
       const image = k && mode !== 'fade' ? scaledPixels(popped, k) : popped;
-      if (drew && mode === 'isolated') {
-        level.image = stored(
-          compositePixels(level.image, image, { how: blendHow(group), linear, origin, width })
-        );
+      const coverage = clip ? (clip.type === 'layer' ? level.rasterBase : level.kept) : undefined;
+      const options = { clip: coverage, within: !!clip && !!group.parent?.clipRun, linear, origin, width };
+      const { coats } = group;
+      if (coats && mode === 'isolated') {
+        const factorsOf = new Map<EffectCoat, Float32Array>();
+        for (const coat of coats) {
+          factorsOf.set(coat, await factors(coat.coverage));
+        }
+
+        level.image = styledPixels(level.image, image, group, factorsOf, stored, options);
+      } else if (drew && mode === 'isolated') {
+        level.image = stored(compositePixels(level.image, image, { how: blendHow(group), ...options }));
       } else if (drew && mode === 'fade') {
         level.image = stored(fadePixels(level.image, image, group.opacity, linear, k));
       }
@@ -281,6 +310,8 @@ export async function composeStack(
         // A folder that drew nothing adds nothing, though a fading one's level still holds the backdrop it copied.
         const effective = !drew
           ? new Float32Array(image.length)
+          : coats
+            ? image
           : mode === 'isolated'
             ? contribution(image, undefined, group.opacity * (group.fill ?? 1))
             : image;
@@ -573,6 +604,88 @@ export function fadePixels(
     }
 
     out.set(a, index);
+  }
+
+  return out;
+}
+
+/**
+ * `content`, what a layer or folder with effects composites to on its own, composited onto `base` with the effects of
+ * `group.coats`, whose coverage `factorsOf` gives, as Photoshop does. What is under the layer gets the coats around
+ * its shape; what is within it, the content blended as `group` says and then the coats over it; the shape's alpha
+ * tells one from the other. The coats on top follow, and `group.opacity` fades the whole. `clip` and `within` are those
+ * of {@link compositePixels}, and `stored` rounds every step as the screen stores it.
+ */
+function styledPixels(
+  base: Float32Array,
+  content: Float32Array,
+  group: CompositeGroup,
+  factorsOf: ReadonlyMap<EffectCoat, Float32Array>,
+  stored: (image: Float32Array) => Float32Array,
+  options: Omit<Parameters<typeof compositePixels>[2], 'how'>
+): Float32Array {
+  const { linear, clip, within } = options;
+  // Within a clipping base every step blends in its shape; elsewhere the finished image fades by the coverage.
+  const area = within ? options : { ...options, clip: undefined };
+  const alphaOf = (image: Float32Array) => image.filter((_, index) => index % 4 === 3);
+  /** `image` with `coat` painted onto it; `under` is what the coats that replace blend with. */
+  const painted = (image: Float32Array, under: Float32Array, coat: EffectCoat) => {
+    const { effect, replaces } = coat;
+    const factors = factorsOf.get(coat)!;
+    const how: BlendHow = { mode: effect.blend, opacity: 1, fill: effect.opacity, alphaFills: true };
+    const color = flatPixels(effect.color, replaces ? undefined : factors, image.length);
+    if (!replaces) {
+      return stored(compositePixels(image, color, { ...area, how }));
+    }
+
+    return stored(fadePixels(image, stored(compositePixels(under, color, { ...area, how })), 1, linear, factors));
+  };
+  let outside = base;
+  let under = base;
+  for (const coat of factorsOf.keys()) {
+    if (coat.stage === 'outside') {
+      outside = painted(outside, base, coat);
+      under = coat.showsThrough ? painted(under, base, coat) : under;
+    }
+  }
+
+  const { mode, fill } = blendHow(group);
+  let inside = stored(compositePixels(under, solidPixels(content), { ...area, how: { mode, fill, opacity: 1 } }));
+  for (const coat of factorsOf.keys()) {
+    if (coat.stage === 'inside') {
+      inside = painted(inside, under, coat);
+    }
+  }
+
+  let result = stored(fadePixels(outside, inside, 1, linear, alphaOf(content)));
+  for (const coat of factorsOf.keys()) {
+    if (coat.stage === 'top') {
+      result = painted(result, base, coat);
+    }
+  }
+
+  return stored(fadePixels(base, result, group.opacity, linear, clip && !within ? alphaOf(clip) : undefined));
+}
+
+/** An image of `length` values in one straight sRGB `color`, 0–255, at the alpha of `factors`, or opaque. */
+function flatPixels(color: readonly [number, number, number], factors: Float32Array | undefined, length: number) {
+  const out = new Float32Array(length);
+  for (let index = 0; index < length; index += 4) {
+    const alpha = factors ? factors[index / 4]! : 1;
+    out.set([(color[0] / 255) * alpha, (color[1] / 255) * alpha, (color[2] / 255) * alpha, alpha], index);
+  }
+
+  return out;
+}
+
+/** Premultiplied `image` with every pixel that has any alpha made opaque. */
+function solidPixels(image: Float32Array): Float32Array {
+  const out = new Float32Array(image.length);
+  for (let index = 0; index < image.length; index += 4) {
+    const alpha = image[index + 3]!;
+    if (alpha > 0) {
+      out.set([image[index]! / alpha, image[index + 1]! / alpha, image[index + 2]! / alpha, 1], index);
+    }
   }
 
   return out;

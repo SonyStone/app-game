@@ -44,7 +44,8 @@ export function documentHash(state: DocumentHashState, read?: ReadTile): string 
             hashBytes(node.adjustment.ramp),
             node.psd?.label ?? null,
             ...(node.adjustmentSettings ? [canonicalJson(node.adjustmentSettings)] : [])
-          ] : [])
+          ] : []),
+      ...(node.effects ? [canonicalJson(node.effects)] : [])
     ]);
     return state.version === 1
       ? hashRecord([linearBlending, active, layers])

@@ -12,8 +12,10 @@ import { decodePremultiplied, encodePremultiplied } from './colorMixing';
  * How a layer blends. `flags` adds 1 for a layer clipped by `clip`'s alpha, 2 for an inverted mask, 4 for a layer
  * scaled by `mask`, 8 for one whose own transparency joins Fill inside the blend (in the modes `fillShapesBlend`
  * names), 16 for an adjustment, which has no pixels but recolors `base` through `table`, 32 for a table with a cube,
- * and 64 for a clipped layer that lies within the shape `base` fills, `clip`'s alpha, rather than being multiplied by
- * it: the two are composited as if the shape were opaque and take its alpha after. `linear` blends in linear light, as
+ * 64 for a clipped layer that lies within the shape `base` fills, `clip`'s alpha, rather than being multiplied by
+ * it: the two are composited as if the shape were opaque and take its alpha after, 128 for a layer effect, which is
+ * `color` at the alpha of `mask`, or opaque without one, and 256 for the content of a layer with effects, which blends
+ * as if it were opaque wherever it has any alpha. `linear` blends in linear light, as
  * `compositeLayout` says. A backing pixel's document position is `origin + x * stepX + y * stepY`, which keeps
  * Dissolve's grain on the drawing.
  */
@@ -25,7 +27,8 @@ export const BlendSettings = d.struct({
   origin: d.vec2f,
   stepX: d.vec2f,
   stepY: d.vec2f,
-  fill: d.f32
+  fill: d.f32,
+  color: d.vec3f
 });
 
 export const blendLayout = tgpu.bindGroupLayout({
@@ -78,6 +81,13 @@ export const blendFragment = tgpu.fragmentFn({ in: { position: d.builtin.positio
   const encodedBase = std.div(stored, shape);
 
   let encodedSource = std.textureLoad(blendLayout.$.layer, pixel, 0);
+  if ((flags & 128) !== 0) {
+    encodedSource = std.mul(d.vec4f(settings.color, 1), coverage);
+    coverage = 1;
+  }
+  if ((flags & 256) !== 0 && encodedSource.a > 0) {
+    encodedSource = std.div(encodedSource, encodedSource.a);
+  }
   if ((flags & 16) !== 0) {
     encodedSource = d.vec4f(0);
     if (encodedBase.a > 0) {

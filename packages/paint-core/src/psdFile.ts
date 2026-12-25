@@ -1,10 +1,8 @@
-import { blendModes } from '@app-game/paint-gpu/blendModes';
 import {
   decoratePsdLayers,
   psdAdjustmentTable,
   readPsdLayers,
   writePsd,
-  type PsdBlend,
   type PsdDocument,
   type PsdLayer,
   type PsdLayerDecoration,
@@ -18,7 +16,6 @@ import type { Camera, ViewSize } from './camera';
 import type { ColorTable } from './colorTable';
 import {
   MAX_LAYERS,
-  type BlendMode,
   type DocumentNode,
   type Layer,
   type LayerGroup,
@@ -26,10 +23,13 @@ import {
   type PsdSource
 } from './document';
 import { imageTiles } from './imageTiles';
+import { createEffectCoverage } from './effectCoverage';
+import { fromPsdEffect, toPsdEffect } from './layerEffects';
 import { coverageTile, effectiveCoverage, MASK_TILE_PIXELS, maskCoverage, type LayerMask } from './layerMask';
 import type { DocumentRect } from './layersInView';
 import { composeStack, quantized, tileSources } from './layerStack';
-import { layerTree, MAX_FOLDERS, parentKey, shownLayers } from './layerTree';
+import { paintBlend, psdBlend } from './psdBlend';
+import { layerTree, MAX_FOLDERS, parentKey, shownLayers, type ShownLayer } from './layerTree';
 import { packTile, TILE_BYTES, unpackTile, type TileData } from './tilePixels';
 import { writeLargePsd } from './writeLargePsd';
 
@@ -216,7 +216,7 @@ function folderRecord(folder: LayerGroup, end: boolean): PsdLayer {
 
 /** Whether a flat document says all there is about `node`. */
 function isOrdinary(node: DocumentNode) {
-  return node.kind !== 'group' && !node.mask && !node.adjustment && !node.alphaFills && !node.clipsApart && !node.psd;
+  return node.kind !== 'group' && !node.mask && !node.adjustment && !node.alphaFills && !node.clipsApart && !node.effects && !node.psd;
 }
 
 /** What `node`'s record has beyond the flat document's: its folder, mask and further blending, relative to `canvas`. */
@@ -231,6 +231,7 @@ async function decoration(
     alphaFills: !!node.alphaFills,
     ...(node.mask ? { mask: await psdMask(node.mask, canvas, read) } : {}),
     ...(node.kind !== 'group' && node.adjustmentSettings ? { settings: node.adjustmentSettings } : {}),
+    ...(node.effects ? { effects: node.effects.map(toPsdEffect) } : {}),
     ...(node.psd ? { record: node.psd.record } : {})
   };
 }
@@ -295,9 +296,13 @@ async function composeCanvas(
 
 /** Composites `nodes` tile by tile on the CPU, as the canvas shows them. */
 function cpuComposer(nodes: readonly DocumentNode[], read: (data: TileData) => Promise<Uint8Array>, linear: boolean) {
-  const layers = shownLayers(nodes);
   const load = async (data: TileData) => (data instanceof Uint8Array ? data : await read(data));
+  let shown: Promise<readonly ShownLayer[]> | undefined;
   return async (rect: DocumentRect) => {
+    shown ??= createEffectCoverage(read)
+      .update(nodes, linear)
+      .then(({ coverage }) => shownLayers(nodes, coverage));
+    const layers = await shown;
     const out = new Uint8Array(rect.width * rect.height * 4);
     for (const key of tileKeys(rect)) {
       const { read: pixels, readMask } = tileSources(key, load);
@@ -397,6 +402,7 @@ export async function readPsdFile(
       ...(source.fill < 1 ? { fill: source.fill } : {}),
       ...(source.clipsApart ? { clipsApart: true as const } : {}),
       ...(source.alphaFills ? { alphaFills: true as const } : {}),
+      ...(source.drawnEffects.length ? { effects: source.drawnEffects.map(fromPsdEffect) } : {}),
       ...(origin ? { psd: origin } : {}),
       ...(mask ? { mask } : {})
     };
@@ -443,7 +449,7 @@ export async function readPsdFile(
       ...(depth > 8 ? { depth } : {}),
       ...(mode === 3 ? {} : { mode: colorModes[mode] ?? 'another color mode' }),
       notShown: nodes.filter(({ psd }) => psd?.effects || psd?.hidden).length,
-      flattened: source ? 0 : psd.nodes.filter(({ content, effects }) => content !== 'pixels' || effects.length).length
+      flattened: source ? 0 : psd.nodes.filter(({ content, undrawnEffects }) => content !== 'pixels' || undrawnEffects.length).length
     },
     ...(source ? { psdSource: { width, height, length: source.length, pieces: await cutSource(source, capture) } } : {})
   };
@@ -527,7 +533,7 @@ function psdOrigin(node: PsdLayerNode, unknownAdjustment: boolean): PsdOrigin | 
     record: node.record,
     ...(node.content === 'pixels' ? {} : { content: kebab(node.content) as PsdOrigin['content'] }),
     ...(node.label ? { label: node.label } : {}),
-    ...(node.effects.length ? { effects: node.effects } : {}),
+    ...(node.undrawnEffects.length ? { effects: node.undrawnEffects } : {}),
     ...(hidden.length ? { hidden } : {})
   };
 }
@@ -697,17 +703,6 @@ function copyCompositeTile(
 
 /** Bounds render scratch independently of the canvas area. */
 const compositeTileSize = 512;
-
-/** The codec names the modes as Paint does, in camel case. */
-function psdBlend(blend: BlendMode): PsdBlend {
-  return blend.replace(/-(.)/g, (_, letter: string) => letter.toUpperCase()) as PsdBlend;
-}
-
-/** The mode of `blend`; Pass Through, which belongs to groups, and names the codec may add read as Normal. */
-function paintBlend(blend: string): BlendMode {
-  const mode = blend.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`) as BlendMode;
-  return blendModes.includes(mode) ? mode : 'normal';
-}
 
 /** The smallest rectangle around the pixels with alpha in premultiplied tiles keyed `"x,y"`. */
 function alphaBounds(tiles: Map<string, Uint8Array>): DocumentRect | undefined {

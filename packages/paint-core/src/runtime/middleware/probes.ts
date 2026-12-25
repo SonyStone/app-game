@@ -194,6 +194,7 @@ export function createDebugService(
           kind: probe.kind,
           provenance: await wait(inspectPixel({
             nodes,
+            effectCoverage: document.effectCoverage,
             linearBlending,
             ...rounding,
             revision: document.revision,

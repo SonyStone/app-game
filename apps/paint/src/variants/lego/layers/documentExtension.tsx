@@ -1,4 +1,5 @@
 import { fillShapesBlend } from '@app-game/paint-core/blendModes';
+import { effectNames } from '@app-game/paint-core/layerEffects';
 import { createMemo, For, Show, untrack } from 'solid-js';
 import type { LegoServices } from '../LegoServices';
 import type { LayersStripExtension } from './layersExtension';
@@ -10,9 +11,9 @@ import { LegoSlider } from './LegoSlider';
  * What the drawing's layers show beyond the shared strip, only on the layers that have it:
  *
  * - Fill beside Opacity, where it does something Opacity does not: in the modes that take it inside the blend, on a
- *   layer with Photoshop effects, which Fill leaves alone, and where it was lowered already;
- * - one small badge on a layer that is more than pixels in the Photoshop document it came from, and one popover row
- *   that opens the details, in place of a control for every such setting.
+ *   layer with effects, which Fill leaves alone, and where it was lowered already;
+ * - one small badge on a layer that has effects or is more than pixels in the Photoshop document it came from, and one
+ *   popover row that opens the details, in place of a control for every such setting.
  */
 export function createDocumentExtension(
   state: LegoServices['document']['state'],
@@ -36,7 +37,7 @@ export function createDocumentExtension(
       const fill = createMemo(() => untrack(() => model.properties)(id()).fill);
       const useful = () => {
         const node = nodes().get(id());
-        return !!node && (fillShapesBlend(node.blend) || (node.fill ?? 1) < 1 || !!node.psd?.effects?.length);
+        return !!node && (fillShapesBlend(node.blend) || (node.fill ?? 1) < 1 || !!node.effects || !!node.psd?.effects);
       };
       return (
         <Show when={useful() && fill()}>
@@ -53,9 +54,11 @@ export function createDocumentExtension(
         offered: (layer) => !!badge(nodes().get(layer.id)),
         summary: (layer) => badge(nodes().get(layer().id))?.title,
         body: (layer) => {
-          const origin = () => nodes().get(layer().id)?.psd;
+          const node = () => nodes().get(layer().id);
+          const origin = () => node()?.psd;
           return (
             <div class={styles.originPage}>
+              <Show when={effectList(node())}>{(names) => <p>Effects: {names()}. They follow what you paint.</p>}</Show>
               <Show when={contents[origin()?.content ?? 'none']}>{(text) => <p>{text()}</p>}</Show>
               <Show when={notShown(origin()).length}>
                 <p>The canvas does not show these yet. A saved PSD keeps them:</p>
@@ -81,15 +84,21 @@ function badge(node: DocumentNode | undefined): { text: string; title: string } 
   // An adjustment edited here is its settings, whatever document it came from.
   const editable = node?.kind === 'raster' && !!node.adjustmentSettings;
   const kind = origin?.content && !editable ? kinds[origin.content] : undefined;
-  if (!kind && !missing.length) {
+  const effects = effectList(node);
+  if (!kind && !effects && !missing.length) {
     return undefined;
   }
 
   const name = origin?.label ?? kind?.title;
   return {
     text: kind?.text ?? 'fx',
-    title: [name, missing.length ? `${missing.length} not shown` : undefined].filter(Boolean).join(', ')
+    title: [name, effects, missing.length ? `${missing.length} not shown` : undefined].filter(Boolean).join(', ')
   };
+}
+
+/** The names of the effects the canvas shows on `node`, each once. */
+function effectList(node: DocumentNode | undefined): string | undefined {
+  return node?.effects && [...new Set(node.effects.map(({ kind }) => effectNames[kind]))].join(', ');
 }
 
 /** The settings of a layer that only a saved PSD has, by name. */

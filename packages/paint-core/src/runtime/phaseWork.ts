@@ -11,6 +11,7 @@ export type PhaseWork =
   | { kind: 'target'; id: string; target: CanvasTargetValue | undefined }
   | { kind: 'redraw' | 'warm-frame' }
   | { kind: 'autosave' }
+  | { kind: 'effects' }
   | { kind: 'save-view'; timer: ReturnType<RuntimeClock['setTimeout']> }
   | { kind: 'shutdown' };
 

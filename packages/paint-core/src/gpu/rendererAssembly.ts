@@ -602,6 +602,7 @@ async function assemblePaintRenderer(
         for (const chain of [layer.group, layer.clipGroup]) {
           for (let folder = chain; folder; folder = folder.parent) {
             if (folder.mask) present.add(folder.mask.id);
+            for (const { coverage } of folder.coats ?? []) present.add(coverage.id);
           }
         }
       }
@@ -616,6 +617,15 @@ async function assemblePaintRenderer(
       }
 
       recomposite();
+    },
+    /** Redraws where derived tiles changed, such as the coverage of layer effects, and reloads them on demand. */
+    refreshTiles(changes: readonly Pick<TileChange, 'layerId' | 'key'>[]) {
+      const changed = new Set(changes.map((change) => tileId(change.layerId, change.key)));
+      residency.releaseWhere((id) => changed.has(id));
+      displayCache.removeWhere((id) => changed.has(id));
+      for (const { key } of changes) {
+        targets.mark(key);
+      }
     },
     /** Rebuilds the viewport without evicting tile resources. Also permits comparison with a full redraw. */
     invalidateView() {

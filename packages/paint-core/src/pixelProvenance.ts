@@ -8,15 +8,17 @@ import type {
   Rgba8
 } from './debugProtocol';
 import type { BlendMode, DocumentNode, Layer, LayerGroup } from './document';
-import { effectiveCoverage, maskCoverageAt, type LayerMask } from './layerMask';
+import { effectiveCoverage, maskCoverageAt, newMask, type LayerMask } from './layerMask';
 import { composeStack, quantized, type HalfRounding, type StackEvent } from './layerStack';
-import { clipBases, shownLayers, type ShownLayer } from './layerTree';
+import { clipBases, shownLayers, type EffectCoverage } from './layerTree';
 import { leafHash } from './tileHash';
 import { pixelAt, type TileData } from './tilePixels';
 
 /** What {@link inspectPixel} reads of the document; the committed state between edits. */
 export type PixelInspection = {
   nodes: readonly DocumentNode[];
+  /** Where the effects of nodes paint; effects without coverage are left out, as on the screen. */
+  effectCoverage?: EffectCoverage;
   linearBlending: boolean;
   /** How the device the document renders on rounds its 16-bit float composition levels. */
   halfRounding: HalfRounding;
@@ -36,14 +38,23 @@ export type PixelInspection = {
  * version from storage.
  */
 export async function inspectPixel(
-  { nodes, linearBlending, halfRounding, halfRoundingAssumed = false, revision, documentHash, transient }: PixelInspection,
+  {
+    nodes,
+    effectCoverage = new Map(),
+    linearBlending,
+    halfRounding,
+    halfRoundingAssumed = false,
+    revision,
+    documentHash,
+    transient
+  }: PixelInspection,
   point: { x: number; y: number },
   read: (tile: TileData) => Promise<Uint8Array>
 ): Promise<PixelProvenance> {
   checkPixelPoint(point);
   const inBounds = Number.isSafeInteger(point.x) && Number.isSafeInteger(point.y);
   const tile = tileAt(point.x, point.y);
-  const { slices, hashes } = inBounds ? await readNodes(nodes, tile, read) : { slices: [], hashes: [] };
+  const { slices, hashes } = inBounds ? await readNodes(nodes, effectCoverage, tile, read) : { slices: [], hashes: [] };
   const { composite, steps } = await composeSlices(slices, linearBlending, halfRounding, point);
   const clips = clipBases(nodes);
   const byId = new Map(nodes.map((node) => [node.id, node]));
@@ -139,6 +150,7 @@ type NodeHashes = { tile: string | null; mask: string | null };
  */
 async function readNodes(
   nodes: readonly DocumentNode[],
+  effectCoverage: EffectCoverage,
   { tx, ty, lx, ly }: PixelProvenance['tile'],
   read: (tile: TileData) => Promise<Uint8Array>
 ) {
@@ -154,6 +166,11 @@ async function readNodes(
     const tileHash = data && bytes ? leafHash(data, bytes) : null;
     const maskData = node.mask?.tiles.get(key);
     const maskBytes = maskData && (await read(maskData));
+    const masks = effectCoverage.get(node.id);
+    const effects = masks && node.effects?.map((effect, index) => {
+      const { tiles, outside } = masks[index]!;
+      return { effect, coverage: maskCoverageAt(tiles.get(key), outside, offset) };
+    });
     slices.push({
       id: node.id,
       parentId: node.parentId ?? null,
@@ -177,7 +194,8 @@ async function readNodes(
             outside: node.mask.outside,
             coverage: maskCoverageAt(maskBytes, node.mask.outside, offset)
           }
-        : null
+        : null,
+      ...(effects ? { effects } : {})
     });
     hashes.push({
       tile: tileHash,
@@ -204,9 +222,18 @@ async function composeSlices(
   const nodes = slices.map(sliceNode);
   const values = new Map(slices.map((slice) => [slice.id, slice]));
   const coverage = new Map(slices.flatMap(({ mask }) => (mask ? [[mask.id, mask.coverage] as const] : [])));
+  const effectCoverage = new Map(
+    slices.flatMap(({ id, effects }) =>
+      effects ? [[id, effects.map(({ coverage: value }, index) => effectMask(`${id}:effect-${index}`, value))] as const] : []
+    )
+  );
+  for (const mask of [...effectCoverage.values()].flat()) {
+    coverage.set(mask.id, mask.outside);
+  }
+
   const events: StackEvent[] = [];
   const composite = await composeStack(
-    shownLayers(nodes) as readonly ShownLayer[],
+    shownLayers(nodes, effectCoverage),
     1,
     (layer) => {
       const slice = values.get(layer.id)!;
@@ -219,6 +246,11 @@ async function composeSlices(
     { gpuStorage: { halfRounding }, origin, width: 1 }
   );
   return { composite, steps: levelSteps(nodes, events) };
+}
+
+/** The coverage of an effect, `coverage` everywhere. */
+function effectMask(id: string, coverage: number): LayerMask {
+  return { ...newMask(id), outside: coverage };
 }
 
 /** A node of the stack with no tiles; its mask is looked up by id. */
@@ -235,6 +267,7 @@ function sliceNode(slice: PixelReproLayer): DocumentNode {
     ...(slice.fill === undefined ? {} : { fill: slice.fill }),
     ...(slice.clipsApart ? { clipsApart: true as const } : {}),
     ...(slice.clipping ? { clipping: true } : {}),
+    ...(slice.effects ? { effects: slice.effects.map(({ effect }) => effect) } : {}),
     ...(mask ? { mask } : {})
   };
   if (slice.kind === 'group') {

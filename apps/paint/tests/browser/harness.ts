@@ -10,6 +10,7 @@ import { verifyFlowAccumulation } from '../gpu/flowAccumulationVerification';
 import { verifyLargeBrush } from '../gpu/largeBrushVerification';
 import { verifyLayerComposite } from '../gpu/layerCompositeVerification';
 import { verifyBlendModes } from '../gpu/blendModeVerification';
+import { verifyLayerEffects } from '../gpu/layerEffectVerification';
 import { verifyIsolatedFolders } from '../gpu/isolatedFolderVerification';
 import { verifyLayerFolders } from '../gpu/layerFolderVerification';
 import { verifyLayerMasks } from '../gpu/layerMaskVerification';
@@ -82,6 +83,7 @@ export const verifications = {
   'layer-merge': verifyLayerMerge,
   'layer-folders': verifyLayerFolders,
   'blend-modes': verifyBlendModes,
+  'layer-effects': verifyLayerEffects,
   'isolated-folders': verifyIsolatedFolders,
   'layer-masks': verifyLayerMasks,
   'pixel-provenance': verifyPixelProvenance,
