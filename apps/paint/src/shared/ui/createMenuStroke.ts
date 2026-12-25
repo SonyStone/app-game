@@ -33,6 +33,11 @@ export function createMenuStroke(
      * did. Call from the pointer's own release, with the listeners that follow it gone.
      */
     release(at: MenuPoint, pointerId: number): 'value' | 'item' | undefined {
+      if (value?.taken) {
+        // A hovering pen may tell the last of its way only as the button is let go.
+        slide(at);
+      }
+
       const ended = value;
       value = undefined;
       mark(undefined);
@@ -91,11 +96,19 @@ export function createMenuStroke(
 
     // Crossing a value on the way to another part also moves a little along it: a step across starts the count anew.
     const from = value?.element === found.element ? value.from : at;
-    const moved = { x: Math.abs(at.x - from.x), y: Math.abs(at.y - from.y) };
-    const [along, aside] = found.value.vertical() ? [moved.y, moved.x] : [moved.x, moved.y];
-    const across = aside > acrossDistance;
-    const taken = !across && along >= alongDistance && found.value.begin();
-    value = { element: found.element, offered: found.value, from: across || taken ? at : from, taken };
+    const vertical = found.value.vertical();
+    const moved = { x: at.x - from.x, y: at.y - from.y };
+    const across = Math.abs(vertical ? moved.x : moved.y) > acrossDistance;
+    const along = vertical ? moved.y : moved.x;
+    const taken = !across && Math.abs(along) >= alongDistance && found.value.begin();
+    value = { element: found.element, offered: found.value, from: across ? at : from, taken };
+
+    if (taken) {
+      // Counted from where the value was taken, however far the stroke came between two of the pointer's events.
+      const step = Math.sign(along) * alongDistance;
+      value.from = vertical ? { x: from.x, y: from.y + step } : { x: from.x + step, y: from.y };
+      slide(at);
+    }
   }
 
   /** The menu's enabled button at a point. */

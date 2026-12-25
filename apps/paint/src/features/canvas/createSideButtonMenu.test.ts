@@ -102,10 +102,12 @@ it('slides a value the stroke moves along, keeps it on release and puts the menu
   drag([110, 60], [118, 61], [130, 62]);
   expect(value.begin).toHaveBeenCalledTimes(1);
   expect(menu!.querySelector('button')!.hasAttribute('data-pointed')).toBe(true);
-  // From where it was taken, so that the value does not jump to the pen.
+  // From where it was taken, 14 px along it, so that the value neither jumps to the pen nor loses a fast stroke.
   drag([170, 90]);
-  expect(value.move).toHaveBeenLastCalledWith({ x: 40, y: 28 });
-  send('pointerup', { x: 170, y: 90, button: 2 });
+  expect(value.move).toHaveBeenLastCalledWith({ x: 46, y: 30 });
+  // The last of the way may come only with the release.
+  send('pointerup', { x: 190, y: 90, button: 2 });
+  expect(value.move).toHaveBeenLastCalledWith({ x: 66, y: 30 });
   expect(value.end).toHaveBeenCalledTimes(1);
   expect(value.cancel).not.toHaveBeenCalled();
   expect(chosen).not.toHaveBeenCalled();
