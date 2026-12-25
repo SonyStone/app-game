@@ -1,3 +1,4 @@
+import type { Point } from '@app-game/paint-core/camera';
 import { createEffect, createMemo, createSignal, onSettled, Show } from 'solid-js';
 import { layerUnder } from '../../../features/layers';
 import { SketchIcon } from '../../../shared/ui/SketchIcon';
@@ -26,8 +27,9 @@ export const layerHerePart = definePart({
     });
 
     return {
+      /** The menu was called over a place of the drawing, whether its layers are known yet or not. */
       get place() {
-        return found() !== undefined;
+        return f.mode === 'live' && s.workspace.penPoint() !== undefined;
       },
       get next() {
         return next();
@@ -94,7 +96,8 @@ export const layerHerePart = definePart({
  * known and in previews. Follows the drawing while the menu stays open.
  */
 function createLayersUnderPen(services: LegoServices, frame: PartBinding) {
-  const [found, setFound] = createSignal<readonly string[]>();
+  /** The last answer and the place it is of; another call of the menu makes it stale at once. */
+  const [answer, setAnswer] = createSignal<{ point: Point; layers: readonly string[] }>();
   let latest = 0;
 
   createEffect(
@@ -104,20 +107,17 @@ function createLayersUnderPen(services: LegoServices, frame: PartBinding) {
     },
     ({ point }) => {
       const request = ++latest;
-      if (!point) {
-        setFound(undefined);
-        return;
+      if (point) {
+        void services.document.layersAt(point).then((result) => {
+          if (request === latest) {
+            setAnswer({ point, layers: result.unwrapOr([]) });
+          }
+        });
       }
-
-      void services.document.layersAt(point).then((result) => {
-        if (request === latest) {
-          setFound(result.unwrapOr([]));
-        }
-      });
     }
   );
 
-  return found;
+  return () => (answer()?.point === services.workspace.penPoint() ? answer()?.layers : undefined);
 }
 
 /** Asks for layer thumbnails while mounted. */

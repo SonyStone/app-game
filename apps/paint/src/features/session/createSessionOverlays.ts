@@ -42,12 +42,15 @@ export function createSessionOverlays(options: {
   });
   const selectionGuard = createSelectionGuard({ summary: selection.summary });
 
-  // An open polygon's next edge follows the hovering pointer.
+  // An open polygon's next edge follows the hovering pointer, and stays under it as the view moves.
   createEffect(
-    () => (selection.tool() === 'polygon' && selection.drawing() ? cursor() : undefined),
+    () => {
+      const point = selection.tool() === 'polygon' && selection.drawing() ? cursor() : undefined;
+      return point && screenToWorld(point, camera.camera(), size());
+    },
     (point) => {
       if (point) {
-        selection.hover(screenToWorld(point, camera.current(), size()));
+        selection.hover(point);
       }
     }
   );

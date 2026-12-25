@@ -1,3 +1,4 @@
+import type { Point } from '@app-game/paint-core/camera';
 import { createEffect, createSignal, Show } from 'solid-js';
 import { path } from '../../../features/properties';
 import { SketchIcon } from '../../../shared/ui/SketchIcon';
@@ -18,18 +19,19 @@ export const colorHerePart = definePart({
   icon: 'picker',
   endsMenu: true,
   needs: (s, f) => {
-    const [seen, setSeen] = createSignal<string | null>();
+    /** The last sample and where it was taken; another call of the menu makes it stale at once. */
+    const [sample, setSample] = createSignal<{ point: Point; color: string | null }>();
+    const seen = () => (sample()?.point === s.workspace.penPoint() ? sample()?.color : undefined);
     let latest = 0;
 
     createEffect(
       () => (f.mode === 'live' && s.document.ready() ? s.workspace.penPoint() : undefined),
       (point) => {
         const request = ++latest;
-        setSeen(undefined);
         if (point) {
           void s.color.at(point).then((picked) => {
             if (request === latest && picked.isOk()) {
-              setSeen(picked.value.color);
+              setSample({ point, color: picked.value.color });
             }
           });
         }
@@ -37,9 +39,13 @@ export const colorHerePart = definePart({
     );
 
     return {
-      /** The color under the called menu; null where nothing shows, undefined without such a place. */
+      /** The menu was called over a place of the drawing, whether its color is known yet or not. */
+      get place() {
+        return f.mode === 'live' && s.workspace.penPoint() !== undefined;
+      },
+      /** The color under the called menu; null where nothing shows, undefined until it is known. */
       get color() {
-        return s.workspace.penPoint() && seen();
+        return seen();
       },
       get chosen() {
         return seen() === s.properties.bind(path.color.value).read();
@@ -60,8 +66,9 @@ export const colorHerePart = definePart({
       class={styles.colorHere}
       style={{ background: props.color ?? undefined }}
       data-seen={props.color ? '' : undefined}
-      aria-label={props.color ? `Color here: ${props.color}` : 'Pick a color from the drawing'}
-      aria-pressed={props.color ? (props.chosen ? 'true' : 'false') : props.armed ? 'true' : 'false'}
+      aria-label={props.color ? `Color here: ${props.color}` : props.place ? 'Color here' : 'Pick a color from the drawing'}
+      aria-pressed={(props.color ? props.chosen : props.armed) ? 'true' : 'false'}
+      disabled={props.place && !props.color}
       onClick={() => props.onPress(props.color)}
     >
       <Show when={props.color} fallback={<SketchIcon name="picker" size={20} />}>
