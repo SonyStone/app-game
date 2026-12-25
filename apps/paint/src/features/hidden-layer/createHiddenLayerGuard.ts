@@ -2,14 +2,14 @@ import { makeTimer } from '@solid-primitives/timer';
 import { createMemo, createSignal, onCleanup } from 'solid-js';
 
 /**
- * Refuses brush and eraser contacts while the active layer cannot take paint, which the drawing engine would ignore
+ * Refuses contacts of the tools that put down color while the active layer cannot take paint, which the drawing engine would ignore
  * without a word, and says why instead: the layer is hidden, a folder it is in is hidden, or the active node is a
  * folder or an adjustment, which have no pixels of their own. `notice` names the layer, and the hidden folder, until that changes, the
  * notice is dismissed, or {@link noticeMs} pass. Pen and mouse contacts only; touch keeps navigating and Alt/Option
  * is left to color picking. Must be created within a Solid owner.
  */
 export function createHiddenLayerGuard(options: {
-  /** Whether the active tool paints with strokes: the brush or the eraser. */
+  /** Whether the active tool puts down color: the brush, the eraser, the fill or the gradient. */
   paints: () => boolean;
   /** The active node, if any, as {@link paintTarget} reads it from the engine state. */
   layer: () => PaintTarget | undefined;

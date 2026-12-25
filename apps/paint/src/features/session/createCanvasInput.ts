@@ -30,8 +30,8 @@ import type { SessionTools } from './createSessionTools';
  * 2. `layer-picker` — The next contact after arming it chooses a layer by its paint, also from a hidden layer.
  * 3. `transform` — An active transform consumes non-touch contacts (dragging outside a warp moves it) so tool actions,
  *    Mixer loads and strokes cannot start mid-transform.
- * 4. `hidden-layer` — Non-Alt brush/eraser contacts on a hidden layer or folder show a refusal notice instead of
- *    silently dropping a stroke.
+ * 4. `hidden-layer` — Non-Alt contacts of the brush, eraser, fill or gradient on a hidden layer, folder or
+ *    adjustment show a refusal notice instead of silently dropping them.
  * 5. `mixer` — Mixer Brush Alt/Option or armed canvas-load samples paint into the reservoir. Color-painting tools
  *    never enable it, so it cannot shadow the color picker.
  * 6. `local-undo` — Active local-undo tool claims pen/mouse contacts for mask brushing, lassoing, or tapping ahead of
@@ -70,7 +70,7 @@ export function createSessionCanvasRouter(actions: {
     },
     {
       id: 'hidden-layer',
-      priority: 'refuses non-Alt brush/eraser strokes on a hidden layer or folder before painting starts',
+      priority: 'refuses non-Alt contacts of painting tools on a hidden layer, folder or adjustment before they start',
       action: admitted(actions.hiddenLayer, { modal: 'edit' })
     },
     {

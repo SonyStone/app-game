@@ -131,7 +131,7 @@ export function createSessionTools(options: {
   });
 
   const hiddenLayer = createHiddenLayerGuard({
-    paints: paintsWithBrush,
+    paints: () => paintsWithBrush() || paintsSelection(tool()),
     layer: () => paintTarget(engine.state())
   });
 

@@ -63,7 +63,7 @@ export function editedLayer(context: Pick<DocumentEditContext, 'active' | 'mask'
   }
 
   if (!context.active) {
-    throw new Error('Select a layer: a folder has no pixels of its own to edit.');
+    throw new Error('Select a layer with pixels: folders and adjustments have none of their own to edit.');
   }
 
   return context.active;
