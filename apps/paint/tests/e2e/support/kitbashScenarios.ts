@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { expect } from './fixtures';
 import { UxScenarioTracer, type UxScenarioResult } from './uxProfiler';
 
@@ -49,33 +49,30 @@ export async function runKitbashScenarios(
     const { activeId, nodes } = await layers();
     return nodes.find((node) => node.id === activeId)!;
   };
-  /** Opens the layers where the workspace keeps them behind a button. */
-  const openLayers = async (t: UxScenarioTracer) => {
-    if (workspace !== 'photoshop' && (await page.locator('[data-owned]').count()) === 0) {
-      await press(t, 'Layers', 'menu', 'layers');
+  /** Presses `target` among the layers, in the stroke that opens them where the workspace keeps them behind a button. */
+  const inLayers = async (t: UxScenarioTracer, label: string, target: Locator) => {
+    if (workspace === 'procreate' && (await page.locator('[data-owned]').count()) === 0) {
+      await t.strokeOpener(label, part('layers'), target);
+    } else {
+      await t.click(label, 'tap', target);
     }
-  };
-  /** The active layer's blend mode, opacity and adjustments: over the layers, or in Zen mode in the pen menu itself. */
-  const layerPart = async (t: UxScenarioTracer, id: 'blend' | 'layer-opacity' | 'adjust') => {
-    if (workspace === 'procreate') {
-      await openLayers(t);
-      return part({ blend: 'layers-blend', 'layer-opacity': 'layers-opacity', adjust: 'layers-adjust' }[id]);
-    }
-
-    if (workspace === 'zen' && (await part(id).count()) === 0) {
-      await t.callPenMenu();
-    }
-
-    return part(id);
   };
   const fade = async (t: UxScenarioTracer) => {
-    await t.dragBy('Layer opacity', 'drag', await layerPart(t, 'layer-opacity'), -30, 0);
+    if (workspace === 'zen') {
+      await t.slidePenMenu('Layer opacity', part('layer-opacity'), -30);
+    } else if (workspace === 'procreate' && (await page.locator('[data-owned]').count()) === 0) {
+      await t.strokeOpener('Layer opacity', part('layers'), part('layers-opacity'), { dx: -30 });
+    } else {
+      await t.dragBy('Layer opacity', 'drag', part(workspace === 'procreate' ? 'layers-opacity' : 'layer-opacity'), -30, 0);
+    }
   };
   const chooseBlend = async (t: UxScenarioTracer, mode: string) => {
     if (workspace === 'zen') {
       await press(t, 'Blend modes', 'menu', 'blend');
+    } else if (workspace === 'procreate') {
+      await t.strokeOpener('Blend modes', part('layers'), part('layers-blend').getByRole('button').first());
     } else {
-      await t.click('Blend modes', 'menu', (await layerPart(t, 'blend')).getByRole('button').first());
+      await t.click('Blend modes', 'menu', part('blend').getByRole('button').first());
     }
 
 
@@ -86,7 +83,7 @@ export async function runKitbashScenarios(
     if (workspace === 'zen') {
       await press(t, 'New layer', 'tap', 'new-layer');
     } else {
-      await t.click('New layer', 'tap', page.getByRole('button', { name: 'New layer', exact: true }));
+      await inLayers(t, 'New layer', page.getByRole('button', { name: 'New layer', exact: true }));
     }
   };
   const settled = () => page.evaluate(() => window.__paintDebug!.waitSettled());
@@ -124,8 +121,7 @@ export async function runKitbashScenarios(
     if (workspace === 'zen') {
       await press(t, 'New shade layer', 'tap', 'shade');
     } else {
-      await openLayers(t);
-      await t.click('New shade layer', 'tap', page.getByRole('button', { name: 'New shade layer' }));
+      await inLayers(t, 'New shade layer', page.getByRole('button', { name: 'New shade layer' }));
     }
 
     await expect.poll(async () => (await layers()).nodes.length).toBe(3);
@@ -176,8 +172,7 @@ export async function runKitbashScenarios(
       const plane = { x: origin.x + 62, y: origin.y + 26 };
       await t.strokePenMenu('Layer here', 'drag', part('layer-here').getByRole('button'), plane);
     } else {
-      await openLayers(t);
-      await t.click('Plane below', 'tap', page.getByRole('button', { name: `Select layer ${below.name}`, exact: true }));
+      await inLayers(t, 'Plane below', page.getByRole('button', { name: `Select layer ${below.name}`, exact: true }));
     }
 
     await expect.poll(async () => (await layers()).activeId).toBe(below.id);
@@ -209,8 +204,10 @@ export async function runKitbashScenarios(
     const t = scenario('recolor-element', 'Recolor an element, undoably', 3);
     if (workspace === 'zen') {
       await press(t, 'Adjust layer', 'menu', 'adjust');
+    } else if (workspace === 'procreate') {
+      await t.strokeOpener('Adjust layer', part('layers'), part('layers-adjust').getByRole('button'));
     } else {
-      await t.click('Adjust layer', 'menu', (await layerPart(t, 'adjust')).getByRole('button'));
+      await t.click('Adjust layer', 'menu', part('adjust').getByRole('button'));
     }
 
     const popup = page.getByRole('group', { name: 'Adjust layer' });

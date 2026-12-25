@@ -96,11 +96,16 @@ export async function runCraftScenarios(
   /** Takes another color on the wheel, which Procreate-like and the pen menu keep behind the swatch. */
   const pickColor = async (t: UxScenarioTracer, at: UxPoint) => {
     const { color } = (await state()).brush;
-    if (workspace !== 'photoshop') {
-      await press(t, 'Color', 'menu', 'color');
+    if (workspace === 'procreate') {
+      await t.strokeOpener('Color wheel', part('color'), part('color-disc'), { at });
+    } else {
+      if (workspace === 'zen') {
+        await press(t, 'Color', 'menu', 'color');
+      }
+
+      await t.clickAt('Color wheel', 'tap', part(workspace === 'photoshop' ? 'picker' : 'color-disc'), at);
     }
 
-    await t.clickAt('Color wheel', 'tap', part(workspace === 'photoshop' ? 'picker' : 'color-disc'), at);
     await expect.poll(async () => (await state()).brush.color).not.toBe(color);
   };
   const scenario = async (

@@ -225,8 +225,7 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
     if (workspace === 'photoshop') {
       await t.clickAt('Color wheel', 'tap', part('picker'), { x: 0.78, y: 0.32 });
     } else {
-      await t.click('Color swatch', 'menu', part('color').getByRole('button'));
-      await t.clickAt('Color wheel', 'tap', page.locator('[data-part="pc-color-disc"]'), { x: 0.78, y: 0.32 });
+      await t.strokeOpener('Color wheel', part('color'), part('color-disc'), { at: { x: 0.78, y: 0.32 } });
     }
 
     await expect.poll(() => page.evaluate(() => window.__paintDebug!.getState().brush.color)).not.toBe(before);
@@ -256,9 +255,8 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
       par: 2,
       origin
     });
-    await t.click('Brushes', 'menu', part('brushes').getByRole('button'));
     const otherPreset = page.locator('[role="listbox"] [role="option"][aria-selected="false"]').first();
-    await t.click('Choose preset', 'tap', otherPreset);
+    await t.strokeOpener('Choose preset', part('brushes'), otherPreset);
     await expect.poll(() => page.evaluate(() => window.__paintDebug!.getState().brush.id)).not.toBe(before);
     await page.keyboard.press('Escape');
     results.push(t.finish());
@@ -278,8 +276,8 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
     if (workspace === 'photoshop') {
       await t.click('Brush settings', 'menu', part('brush-settings').getByRole('button'));
     } else {
-      await t.click('Brushes', 'menu', part('brushes').getByRole('button'));
-      await t.click('Brush settings', 'menu', page.getByRole('button', { name: 'Brush settings', exact: true }));
+      const settings = page.getByRole('button', { name: 'Brush settings', exact: true });
+      await t.strokeOpener('Brush settings', part('brushes'), settings);
     }
 
     await expect(page.getByRole('dialog', { name: 'Brush studio' })).toBeVisible();
@@ -300,11 +298,13 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
       origin
     });
 
+    const add = page.getByRole('button', { name: 'New layer', exact: true });
     if (workspace === 'procreate') {
-      await t.click('Layers', 'menu', part('layers').getByRole('button'));
+      await t.strokeOpener('New layer', part('layers'), add);
+    } else {
+      await t.click('New layer', 'tap', add);
     }
 
-    await t.click('New layer', 'tap', page.getByRole('button', { name: 'New layer', exact: true }));
     await expect.poll(() => page.evaluate(() => window.__paintDebug!.getState().layers.length)).toBe(before + 1);
     results.push(t.finish());
 
@@ -334,11 +334,13 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
       origin
     });
 
+    const properties = page.getByRole('button', { name: `Layer properties for ${layerName}` });
     if (workspace === 'procreate') {
-      await t.click('Layers', 'menu', part('layers').getByRole('button'));
+      await t.strokeOpener('Layer properties', part('layers'), properties);
+    } else {
+      await t.click('Layer properties', 'menu', properties);
     }
 
-    await t.click('Layer properties', 'menu', page.getByRole('button', { name: `Layer properties for ${layerName}` }));
     await t.click('Add mask', 'tap', page.getByRole('button', { name: 'Add mask', exact: true }));
     await waitSettled(page);
     await expect.poll(() => page.evaluate(() => window.__paintDebug!.getState().activeTarget)).toBe('mask');
@@ -430,8 +432,7 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
       par: 2,
       origin
     });
-    await t.click('Brushes', 'menu', part('brushes').getByRole('button'));
-    await t.click('Pin to board', 'tap', page.getByRole('button', { name: 'Pin to board', exact: true }));
+    await t.strokeOpener('Pin to board', part('brushes'), page.getByRole('button', { name: 'Pin to board', exact: true }));
     await expect.poll(() => page.locator('[data-part]').count()).toBeGreaterThan(partsBefore);
     results.push(t.finish());
   }
@@ -447,8 +448,7 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
       origin
     });
 
-    await t.click('Brushes', 'menu', part('brushes').getByRole('button'));
-    await t.click('Keep open', 'tap', page.getByRole('button', { name: 'Keep open', exact: true }));
+    await t.strokeOpener('Keep open', part('brushes'), page.getByRole('button', { name: 'Keep open', exact: true }));
     const options = page.locator('[role="listbox"] [role="option"]');
 
     for (let i = 0; i < 10; i += 1) {
@@ -498,8 +498,8 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
     if (workspace === 'photoshop') {
       await t.click('Brush settings', 'menu', part('brush-settings').getByRole('button'));
     } else {
-      await t.click('Brushes', 'menu', part('brushes').getByRole('button'));
-      await t.click('Brush settings', 'menu', page.getByRole('button', { name: 'Brush settings', exact: true }));
+      const settings = page.getByRole('button', { name: 'Brush settings', exact: true });
+      await t.strokeOpener('Brush settings', part('brushes'), settings);
     }
 
     const studio = page.getByRole('dialog', { name: 'Brush studio' });
@@ -594,11 +594,8 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
       origin
     });
     // Every workspace has the pen menu, which keeps Smoothing without a place on the board.
-    await t.callPenMenu();
-    const before = await smoothing().getAttribute('aria-valuenow');
-    await t.dragBy('Tune Smoothing slider', 'drag', smoothing(), 40, 0);
-    await expect(smoothing()).not.toHaveAttribute('aria-valuenow', before!);
-    await t.leavePenMenu(page.locator('[data-pen-menu]'));
+    await t.slidePenMenu('Tune Smoothing slider', smoothing(), 40);
+    await expect(page.locator('[data-pen-menu]')).toHaveCount(0);
     await t.canvasGesture([
       { x: origin.x - 50, y: origin.y - 20 },
       { x: origin.x + 50, y: origin.y - 20 }
@@ -625,10 +622,9 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
       await t.key('Paste picture', 'ControlOrMeta+v');
       await expect.poll(() => page.evaluate(() => window.__paintDebug!.getState().layers.length)).toBe(layersBefore + 1);
     } else {
-      await t.click('File', 'menu', part('file').getByRole('button'));
       const [chooser] = await Promise.all([
         page.waitForEvent('filechooser', { timeout: 8000 }),
-        t.click('Open picture', 'tap', page.getByRole('menuitem', { name: /Open drawing/ }))
+        t.strokeOpener('Open picture', part('file'), page.getByRole('menuitem', { name: /Open drawing/ }))
       ]);
       await chooser.setFiles({ name: 'screenshot.png', mimeType: 'image/png', buffer: samplePng });
       // The picture opens framed, with a layer for the notes.
@@ -640,8 +636,7 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
     if (workspace === 'photoshop') {
       await t.clickAt('Pick red', 'tap', part('picker'), { x: 0.92, y: 0.5 });
     } else {
-      await t.click('Color swatch', 'menu', part('color').getByRole('button'));
-      await t.clickAt('Pick red', 'tap', page.locator('[data-part="pc-color-disc"]'), { x: 0.92, y: 0.5 });
+      await t.strokeOpener('Pick red', part('color'), part('color-disc'), { at: { x: 0.92, y: 0.5 } });
     }
 
     await t.canvasGesture([
@@ -677,10 +672,9 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
       par: 6,
       origin
     });
-    await t.click('File', 'menu', part('file').getByRole('button'));
     const [chooser] = await Promise.all([
       page.waitForEvent('filechooser', { timeout: 8000 }),
-      t.click('Place image', 'tap', page.getByRole('menuitem', { name: /Place image/ }))
+      t.strokeOpener('Place image', part('file'), page.getByRole('menuitem', { name: /Place image/ }))
     ]);
     await chooser.setFiles({ name: 'collage-source.png', mimeType: 'image/png', buffer: samplePng });
     await expect.poll(() => page.evaluate(() => window.__paintDebug!.getState().layers.length)).toBe(layersBefore + 1);

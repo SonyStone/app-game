@@ -97,6 +97,7 @@ export const colorParts = [
     group: 'color-pickers',
     section: 'Color',
     label: 'Picker',
+    takesPoint: true,
     defaultSpan: { columns: 5, rows: 5 },
     looks: { looks: wheelLooks, auto: autoWheelLook },
     needs: (s, f) =>

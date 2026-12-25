@@ -12,6 +12,7 @@ import { kindLabel, lookOf, partDefinition } from '../parts';
 import type { Popup } from '../parts/definition';
 import type { VisiblePanelEntry } from '../windows';
 import { rectStyle } from './boardGeometry';
+import { createOpenerStroke } from './createOpenerStroke';
 import { createPartHold } from './createPartHold';
 import { Plate, hasCutout } from './Plate';
 
@@ -36,6 +37,7 @@ export function BoardPanel(props: {
 }) {
   const grid = useGrid();
   const hold = createPartHold((drawing) => props.borrowTool?.(drawing));
+  const openerStroke = createOpenerStroke();
   const panel = () => props.entry.panel;
   const frame = () => props.entry.frame;
   const relative = (r: Rect) => rectStyle({ ...r, left: r.left - frame().rect.left, top: r.top - frame().rect.top });
@@ -211,13 +213,17 @@ export function BoardPanel(props: {
               aria-pressed={props.editing ? (isSelected() ? 'true' : 'false') : undefined}
               data-part={part().id}
               data-cutout={!props.editing && hasCutout(part(), grid) ? '' : undefined}
+              data-stroke-area={!props.editing && partDefinition(part().kind)?.takesPoint ? '' : undefined}
               data-lifted={isLifted() ? '' : undefined}
               data-open={props.chain.has(part().id) ? '' : undefined}
               data-selected={isSelected() ? '' : undefined}
               style={relative(rect())}
               onPointerDown={(event) => {
-                if (!props.editing && !called() && partDefinition(part().kind)?.lends) {
+                const definition = partDefinition(part().kind);
+                if (!props.editing && !called() && definition?.lends) {
                   hold(event);
+                } else if (!props.editing && (definition?.owned || definition?.hasPopup)) {
+                  openerStroke(event);
                 }
               }}
               onClick={(event) => {

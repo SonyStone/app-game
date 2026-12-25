@@ -202,11 +202,7 @@ export class UxScenarioTracer {
    * point, or another place of the drawing, and is let go over the part. One step with its travel.
    */
   async strokePenMenu(label: string, kind: 'drag' | 'menu', part: Locator, at: UxPoint = this.meta.origin): Promise<void> {
-    this.#canvasReturnDistance += Math.hypot(at.x - this.#cursor.x, at.y - this.#cursor.y);
-    this.#bimanualPenDistance += Math.hypot(at.x - this.#penCursor.x, at.y - this.#penCursor.y);
-    this.#penOnCanvas = true;
-    this.#cursor = { ...at };
-    this.#penCursor = { ...at };
+    this.#moveTo(at);
     await this.page.mouse.move(at.x, at.y);
     await this.page.mouse.down({ button: 'right' });
     await part.waitFor();
@@ -217,6 +213,74 @@ export class UxScenarioTracer {
     this.record(label, kind, to, box);
     await this.page.mouse.move(to.x, to.y, { steps: 5 });
     await this.page.mouse.up({ button: 'right' });
+  }
+
+  /**
+   * Slides a value in the stroke that calls the pen menu: to the middle of `part`, then `dx` along it, and the side
+   * button is let go, which puts the menu away.
+   */
+  async slidePenMenu(label: string, part: Locator, dx: number): Promise<void> {
+    const at = this.meta.origin;
+    this.#moveTo(at);
+    await this.page.mouse.move(at.x, at.y);
+    await this.page.mouse.down({ button: 'right' });
+    await part.waitFor();
+    await this.#slide(label, part, dx);
+    await this.page.mouse.up({ button: 'right' });
+  }
+
+  /**
+   * Presses the button of `opener`, which opens a folder or a popup, and drags the press on to `target` in it: a choice
+   * on release, the point `at` of an area that takes one, or with `dx` a value slid along.
+   */
+  async strokeOpener(
+    label: string,
+    opener: Locator,
+    target: Locator,
+    { at = { x: 0.5, y: 0.5 }, dx }: { at?: UxPoint; dx?: number } = {}
+  ): Promise<void> {
+    const button = await requireBox(opener, label);
+    const from = centerOf(button);
+    const approach = Math.hypot(from.x - this.#cursor.x, from.y - this.#cursor.y);
+    await this.page.mouse.move(from.x, from.y);
+    await this.page.mouse.down();
+    await this.page.mouse.move(from.x, from.y + button.height, { steps: 4 });
+    await target.waitFor();
+    // The way to the button is travel of this one step as well.
+    this.record(label, 'drag', from, button);
+    this.#steps.pop();
+    if (dx !== undefined) {
+      await this.#slide(label, target, dx, approach);
+    } else {
+      const box = await requireBox(target, label);
+      const to = { x: box.x + box.width * at.x, y: box.y + box.height * at.y };
+      this.record(label, 'drag', to, box);
+      this.#steps.at(-1)!.distancePx += Math.round(approach);
+      await this.page.mouse.move(to.x, to.y, { steps: 6 });
+    }
+
+    await this.page.mouse.up();
+  }
+
+  /** Moves the held stroke to the middle of `part` and `dx` along it, as one step. */
+  async #slide(label: string, part: Locator, dx: number, extraPx = 0) {
+    const box = await requireBox(part, label);
+    const start = centerOf(box);
+    this.record(label, 'drag', start, box, Math.abs(dx));
+    this.#steps.at(-1)!.distancePx += Math.round(extraPx);
+    await this.page.mouse.move(start.x, start.y, { steps: 6 });
+    await this.page.mouse.move(start.x + dx, start.y, { steps: 6 });
+    this.#cursor = { x: start.x + dx, y: start.y };
+    this.#penCursor = { ...this.#cursor };
+  }
+
+  /** The pen goes to a place of the drawing: travel without a step. */
+  #moveTo(at: UxPoint) {
+    this.#canvasReturnDistance += Math.hypot(at.x - this.#cursor.x, at.y - this.#cursor.y);
+    this.#bimanualPenDistance += Math.hypot(at.x - this.#penCursor.x, at.y - this.#penCursor.y);
+    this.#penOnCanvas = true;
+    this.#cursor = { ...at };
+    this.#penCursor = { ...at };
   }
 
   /**

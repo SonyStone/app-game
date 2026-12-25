@@ -54,14 +54,13 @@ export async function runZenScenarios(
   });
   await scenario(['brush-size', 'Adjust brush size', 'core', 1], async (t) => {
     const { size } = (await state()).brush;
-    await t.callPenMenu();
-    await t.dragBy('Size slider', 'drag', part('size').getByRole('slider'), 40, 0);
+    await t.slidePenMenu('Size slider', part('size').getByRole('slider'), 40);
+    await expect(menu).toHaveCount(0);
     await expect.poll(async () => (await state()).brush.size).not.toBe(size);
   });
   await scenario(['brush-opacity', 'Adjust brush opacity', 'core', 1], async (t) => {
     const { opacity } = (await state()).brush;
-    await t.callPenMenu();
-    await t.dragBy('Opacity slider', 'drag', part('opacity').getByRole('slider'), -40, 0);
+    await t.slidePenMenu('Opacity slider', part('opacity').getByRole('slider'), -40);
     await expect.poll(async () => (await state()).brush.opacity).not.toBe(opacity);
   });
   await scenario(['pick-color', 'Pick a new color', 'core', 1], async (t) => {
@@ -121,10 +120,8 @@ export async function runZenScenarios(
     await t.strokePenMenu('Back to brush', 'drag', button('eraser'));
   });
   await scenario(['smoothing-temp-slider', 'Smooth one line, off the board', 'workflow', 2], async (t) => {
-    await t.callPenMenu();
-    await t.dragBy('Tune Smoothing slider', 'drag', part('smoothing'), 40, 0);
-    // The menu lies over the very place the stroke goes to.
-    await t.leavePenMenu(menu);
+    await t.slidePenMenu('Tune Smoothing slider', part('smoothing').getByRole('slider'), 40);
+    // Letting go puts the menu away, and the pen draws where it was.
     await expect(menu).toHaveCount(0);
     await t.canvasGesture(stroke(origin.y - 20));
     await settled();

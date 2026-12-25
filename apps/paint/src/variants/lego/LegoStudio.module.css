@@ -1087,8 +1087,9 @@ a.editButton {
   pointer-events: none;
 }
 
-/* The item a held side button would choose on release. */
-.board [data-pointed] {
+/* The item a stroke over a menu would choose on release. */
+.board [data-pointed],
+.popup [data-pointed] {
   outline: 2px solid var(--lego-accent);
   outline-offset: -2px;
 }
