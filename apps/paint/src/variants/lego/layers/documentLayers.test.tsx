@@ -406,6 +406,7 @@ describe('layers:strip over the drawing', () => {
       ['Dup', true],
       ['Group', true],
       ['Merge', true],
+      ['Adjust', true],
       ['Delete', true]
     ]);
     expect(layers.action).not.toHaveBeenCalled();
@@ -651,6 +652,7 @@ describe('folders on the drawing', () => {
       'Dup',
       'Group',
       'Ungroup',
+      'Adjust',
       'Delete'
     ]);
     expect(popover.querySelectorAll('[role="slider"]')).toHaveLength(1);
@@ -1217,6 +1219,7 @@ describe('layer handles across a delete and its undo', () => {
     const model = owned(() =>
       createDocumentLayers({
         layers: created.services.document,
+        previewAdjustment: vi.fn(),
         layerProperties: created.services.properties,
         send,
         view: vi.fn(),
@@ -1370,6 +1373,7 @@ function seeded(layers = fourLayers, thumbnails: () => boolean = () => false, re
     },
     send: fake.action,
     view: fake.maskCommand,
+    previewAdjustment: vi.fn(),
     thumbnails
   });
   const byName = (name: string) => drawing.state().layers.find((layer) => layer.name === name)?.id ?? '';

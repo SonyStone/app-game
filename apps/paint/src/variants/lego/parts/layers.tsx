@@ -426,6 +426,9 @@ function documentLayersModel(services: LegoServices, frame: PartBinding) {
         ? services.operators.dispatch('layer.setMaskOverlay', { enabled: command.enabled }, { source: 'part' })
         : services.operators.dispatch('layer.setMaskPaint', { paint: command.paint }, { source: 'part' })
     ),
+    previewAdjustment: frame.command((id, settings) =>
+      services.operators.dispatch('layer.previewAdjustment', { id, settings }, { source: 'part' })
+    ),
     thumbnails: () => frame.mode !== 'preview'
   });
 }

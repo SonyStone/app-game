@@ -1,6 +1,7 @@
 import { blendModes, isBasicBlend } from '@app-game/paint-gpu/blendModes';
 import type { RendererToolState } from '@app-game/abr-paint/gpu/toolState';
 import { z } from 'zod';
+import { adjustmentSettingsSchema } from './adjustments';
 import { TILE_SIZE } from './brush';
 import type { Camera } from './camera';
 import {
@@ -460,6 +461,8 @@ const rasterFields = {
   clipsApart: z.literal(true).optional(),
   alphaFills: z.literal(true).optional(),
   adjustment: adjustmentSchema.optional(),
+  /** Unreadable settings leave an adjustment that shows as it did and cannot be edited. */
+  adjustmentSettings: adjustmentSettingsSchema.optional().catch(undefined),
   psd: psdOriginSchema.optional(),
   alphaLock: z.boolean().optional(),
   clipping: z.boolean().optional(),

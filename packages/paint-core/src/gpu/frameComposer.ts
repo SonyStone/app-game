@@ -1,6 +1,7 @@
 import { commandBatch } from '@app-game/paint-gpu/commandBatch';
 import { d, type TgpuRoot } from 'typegpu';
 import { screenToWorld, type Camera, type ViewSize } from '../camera';
+import type { ColorTable } from '../colorTable';
 import type { LayerMask } from '../layerMask';
 import { isFlatStack, shownMask, type ShownLayer } from '../layerTree';
 import { paintDebugEnabled } from '../paintDebugEnabled';
@@ -480,7 +481,7 @@ export function compositionSignature(layers: readonly ShownLayer[]) {
   let signature = '';
   for (const layer of layers) {
     const { id, visible, opacity, blend, clipping, group, clipGroup } = layer;
-    signature += `${id.length}:${id},${visible},${opacity},${blend}${fillSignature(layer)},${!!clipping}${maskSignature(shownMask(layer))}`;
+    signature += `${id.length}:${id},${visible},${opacity},${blend}${fillSignature(layer)}${tableSignature(layer.adjustment)},${!!clipping}${maskSignature(shownMask(layer))}`;
     for (let folder = group; folder; folder = folder.parent) {
       signature += `/${folder.id.length}:${folder.id},${folder.visible},${folder.opacity},${folder.blend}${fillSignature(folder)},${folder.base}`;
       signature += maskSignature(folder.mask);
@@ -495,6 +496,24 @@ export function compositionSignature(layers: readonly ShownLayer[]) {
 
   return signature;
 }
+
+/** What an adjustment adds to `compositionSignature`: a number of its table, which new settings replace. */
+function tableSignature(table: ColorTable | undefined) {
+  if (!table) {
+    return '';
+  }
+
+  let id = tableIds.get(table);
+  if (id === undefined) {
+    id = nextTableId++;
+    tableIds.set(table, id);
+  }
+
+  return `~${id}`;
+}
+
+const tableIds = new WeakMap<ColorTable, number>();
+let nextTableId = 0;
 
 /** What a Fill below full and `alphaFills` add to `compositionSignature`. */
 function fillSignature({ fill = 1, alphaFills }: { fill?: number; alphaFills?: true }) {

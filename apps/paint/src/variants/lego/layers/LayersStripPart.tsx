@@ -42,7 +42,12 @@ export function LayersStripPart(props: {
   /** What the host adds to the tiles and the properties popover; see `LayersStripExtension`. */
   extension?: LayersStripExtension;
 }) {
-  const [popover, setPopover] = createSignal<{ id: string; anchor: Element }>();
+  /** The properties popover as it was opened; with `follows` it stays with the active layer, such as one it adds. */
+  const [opened, setPopover] = createSignal<{ id: string; anchor: Element; follows?: true }>();
+  const popover = createMemo(() => {
+    const open = opened();
+    return open?.follows ? { ...open, id: props.model.activeId() } : open;
+  });
   const [toast, setToast] = createSignal<string>();
   const [armedId, setArmedId] = createSignal<string>();
   const [draggingId, setDraggingId] = createSignal<string>();
@@ -303,7 +308,7 @@ export function LayersStripPart(props: {
   /** Toggles the popover anchored to the tile around `button`. */
   const togglePopoverFrom = (button: Element, node: LayerNode) => {
     const tile = button.closest('[data-layer-tile]') ?? button;
-    setPopover((current) => (current?.id === node.id ? undefined : { id: node.id, anchor: tile }));
+    setPopover(popover()?.id === node.id ? undefined : { id: node.id, anchor: tile });
   };
 
   /**
@@ -1147,6 +1152,7 @@ export function LayersStripPart(props: {
             model={props.model}
             extension={props.extension}
             onClose={() => setPopover(undefined)}
+            onFollowActive={() => setPopover({ ...popover()!, follows: true })}
           />
         )}
       </Show>

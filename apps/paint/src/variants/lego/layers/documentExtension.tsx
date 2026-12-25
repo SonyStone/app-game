@@ -1,10 +1,10 @@
 import { fillShapesBlend } from '@app-game/paint-core/blendModes';
 import { createMemo, For, Show, untrack } from 'solid-js';
 import type { LegoServices } from '../LegoServices';
-import { LegoSlider } from './LayerPropertiesPopover';
 import type { LayersStripExtension } from './layersExtension';
 import type { LayersModel } from './layersModel';
 import styles from './LayersStrip.module.css';
+import { LegoSlider } from './LegoSlider';
 
 /**
  * What the drawing's layers show beyond the shared strip, only on the layers that have it:
@@ -18,12 +18,11 @@ export function createDocumentExtension(
   state: LegoServices['document']['state'],
   model: Pick<LayersModel, 'properties'>
 ): LayersStripExtension {
-  const origins = createMemo(() => new Map(state().nodes.map((node) => [node.id, node.psd])));
   const nodes = createMemo(() => new Map(state().nodes.map((node) => [node.id, node])));
 
   return {
     badges: (layer) => (
-      <Show when={badge(origins().get(layer().id))}>
+      <Show when={badge(nodes().get(layer().id))}>
         {(mark) => (
           <span class={styles.originBadge} title={mark().title}>
             {mark().text}
@@ -51,10 +50,10 @@ export function createDocumentExtension(
         id: 'photoshop',
         title: 'Photoshop',
         icon: 'layers',
-        offered: (layer) => !!badge(origins().get(layer.id)),
-        summary: (layer) => badge(origins().get(layer().id))?.title,
+        offered: (layer) => !!badge(nodes().get(layer.id)),
+        summary: (layer) => badge(nodes().get(layer().id))?.title,
         body: (layer) => {
-          const origin = () => origins().get(layer().id);
+          const origin = () => nodes().get(layer().id)?.psd;
           return (
             <div class={styles.originPage}>
               <Show when={contents[origin()?.content ?? 'none']}>{(text) => <p>{text()}</p>}</Show>
@@ -72,16 +71,16 @@ export function createDocumentExtension(
   };
 }
 
-type Origin = LegoServices['document']['state'] extends () => { nodes: readonly (infer Node)[] }
-  ? Node extends { psd?: infer Psd }
-    ? Psd
-    : never
-  : never;
+type DocumentNode = ReturnType<LegoServices['document']['state']>['nodes'][number];
+type Origin = NonNullable<DocumentNode['psd']>;
 
 /** The badge of a layer that came from Photoshop as more than pixels, and what it stands for; nothing on others. */
-function badge(origin: Origin | undefined): { text: string; title: string } | undefined {
+function badge(node: DocumentNode | undefined): { text: string; title: string } | undefined {
+  const origin = node?.psd;
   const missing = notShown(origin);
-  const kind = origin?.content && kinds[origin.content];
+  // An adjustment edited here is its settings, whatever document it came from.
+  const editable = node?.kind === 'raster' && !!node.adjustmentSettings;
+  const kind = origin?.content && !editable ? kinds[origin.content] : undefined;
   if (!kind && !missing.length) {
     return undefined;
   }
@@ -121,5 +120,6 @@ const contents: Partial<Record<string, string>> = {
   'smart-object': 'A smart object, as Photoshop last drew it. It stays one in a saved PSD until you paint on it here.',
   shape: 'A vector shape, as Photoshop last drew it. It stays one in a saved PSD until you paint on it here.',
   fill: 'A fill layer. It stays one in a saved PSD until you paint on it here.',
-  adjustment: 'Recolors the layers below. Paint on its mask to choose where; its settings are edited in Photoshop.'
+  adjustment:
+    'Recolors the layers below. Paint on its mask to choose where; its settings can only be edited in Photoshop.'
 };

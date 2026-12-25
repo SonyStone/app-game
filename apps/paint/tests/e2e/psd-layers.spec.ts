@@ -71,6 +71,52 @@ test('adjustments recolor the canvas on the GPU as Photoshop does, and the expor
   await paint.assertNoUnexpectedErrors();
 });
 
+test('Curves put on a layer show while they are dragged, undo as one step and save as Curves', async ({
+  paint
+}, testInfo) => {
+  const { page } = paint;
+  await paint.goto('worker');
+  await open(paint, 'adjustment-stack.psd');
+  const center = () =>
+    page.evaluate(async () => {
+      const { data } = await window.__paintDebug!.readPresentedPixels();
+      return data;
+    });
+  const before = await paint.waitSettled();
+  await page.locator('[data-layer-tile]').filter({ hasText: 'Background' }).click({ button: 'right' });
+  await page.getByRole('button', { name: 'Adjust', exact: true }).click();
+  await page.getByRole('button', { name: 'Curves', exact: true }).click();
+
+  // The popover goes on to the new layer, clipped to the one it adjusts.
+  const graph = page.getByRole('group', { name: 'Tone curve' });
+  await expect(graph).toBeVisible();
+  await paint.waitSettled();
+  const untouched = await center();
+  const box = (await graph.boundingBox())!;
+  const at = (input: number, output: number) => [box.x + box.width * input, box.y + box.height * (1 - output)] as const;
+  await page.mouse.move(...at(0.5, 0.5));
+  await page.mouse.down();
+  await page.mouse.move(...at(0.5, 0.35), { steps: 4 });
+  await page.mouse.move(...at(0.5, 0.2), { steps: 4 });
+  await expect.poll(center).not.toBe(untouched);
+  await page.screenshot({ path: testInfo.outputPath('curves.png') });
+  expect(await page.evaluate(() => window.__paintDebug!.getState().layers.length)).toBe(before.layers.length + 1);
+  await page.mouse.up();
+  await paint.waitSettled();
+  await expect(page.getByRole('button', { name: /^Point/ })).toHaveCount(3);
+
+  const saved = await readPsdLayers(await exportPsd(paint));
+  const curves = saved.nodes[1]!;
+  expect(curves).toMatchObject({ name: 'Curves', content: 'adjustment', clipping: true, settings: { kind: 'curves' } });
+  await page.keyboard.press('Escape');
+  // Escape also cancels the canvas tool, and shortcuts pressed while that runs are refused.
+  await expect(page.getByRole('dialog', { name: 'Parts and Options' })).toHaveCount(0);
+  await paint.waitSettled();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(center).toBe(untouched);
+  await paint.assertNoUnexpectedErrors();
+});
+
 async function openFileMenu(page: PaintPage['page']) {
   await page.getByRole('button', { name: 'Options', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'File', exact: true }).click();

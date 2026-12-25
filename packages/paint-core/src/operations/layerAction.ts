@@ -1,5 +1,6 @@
 import { blendModes } from '@app-game/paint-gpu/blendModes';
 import { z } from 'zod';
+import { adjustmentSettingsSchema } from '../adjustments';
 
 const layerId = z.string().min(1);
 
@@ -37,6 +38,15 @@ export const layerActionSchema = z.union([
     /** Blending the new layer starts with, so that adding it stays one undo step. */
     patch: z.strictObject({ clipping: z.boolean().optional(), blend: layerBlendSchema.optional() }).optional()
   }),
+  /** Adds an adjustment layer with `settings`, clipped to what is right below it with `clipping`. */
+  z.object({
+    type: z.literal('add-adjustment'),
+    settings: adjustmentSettingsSchema,
+    place: layerPlaceSchema.optional(),
+    clipping: z.boolean().optional()
+  }),
+  /** Gives an adjustment layer new settings. */
+  z.object({ type: z.literal('adjust'), id: layerId, settings: adjustmentSettingsSchema }),
   z.object({ type: z.literal('add-group'), place: layerPlaceSchema.optional() }),
   z.object({ type: z.literal('group'), ids: z.array(layerId).readonly() }),
   layerPlaceSchema.extend({ type: z.literal('relocate'), id: layerId, clipping: z.boolean().optional() }),

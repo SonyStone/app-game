@@ -1,3 +1,4 @@
+import { newAdjustmentSettings, type AdjustmentSettings } from './adjustments';
 import { layerThumbnailObserver } from './composition/layerThumbnailObserver';
 import { readFile } from 'node:fs/promises';
 import { readPsd, readPsdSource, type PsdNewDocumentContext } from '@app-game/psd';
@@ -333,6 +334,33 @@ it('releases the command queue when a GPU fault never reports', async () => {
     { requestId: 'fault', result: { ok: false, error: expect.stringContaining('waiting for the GPU fault report') } },
     { requestId: 'hash', result: { ok: true } }
   ]);
+});
+
+it('adds an adjustment, shows settings being dragged without recording them, and commits them as one step', async () => {
+  const { runtime, renderer, document, waitFor } = await start();
+  const curves = (middle: number) => {
+    const settings = newAdjustmentSettings('curves') as Extract<AdjustmentSettings, { kind: 'curves' }>;
+    settings.curves[0] = [[0, 0], [128, middle], [255, 255]];
+    return settings;
+  };
+  /** The middle gray of the adjustment in the last frame. */
+  const shown = () => (vi.mocked(renderer.render).mock.calls.at(-1)![0] as Layer[]).at(-1)!.adjustment?.ramp[128 * 4];
+  runtime.send({ type: 'layer', action: { type: 'add-adjustment', settings: curves(100) } });
+  await waitFor(() => shown() === 100);
+  const { id } = document.nodes.at(-1)!;
+  const { revision } = document;
+
+  runtime.send({ type: 'operation', operation: { id: 'layer.previewAdjustment', params: { id, settings: curves(50) } }, requestId: 'preview' });
+  await waitFor(() => shown() === 50);
+  runtime.send({ type: 'operation', operation: { id: 'layer.previewAdjustment', params: { id } }, requestId: 'back' });
+  await waitFor(() => shown() === 100);
+  expect(document.revision).toBe(revision);
+
+  runtime.send({ type: 'operation', operation: { id: 'layer.previewAdjustment', params: { id, settings: curves(60) } }, requestId: 'again' });
+  runtime.send({ type: 'layer', action: { type: 'adjust', id, settings: curves(60) } });
+  await waitFor(() => (document.nodes.at(-1) as Layer).adjustment!.ramp[128 * 4] === 60);
+  runtime.send({ type: 'undo' });
+  await waitFor(() => shown() === 100);
 });
 
 it('blends in linear light as the document says, and saves the setting with it', async () => {

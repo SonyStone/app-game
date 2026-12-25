@@ -1077,8 +1077,8 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 0;
-  width: var(--fraction);
+  left: var(--from);
+  width: var(--filled);
   background: var(--lego-slider-fill);
   pointer-events: none;
 }
@@ -1130,9 +1130,9 @@
     top: auto;
     right: 0;
     left: 0;
-    bottom: 0;
+    bottom: var(--from);
     width: auto;
-    height: var(--fraction);
+    height: var(--filled);
   }
 
   .legoSliderThumb {
@@ -1383,6 +1383,64 @@
   font-size: 12px;
   font-weight: 600;
   text-align: center;
+}
+
+/* The Curves page: channels in one row, and the graph. */
+.fusedRowFour {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+
+  > [data-changed] {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+
+.toneCurve {
+  aspect-ratio: 1;
+  padding: 10px;
+  border-radius: var(--lego-r-popup-tile);
+  background: var(--lego-track);
+
+  > svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    cursor: crosshair;
+    touch-action: none;
+  }
+
+  circle {
+    fill: var(--lego-tile);
+    stroke: var(--lego-ink);
+    stroke-width: 1.75;
+    outline: none;
+    cursor: grab;
+
+    &[data-active] {
+      fill: var(--lego-ink);
+    }
+
+    &:focus-visible {
+      stroke: var(--lego-accent);
+      stroke-width: 3;
+    }
+  }
+}
+
+.toneGrid {
+  fill: none;
+  stroke: var(--lego-quiet);
+  stroke-width: 0.75;
+  opacity: 0.35;
+}
+
+.toneLine {
+  fill: none;
+  stroke-width: 2.25;
+  stroke-linejoin: round;
 }
 
 .originPage {

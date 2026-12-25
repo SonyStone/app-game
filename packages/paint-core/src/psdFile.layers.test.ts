@@ -126,7 +126,8 @@ describe('Photoshop documents as drawings', () => {
     expect([doc.activeTarget.type, doc.activeLayer, doc.state().activePaintable]).toEqual(['none', undefined, false]);
     doc.changeLayer({ type: 'add-mask', id });
     expect([doc.activeTarget.type, doc.state().activePaintable]).toEqual(['mask', true]);
-    expect(doc.state().nodes.some((node) => 'adjustment' in node)).toBe(false);
+    // The state names it an adjustment without sending its table.
+    expect(doc.state().nodes.find((node) => node.id === id)).toMatchObject({ isAdjustment: true });
   });
 });
 

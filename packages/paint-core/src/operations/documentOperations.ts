@@ -1,3 +1,4 @@
+import { adjustmentSettingsSchema } from '../adjustments';
 import { z } from 'zod';
 import { layerActionSchema, layerOpacitySchema } from './layerAction';
 import type { ModalOperation } from './modalPolicy';
@@ -54,6 +55,11 @@ export const documentOperations = {
   maskPaint: {
     id: 'layer.setMaskPaint', label: 'Set mask painting mode', description: 'Chooses whether mask strokes reveal or hide pixels.',
     modal: 'edit', scope: 'view', params: z.object({ paint: z.enum(['reveal', 'hide']) })
+  },
+  previewAdjustment: {
+    id: 'layer.previewAdjustment', label: 'Preview adjustment',
+    description: 'Shows an adjustment layer with other settings until the drawing changes, or its own again without them.',
+    modal: 'edit', scope: 'view', params: z.object({ id: z.string().min(1), settings: adjustmentSettingsSchema.optional() })
   },
   undo: {
     id: 'history.undo',
@@ -166,6 +172,7 @@ export const documentOperationSchema = z.discriminatedUnion('id', [
   z.object({ id: z.literal(documentOperations.layer.id), params: documentOperations.layer.params }),
   wireOperation(documentOperations.maskOverlay),
   wireOperation(documentOperations.maskPaint),
+  wireOperation(documentOperations.previewAdjustment),
   z.object({ id: z.literal(documentOperations.undo.id) }),
   z.object({ id: z.literal(documentOperations.redo.id) }),
   wireOperation(documentOperations.blending),

@@ -70,7 +70,7 @@ export type PaintTarget = {
 
 /** The active node of an engine state as the guard reads it; undefined when the state names none. */
 export function paintTarget(state: {
-  nodes: readonly { id: string; name: string; visible: boolean; kind: 'raster' | 'group'; parentId?: string; psd?: { content?: string } }[];
+  nodes: readonly { id: string; name: string; visible: boolean; kind: 'raster' | 'group'; parentId?: string; isAdjustment?: true }[];
   activeId: string;
   activeTarget?: { type: string };
 }): PaintTarget | undefined {
@@ -91,7 +91,7 @@ export function paintTarget(state: {
     }
   }
 
-  if (node.psd?.content === 'adjustment' && state.activeTarget?.type !== 'mask') {
+  if (node.isAdjustment && state.activeTarget?.type !== 'mask') {
     return { ...target, adjustment: true };
   }
 

@@ -1,3 +1,4 @@
+import { newAdjustmentSettings, type AdjustmentSettings } from '@app-game/paint-core/adjustments';
 import type { LayerAction } from '@app-game/paint-core/document';
 import { editLayerTree, subtreeIds, type LayerPlace } from '@app-game/paint-core/layerTree';
 import type { PaintCommand } from '@app-game/paint-core/protocol';
@@ -28,8 +29,8 @@ import {
  * for grouping and deleting several layers, each one engine action and one undo step. Raster layers and folders take
  * a mask each (`masks`): adding one, switching the paint target between a node's pixels and its mask, enabling,
  * linking, inverting, applying (rasters only) and deleting it are one engine action and one undo step each; Reveal and
- * Hide and the red overlay are view settings of the engine (`view`). Adjustment layers of an opened
- * Photoshop document have a mask, clipping and blending but no pixels. What a layer brought from Photoshop beyond that
+ * Hide and the red overlay are view settings of the engine (`view`). Adjustment layers have a mask,
+ * clipping and blending but no pixels; new ones go right above a layer, clipped to it. What a layer brought from Photoshop beyond that
  * is `documentExtension`'s. It offers no Blend If, colour tags, Reference, other locks, Paper, favourite blend modes or clearing, and no Solo: the engine has no action that shows one layer
  * alone, so hiding the others would take one undo step each.
  *
@@ -45,6 +46,8 @@ export function createDocumentLayers(options: {
   /** Sends how masks are painted, the red overlay or Reveal and Hide: the part's guarded mask operator dispatch. */
   view: (command: Extract<PaintCommand, { type: 'mask-overlay' | 'mask-paint' }>) => void;
   thumbnails: () => boolean;
+  /** Shows an adjustment with other settings meanwhile: the part's guarded preview dispatch. */
+  previewAdjustment: (id: string, settings: AdjustmentSettings | undefined) => void;
   /** The session's property registry, whose `bind(path.layer(id).*)` handles are the layer properties the model edits. */
   layerProperties: Pick<LegoServices['properties'], 'bind'>;
 }): LayersModel {
@@ -240,6 +243,17 @@ export function createDocumentLayers(options: {
         }
       }
     },
+    adjustments: {
+      add(id, kind) {
+        const node = find(id);
+        if (node) {
+          const place: LayerPlace = { parentId: node.parentId ?? null, anchorId: id, side: 'above' };
+          send({ type: 'add-adjustment', settings: newAdjustmentSettings(kind), place, clipping: true });
+        }
+      },
+      preview: options.previewAdjustment,
+      set: (id, settings) => send({ type: 'adjust', id, settings })
+    },
     groups: {
       blendOnly: true,
       stack,
@@ -308,7 +322,7 @@ type DocumentFolder = Extract<DocumentNode, { kind: 'group' }>;
 
 /** Whether `node` is a layer that holds pixels, rather than a folder or an adjustment. */
 function hasPixels(node: DocumentNode | undefined) {
-  return node?.kind === 'raster' && node.psd?.content !== 'adjustment';
+  return node?.kind === 'raster' && !node.isAdjustment;
 }
 
 /**
@@ -377,8 +391,8 @@ function layerNode(layer: DocumentLayer, thumb: (id: string) => string | undefin
     opacity: Math.round(layer.opacity * 100),
     clipping: !!layer.clipping,
     locks: { alpha: !!layer.alphaLock },
-    thumb: layer.psd?.content === 'adjustment' ? undefined : thumb(layer.id),
-    ...(layer.psd?.content === 'adjustment' ? { icon: 'sliders' as const, noPixels: true } : {}),
+    thumb: layer.isAdjustment ? undefined : thumb(layer.id),
+    ...(layer.isAdjustment ? { icon: 'sliders' as const, adjustment: { settings: layer.adjustmentSettings } } : {}),
     ...maskNode(layer, thumb)
   };
 }
@@ -423,7 +437,7 @@ function canMergeDown(nodes: readonly DocumentNode[], id: string, shows: (id: st
   return (
     node?.kind === 'raster' &&
     below?.kind === 'raster' &&
-    below.psd?.content !== 'adjustment' &&
+    !below.isAdjustment &&
     below.parentId === node.parentId &&
     shows(node.id) &&
     shows(below.id)

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { newAdjustmentSettings } from '@app-game/paint-core/adjustments';
 import { createDocument, type DocumentNode, type LayerAction } from '@app-game/paint-core/document';
 import { render } from '@solidjs/web';
 import { createSignal, flush } from 'solid-js';
@@ -74,6 +75,77 @@ it('shows an adjustment without the controls of pixels', () => {
   expect(toggles).toEqual(['↳Clip', '◐Mask']);
 });
 
+it('opens an editable adjustment on its settings, previews a drag and commits it once', () => {
+  const settings = newAdjustmentSettings('hueSaturation');
+  const { popover, badge, action, preview, drawing, refresh } = mount([
+    raster('Paint', {}),
+    raster('Hue', {
+      adjustment: { ramp: new Uint8Array(1024) },
+      adjustmentSettings: settings,
+      psd: { record: 0, content: 'adjustment', label: 'Hue/Saturation' }
+    })
+  ]);
+  // The engine makes the colors; the settings are what matters here.
+  action.mockImplementation((change) => {
+    if (change.type === 'adjust') {
+      drawing.setAdjustment(change.id, change.settings, { ramp: new Uint8Array(1024) });
+      refresh();
+    } else {
+      drawing.changeLayer(change);
+    }
+  });
+  const element = popover('Hue');
+  expect(badge('Hue')).toBeUndefined();
+  action.mockClear();
+  const hue = element.querySelector<HTMLElement>('[role="slider"][aria-label="Hue"]')!;
+  expect([hue.getAttribute('aria-valuemin'), hue.getAttribute('aria-valuemax')]).toEqual(['-180', '180']);
+  hue.getBoundingClientRect = () => new DOMRect(0, 0, 360, 34);
+  press(hue, 'pointerdown', 180);
+  press(window, 'pointermove', 240);
+  press(window, 'pointermove', 270);
+  expect(preview.mock.calls.map(([, next]) => next.master[0])).toEqual([0, 60, 90]);
+  expect(action).not.toHaveBeenCalled();
+  press(window, 'pointerup', 270);
+  flush();
+  expect(action).toHaveBeenCalledExactlyOnceWith({
+    type: 'adjust',
+    id: 'Hue',
+    settings: { ...settings, master: [90, 0, 0] }
+  });
+  expect(hue.getAttribute('aria-valuenow')).toBe('90');
+
+  // Released where it began, a drag takes its preview back and commits nothing.
+  press(hue, 'pointerdown', 270);
+  press(window, 'pointerup', 270);
+  flush();
+  expect(action).toHaveBeenCalledOnce();
+  expect(preview).toHaveBeenLastCalledWith('Hue', undefined);
+  drawing.undo();
+  refresh();
+  flush();
+  expect(hue.getAttribute('aria-valuenow')).toBe('0');
+});
+
+it('adds an adjustment to a layer from its properties, clipped to it', () => {
+  const { popover, action } = mount([raster('Paint', {}), raster('Top', {})]);
+  action.mockImplementation(() => undefined);
+  const element = popover('Paint');
+  [...element.querySelectorAll('button')].find((button) => button.textContent === 'Adjust')!.click();
+  flush();
+  [...element.querySelectorAll('button')].find((button) => button.textContent === 'Curves')!.click();
+  expect(action).toHaveBeenLastCalledWith({
+    type: 'add-adjustment',
+    settings: newAdjustmentSettings('curves'),
+    place: { parentId: null, anchorId: 'Paint', side: 'above' },
+    clipping: true
+  });
+});
+
+function press(target: EventTarget, type: string, clientX: number) {
+  target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX, clientY: 10, pointerId: 3 }));
+  flush();
+}
+
 function raster(id: string, patch: Partial<DocumentNode>): DocumentNode {
   return { id, name: id, visible: true, opacity: 1, blend: 'normal', tiles: new Map(), ...patch } as DocumentNode;
 }
@@ -88,6 +160,7 @@ function mount(nodes: DocumentNode[]) {
     drawing.changeLayer(change);
     setState(drawing.state());
   });
+  const preview = vi.fn();
   const host = document.createElement('div');
   document.body.append(host);
   dispose = render(() => {
@@ -102,6 +175,7 @@ function mount(nodes: DocumentNode[]) {
       },
       send: action,
       view: () => undefined,
+      previewAdjustment: preview,
       thumbnails: () => false,
       layerProperties: {
         bind: ((address: { layerId: string; field: keyof ReturnType<typeof properties.layer> }) =>
@@ -117,6 +191,9 @@ function mount(nodes: DocumentNode[]) {
   const tile = (name: string) => host.querySelector<HTMLElement>(`[data-layer-tile="${name}"]`)!;
   return {
     action,
+    preview,
+    drawing,
+    refresh: () => setState(drawing.state()),
     badge: (name: string) => tile(name).querySelector('[class*="originBadge"]')?.textContent,
     /** Opens the properties of `name`. */
     popover(name: string) {

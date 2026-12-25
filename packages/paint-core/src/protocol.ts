@@ -100,6 +100,7 @@ export type PaintCommand =
    * A view setting outside the drawing and its history; see `maskStrokeBrush`.
    */
   | { type: 'mask-paint'; paint: 'reveal' | 'hide' }
+
   /**
    * How the selection is outlined: whether its ants move, and the selection gesture in progress, if any, shown
    * before it applies; see `SelectionPreview`.

@@ -40,7 +40,11 @@ export function documentHash(state: DocumentHashState, read?: ReadTile): string 
       ...((node.fill ?? 1) !== 1 || node.clipsApart || node.alphaFills
         ? [node.fill ?? 1, !!node.clipsApart, !!node.alphaFills]
         : []),
-      ...(node.kind !== 'group' && node.adjustment ? [hashBytes(node.adjustment.ramp), node.psd?.label ?? null] : [])
+      ...(node.kind !== 'group' && node.adjustment ? [
+            hashBytes(node.adjustment.ramp),
+            node.psd?.label ?? null,
+            ...(node.adjustmentSettings ? [canonicalJson(node.adjustmentSettings)] : [])
+          ] : [])
     ]);
     return state.version === 1
       ? hashRecord([linearBlending, active, layers])

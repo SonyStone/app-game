@@ -1,7 +1,7 @@
 import styles from '../LegoStudio.module.css';
 
 export { createPressFollower } from './createPressFollower';
-export { LayerActionTile, LayerBlendRow, LegoSlider } from './LayerPropertiesPopover';
+export { LayerActionTile, LayerBlendRow } from './LayerPropertiesPopover';
 export type { LayerEyeHooks, LayerPropertiesPage, LayersStripExtension } from './layersExtension';
 export {
   findNode,
@@ -13,6 +13,7 @@ export {
   type ReorderZone
 } from './layersModel';
 export { LayersStripPart } from './LayersStripPart';
+export { LegoSlider } from './LegoSlider';
 
 /** Supplies LEGO colors, type and corner radii to a strip hosted outside the editor. */
 export const layersStripTheme = styles.editor;

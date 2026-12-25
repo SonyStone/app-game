@@ -473,6 +473,9 @@ export function assemblePaintKernel(
         case documentOperations.maskOverlay.id:
           viewport.setMaskOverlay(runtime, { type: 'mask-overlay', ...operation.params });
           return { status: 'committed' };
+        case documentOperations.previewAdjustment.id:
+          edit.previewAdjustment(runtime, operation.params);
+          return { status: 'committed' };
         case documentOperations.maskPaint.id:
           viewport.setMaskPaint(runtime, { type: 'mask-paint', ...operation.params });
           return { status: 'committed' };

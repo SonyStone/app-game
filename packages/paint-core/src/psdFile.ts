@@ -230,6 +230,7 @@ async function decoration(
     clipsApart: !!node.clipsApart,
     alphaFills: !!node.alphaFills,
     ...(node.mask ? { mask: await psdMask(node.mask, canvas, read) } : {}),
+    ...(node.kind !== 'group' && node.adjustmentSettings ? { settings: node.adjustmentSettings } : {}),
     ...(node.psd ? { record: node.psd.record } : {})
   };
 }
@@ -421,7 +422,7 @@ export async function readPsdFile(
       blend: paintBlend(source.blend),
       ...(source.transparencyLocked ? { alphaLock: true } : {}),
       ...(source.clipping ? { clipping: true } : {}),
-      ...(adjustment ? { adjustment } : {}),
+      ...(adjustment ? { adjustment, ...(source.settings ? { adjustmentSettings: source.settings } : {}) } : {}),
       tiles
     });
   }

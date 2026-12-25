@@ -1,9 +1,11 @@
 import { prepareLayerOverview } from '../virtualPages';
 import type { MutationPolicy } from './mutationPolicy';
+import { adjustmentNames, adjustmentTable, type AdjustmentSettings } from '../adjustments';
 import { attempt } from '../asyncResult';
 import type { PaintRenderer } from '../composition/contracts';
 import type { PreviewTile } from '../composition/documentEdit';
 import type { Layer, TileChange } from '../document';
+import { canonicalJson } from '../documentFeatures';
 import { coverageReader } from '../layerMask';
 import { appliedMaskTiles, mergeDownTiles } from '../layerMerge';
 import { siblingBelow } from '../layerTree';
@@ -202,11 +204,17 @@ async function applyLayerAction(
       merged = await mergeDown(runtime, action.id);
     } else if (action.type === 'apply-mask') {
       merged = await applyMask(runtime, action.id);
+    } else if (action.type === 'add-adjustment') {
+      const { settings, place, clipping } = action;
+      const table = await adjustmentTable(settings);
+      document.addAdjustment({ name: adjustmentNames[settings.kind], settings, table }, place, clipping);
+    } else if (action.type === 'adjust') {
+      document.setAdjustment(action.id, action.settings, await adjustmentTable(action.settings));
     }
   } finally {
     edits.stagedLayerTiles.clear();
   }
-  if (action.type !== 'merge-down' && action.type !== 'apply-mask') {
+  if (!runtimeActions.has(action.type)) {
     document.changeLayer(action);
   }
   if (document.revision === revision) {
@@ -246,6 +254,9 @@ async function applyLayerAction(
   return { status: 'committed' };
 }
 
+/** Actions that need more than the document has: pixels from storage, or the codec's colors. */
+const runtimeActions = new Set<Command<'layer'>['action']['type']>(['merge-down', 'apply-mask', 'add-adjustment', 'adjust']);
+
 function checkLayerAction(runtime: Pick<RuntimeState, 'document'>, action: Command<'layer'>['action']): OperationSettlement | undefined {
   const { document } = runtime;
   const targets = 'id' in action ? [action.id] : 'ids' in action ? action.ids : [];
@@ -255,6 +266,14 @@ function checkLayerAction(runtime: Pick<RuntimeState, 'document'>, action: Comma
   );
   if (missing !== undefined) {
     return { status: 'refused', code: 'missing-target', reason: `Layer ${missing} does not exist.` };
+  }
+
+  if (action.type === 'adjust') {
+    const node = document.node(action.id);
+    const current = node?.kind === 'group' ? undefined : node?.adjustmentSettings;
+    if (canonicalJson(current ?? null) === canonicalJson(action.settings)) {
+      return { status: 'noop', reason: 'The adjustment already has those settings.' };
+    }
   }
 
   if (action.type === 'update' || action.type === 'update-mask') {
@@ -557,14 +576,48 @@ function rollbackPreview(runtime: PreviewRuntime, owner: string, reason?: EditIn
   dropPreview(runtime);
 }
 
+/** Shows adjustment `id` with other settings until the document changes; the latest command wins. */
+export function previewAdjustment(
+  runtime: Pick<RuntimeState, 'document' | 'edit' | 'emit'>,
+  { id, settings }: { id: string; settings?: AdjustmentSettings }
+) {
+  const { document, edit, emit } = runtime;
+  const shown = edit.adjustmentPreview;
+  if (!settings) {
+    edit.adjustmentPreview = undefined;
+    emit({ frameDirty: true });
+    return;
+  }
+
+  // The colors shown so far stay until the new ones are made, so that a drag does not flicker.
+  const preview: NonNullable<typeof shown> = { id, revision: document.layerRevision, table: shown?.id === id ? shown.table : undefined };
+  edit.adjustmentPreview = preview;
+  void adjustmentTable(settings).then(
+    (table) => {
+      if (edit.adjustmentPreview === preview) {
+        preview.table = table;
+        emit({ frameDirty: true });
+      }
+    },
+    // The committing action reports settings that cannot be shown.
+    () => undefined
+  );
+}
+
 /**
- * The layers as the views show them: the document's, with the tiles of the edit preview in place of their own, as
- * new maps over the same immutable tiles. Overview pages derived from previewed tiles may stay in the renderer's
+ * The layers as the views show them: the document's, with the colors of an adjustment being dragged, and with the
+ * tiles of the edit preview in place of their own, as new maps over the same immutable tiles. Overview pages derived from previewed tiles may stay in the renderer's
  * page cache, which is content-addressed and pruned like any other derived page.
  */
 export function shownLayers(runtime: Pick<RuntimeState, 'document' | 'edit'>): Layer[] {
   const { document } = runtime;
   const edits = runtime.edit;
+  const adjusted = edits.previewHidden ? undefined : edits.adjustmentPreview;
+  if (adjusted?.table && adjusted.revision === document.layerRevision) {
+    const { id, table } = adjusted;
+    return document.layers.map((layer) => (layer.id === id && layer.adjustment ? { ...layer, adjustment: table } : layer));
+  }
+
   if (!edits.tilePreview || edits.previewHidden) {
     return document.layers;
   }

@@ -1,3 +1,4 @@
+import type { AdjustmentKind, AdjustmentSettings } from '@app-game/paint-core/adjustments';
 import type { Accessor } from 'solid-js';
 import type { SketchIconName } from '../../../shared/ui/SketchIcon';
 import { blendModeCatalog } from '../../../features/layers';
@@ -67,6 +68,7 @@ export type LayersModel = {
   };
   groups?: LayerGroups;
   masks?: LayerMasks;
+  adjustments?: LayerAdjustments;
 };
 
 /**
@@ -107,6 +109,16 @@ type LayerGroups = {
   moveOut: (id: string) => void;
   /** Puts the contents of group `id` in its place, in their order, and removes the group. */
   ungroup?: (id: string) => void;
+};
+
+/** Adjustment layers, which recolor what is below them, and their settings. */
+type LayerAdjustments = {
+  /** Adds an adjustment that changes nothing yet right above `id`, clipped to it, and makes it active. */
+  add: (id: string, kind: AdjustmentKind) => void;
+  /** Shows adjustment `id` with other settings until the drawing changes, or its own again without them. */
+  preview: (id: string, settings: AdjustmentSettings | undefined) => void;
+  /** Gives adjustment `id` its settings as one change. */
+  set: (id: string, settings: AdjustmentSettings) => void;
 };
 
 /** Layer masks and painting on them, with the red overlay that shows a mask on the canvas. */
@@ -157,8 +169,8 @@ export type LayerNode = {
   thumb: string | undefined;
   /** Shown while there is no `thumb`, for a layer that has no picture of its own; a sheet of paper by default. */
   icon?: SketchIconName;
-  /** The layer has no pixels to lock, as an adjustment. */
-  noPixels?: boolean;
+  /** The layer is an adjustment, without pixels; `settings` when they can be edited. */
+  adjustment?: { settings?: AdjustmentSettings };
   mask?: LayerMask;
   children?: readonly LayerNode[];
 };

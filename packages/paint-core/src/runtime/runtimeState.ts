@@ -1,3 +1,4 @@
+import type { ColorTable } from '../colorTable';
 import type { createStrokeFrameBudget } from './strokeFrameBudget';
 import type { Result } from '../asyncResult';
 import type { Sample } from '../brush';
@@ -125,6 +126,8 @@ export type EditState = {
   floating?: FloatingPixels;
   tilePreview?: { tiles: Map<string, PreviewTile>; revision: number };
   previewHidden: boolean;
+  /** Settings of an adjustment being dragged; see `previewAdjustment`. `table` follows once it is made. */
+  adjustmentPreview?: { id: string; revision: number; table?: ColorTable };
   shown?: { layers: Layer[]; revision: number; preview: EditState['tilePreview']; result: Layer[] };
 };
 

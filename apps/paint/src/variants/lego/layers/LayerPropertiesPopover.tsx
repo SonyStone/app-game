@@ -1,14 +1,16 @@
+import { adjustmentNames, type AdjustmentKind } from '@app-game/paint-core/adjustments';
 import { createEventListener } from '@solid-primitives/event-listener';
 import type { JSX } from '@solidjs/web';
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js';
 import { SketchIcon, type SketchIconName } from '../../../shared/ui/SketchIcon';
 import { besideRect } from '../board';
-import { createPressFollower } from './createPressFollower';
+import { AdjustmentPage, resetSettings } from './AdjustmentPage';
 import type { LayersStripExtension } from './layersExtension';
 import { blendModeGroups, blendModeInfo, type LayerField, type LayerNode, type LayersModel } from './layersModel';
 import styles from './LayersStrip.module.css';
+import { LegoSlider } from './LegoSlider';
 
-/** The popover's own pages, `main`, `blending` and `mask`, or the ID of a page the host plugs in. */
+/** The popover's own pages, `main`, `blending`, `mask`, `adjust` and `adjustment`, or the ID of a page the host plugs in. */
 type PopoverPage = string;
 
 /**
@@ -30,8 +32,10 @@ export function LayerPropertiesPopover(props: {
   /** The pages and Blending sliders the host adds. */
   extension?: LayersStripExtension;
   onClose: () => void;
+  /** Moves the popover along with the active layer, before a command that adds one. */
+  onFollowActive: () => void;
 }) {
-  const [page, setPage] = createSignal<PopoverPage>('main');
+  const [page, setPage] = createSignal<PopoverPage>(untrack(() => homePage(props.layer)));
   /** Whether the Blending page lists every mode rather than the common ones and the layer's own. */
   const [everyMode, setEveryMode] = createSignal(false);
   const [editingName, setEditingName] = createSignal(false);
@@ -51,13 +55,16 @@ export function LayerPropertiesPopover(props: {
   createEffect(layerId, () => {
     nameDraft = false;
     setEditingName(false);
-    const gone = untrack(() => {
+    const next = untrack(() => {
       const current = page();
-      return current === 'mask' ? !props.layer.mask : current !== 'main' && current !== 'blending' && !openPage();
+      const home = homePage(props.layer);
+      if (current === 'blending' && home === 'main') {
+        return current;
+      }
+
+      return (current === 'mask' && props.layer.mask) || openPage() ? current : home;
     });
-    if (gone) {
-      setPage('main');
-    }
+    setPage(next);
   });
 
   // Re-position beside the active anchor tile whenever the popover mounts or follows selection.
@@ -176,10 +183,12 @@ export function LayerPropertiesPopover(props: {
       ? modes
       : modes.filter((mode) => mode.common || mode.id === fields().blend.read());
   };
-  const hasLock = (kind: string) => capabilities().locks.includes(kind) && !layer().noPixels;
+  const hasLock = (kind: string) => capabilities().locks.includes(kind) && !layer().adjustment;
   const hasQuickToggles = () => hasLock('alpha') || capabilities().clipping || !!model().masks;
   const pages = () => (props.extension?.pages ?? []).filter((entry) => entry.offered?.(layer()) ?? true);
   const hasNavigation = () => pages().length > 0;
+  /** The settings of an adjustment layer that can be edited here. */
+  const settings = () => (model().adjustments ? layer().adjustment?.settings : undefined);
   const openPage = () => pages().find((candidate) => candidate.id === page());
 
   /** Adds a mask, or opens the Mask page of a node that has one; a folder has it too. Nothing without masks. */
@@ -384,6 +393,12 @@ export function LayerPropertiesPopover(props: {
                 </button>
               )}
             </Show>
+            <Show when={model().adjustments && !layer().adjustment}>
+              <button type="button" class={styles.actionTile} disabled={busy()} onClick={() => setPage('adjust')}>
+                <SketchIcon name="sliders" size={16} />
+                <span>Adjust</span>
+              </button>
+            </Show>
             {props.extension?.actions?.(layer, props.onClose)}
             <span class={styles.actionSpacer} aria-hidden="true" />
             <button
@@ -402,8 +417,22 @@ export function LayerPropertiesPopover(props: {
           </div>
 
           {/* 6. SettingsRows-style navigation block on the dark plate */}
-          <Show when={hasNavigation()}>
+          <Show when={hasNavigation() || settings()}>
             <div class={styles.navList} role="group" aria-label="More layer settings">
+              <Show when={settings()}>
+                {(current) => (
+                  <button type="button" class={styles.navRow} onClick={() => setPage('adjustment')}>
+                    <span class={styles.navIcon}>
+                      <SketchIcon name="sliders" size={14} />
+                    </span>
+                    <span class={styles.navLabel}>{adjustmentNames[current().kind]}</span>
+                    <span class={styles.navTrailing} />
+                    <span class={styles.navChevron} aria-hidden="true">
+                      ›
+                    </span>
+                  </button>
+                )}
+              </Show>
               <For each={pages()}>
                 {(entry) => (
                   <button
@@ -484,6 +513,68 @@ export function LayerPropertiesPopover(props: {
             {props.extension?.blendingSliders?.(layer)}
           </div>
         </div>
+      </Show>
+
+      {/* SUBPAGE: ADJUST (the adjustments that can be put on this layer) */}
+      <Show when={page() === 'adjust' ? model().adjustments : undefined}>
+        {(adjustments) => (
+          <div class={styles.popGrid}>
+            <div class={styles.subHeader}>
+              <button type="button" class={styles.popBack} onClick={() => setPage('main')}>
+                ‹ Back
+              </button>
+              <h3 class={styles.popTitle}>Adjust {layer().name}</h3>
+            </div>
+            <div class={styles.lightToggleGrid}>
+              <For each={adjustmentKinds}>
+                {(kind) => (
+                  <button
+                    type="button"
+                    class={styles.lightToggleTile}
+                    disabled={busy()}
+                    onClick={() => {
+                      props.onFollowActive();
+                      adjustments().add(layer().id, kind);
+                    }}
+                  >
+                    {adjustmentNames[kind]}
+                  </button>
+                )}
+              </For>
+            </div>
+          </div>
+        )}
+      </Show>
+
+      {/* SUBPAGE: ADJUSTMENT (the settings of an adjustment layer) */}
+      <Show when={page() === 'adjustment' ? settings() : undefined}>
+        {(current) => (
+          <div class={styles.popGrid}>
+            <div class={styles.subHeader}>
+              <button
+                type="button"
+                class={styles.popBack}
+                aria-label="Layer properties"
+                onClick={() => setPage('main')}
+              >
+                ‹
+              </button>
+              <h3 class={styles.popTitle}>{adjustmentNames[current().kind]}</h3>
+              <button
+                type="button"
+                class={styles.popBack}
+                onClick={() => model().adjustments?.set(layer().id, resetSettings(current()))}
+              >
+                Reset
+              </button>
+            </div>
+            <AdjustmentPage
+              settings={current()}
+              onPreview={(next) => model().adjustments?.preview(layer().id, next)}
+              onCommit={(next) => model().adjustments?.set(layer().id, next)}
+            />
+          </div>
+        )}
       </Show>
 
       {/* SUBPAGE: MASK */}
@@ -616,116 +707,12 @@ export function LayerPropertiesPopover(props: {
   );
 }
 
-/**
- * Native LEGO Paint pointer slider tile (`--lego-track`, `--lego-accent` fill, white thumb, readable value chip).
- * Supports both horizontal (main page `Opacity`) and vertical (`Blending` page `Opacity` and the host's sliders)
- * orientations.
- * A drag shows its value as it goes and calls `onChange` once, on release, with the value under the pointer even when
- * that is where the drag began (the layer may have changed meanwhile), so `onChange` drops a value that changes nothing;
- * a cancelled drag calls nothing. An arrow key changes it by 5 at once.
- */
-export function LegoSlider(props: {
-  label: string;
-  value: number;
-  vertical?: boolean;
-  onChange: (next: number) => void;
-}) {
-  let trackRef!: HTMLDivElement;
-  /** The value under the pointer during a drag, shown instead of `value` until release. */
-  const [draft, setDraft] = createSignal<number>();
-  const shown = () => draft() ?? props.value;
-  /** Follows the slider's drag on the window, stopped if the popover closes mid-drag. */
-  const followPress = createPressFollower();
+/** Adjustments in the order they are offered. */
+const adjustmentKinds: readonly AdjustmentKind[] = ['curves', 'hueSaturation'];
 
-  const valueAt = (clientX: number, clientY: number) => {
-    const rect = trackRef.getBoundingClientRect();
-    let fraction: number;
-    if (props.vertical) {
-      const height = rect.height || 100;
-      fraction = 1 - (clientY - rect.top) / height;
-    } else {
-      const width = rect.width || 100;
-      fraction = (clientX - rect.left) / width;
-    }
-
-    return Math.max(0, Math.min(100, Math.round(fraction * 100)));
-  };
-
-  const onPointerDown = (event: PointerEvent) => {
-    if (event.button !== 0) {
-      return;
-    }
-
-    event.stopPropagation();
-    event.preventDefault();
-    const pointer = event.pointerId;
-    // The whole drag belongs to what the slider showed when it began, whatever the selection does meanwhile: the edit
-    // goes to that layer's setter, which compares it with that layer's value at release.
-    const commit = props.onChange;
-    try {
-      trackRef.setPointerCapture(pointer);
-    } catch {
-      // Unsupported in jsdom.
-    }
-
-    let latest = valueAt(event.clientX, event.clientY);
-    setDraft(latest);
-
-    const onMove = (moveEvent: PointerEvent) => {
-      if (moveEvent.pointerId !== pointer) {
-        return;
-      }
-
-      latest = valueAt(moveEvent.clientX, moveEvent.clientY);
-      setDraft(latest);
-    };
-
-    const onEnd = (endEvent: PointerEvent) => {
-      if (endEvent.pointerId !== pointer) {
-        return;
-      }
-
-      stopFollowing();
-      setDraft(undefined);
-      if (endEvent.type === 'pointerup') {
-        commit(latest);
-      }
-    };
-
-    const stopFollowing = followPress({ move: onMove, end: onEnd });
-  };
-
-  return (
-    <div
-      ref={trackRef}
-      class={[styles.legoSlider, props.vertical && styles.legoSliderVertical]}
-      role="slider"
-      tabindex={0}
-      aria-label={props.label}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={shown()}
-      aria-orientation={props.vertical ? 'vertical' : 'horizontal'}
-      style={{ '--fraction': `${shown()}%` }}
-      onPointerDown={onPointerDown}
-      onKeyDown={(event) => {
-        if (event.key === 'ArrowRight' || event.key === 'ArrowUp') {
-          event.preventDefault();
-          props.onChange(Math.min(100, props.value + 5));
-        } else if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
-          event.preventDefault();
-          props.onChange(Math.max(0, props.value - 5));
-        }
-      }}
-    >
-      <div class={styles.legoSliderFill} />
-      <div class={styles.legoSliderThumb} />
-      <div class={styles.legoSliderLabel}>
-        <span>{props.label}</span>
-        <span class={styles.legoSliderChip}>{shown()}%</span>
-      </div>
-    </div>
-  );
+/** The page the popover opens on: an adjustment's settings, which it is opened for, or the layer's properties. */
+function homePage(layer: LayerNode): PopoverPage {
+  return layer.adjustment?.settings ? 'adjustment' : 'main';
 }
 
 /**

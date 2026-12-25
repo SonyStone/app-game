@@ -1,6 +1,7 @@
-import type { LayerAction } from './operations/layerAction';
+import type { LayerAction, LayerPlace } from './operations/layerAction';
 import type { BlendMode } from '@app-game/paint-gpu/blendModes';
 import type { PsdNewDocumentContext } from '@app-game/psd';
+import type { AdjustmentSettings } from './adjustments';
 import type { ColorTable } from './colorTable';
 import {
   coverageTile,
@@ -60,6 +61,8 @@ export type Layer = {
    * through the table, within its mask, clipping and opacity.
    */
   adjustment?: ColorTable;
+  /** What `adjustment` was made of, for the adjustments Paint can edit; see `setAdjustment` of {@link createDocument}. */
+  adjustmentSettings?: AdjustmentSettings;
   /** What the layer is in the Photoshop document it was opened from; see `PsdOrigin`. */
   psd?: PsdOrigin;
   /** Painting keeps the alpha of the layer's pixels: it recolors them and leaves transparent pixels transparent. */
@@ -743,6 +746,9 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID(), 
         }
         case 'apply-mask':
           throw new Error('Apply a mask through the runtime, which reads its pixels.');
+        case 'add-adjustment':
+        case 'adjust':
+          throw new Error('Change adjustments through the runtime, which makes their colors.');
       }
       if (next === nodes || sameNodes(next, nodes)) {
         maskTarget = maskBefore;
@@ -780,6 +786,46 @@ export function createDocument({ paged, allocateId = () => crypto.randomUUID(), 
       nodes = nodes.map((node) => (node.id === id ? withoutContent(withoutMask(node)) : node));
       if (active === id) maskTarget = false;
       recordChange(before, activeBefore, maskBefore, tiles);
+    },
+    /**
+     * Adds an adjustment layer named `name`, recoloring what is below through `table`, made of `settings`, and makes it
+     * active, as one undo step. It goes to `place`, or to the top of the root, and is clipped to the layer or folder
+     * below it with `clipping`.
+     */
+    addAdjustment(
+      { name, settings, table }: { name: string; settings: AdjustmentSettings; table: ColorTable },
+      place?: LayerPlace,
+      clipping?: boolean
+    ) {
+      checkCapacity(nodes, 1, 0);
+      const before = info(),
+        activeBefore = active,
+        maskBefore = maskTarget;
+      const layer: Layer = {
+        ...newLayer(allocateId(), name),
+        ...(clipping ? { clipping } : {}),
+        adjustment: table,
+        adjustmentSettings: settings
+      };
+      const tree = editLayerTree(nodes);
+      tree.insert(layer, place ?? { parentId: null, side: 'above' });
+      nodes = tree.result();
+      active = layer.id;
+      maskTarget = false;
+      recordChange(before, activeBefore, maskBefore, []);
+    },
+    /**
+     * Gives adjustment layer `id` the colors `table`, made of `settings`, as one undo step. Throws for a layer that is
+     * no adjustment.
+     */
+    setAdjustment(id: string, settings: AdjustmentSettings, table: ColorTable) {
+      const layer = node(id);
+      if (!layer || layer.kind === 'group' || !layer.adjustment) throw new Error('Only an adjustment has settings.');
+      const before = info();
+      nodes = nodes.map((node) =>
+        node.id === id ? ({ ...node, adjustment: table, adjustmentSettings: settings } as DocumentNode) : node
+      );
+      recordChange(before, active, maskTarget, []);
     },
     /**
      * Merges the raster layer `upperId` into the raster layer right below it in the same folder as one undoable
@@ -1072,7 +1118,13 @@ function nodeInfo(node: DocumentNode): LayerInfo {
 export type MaskState = MaskInfo & { tileCount: number };
 
 /** A raster as the UI state has it; see {@link nodeState}. */
-type RasterState = Omit<RasterInfo, 'kind' | 'mask' | 'adjustment'> & { kind: 'raster'; tileCount: number; mask?: MaskState };
+type RasterState = Omit<RasterInfo, 'kind' | 'mask' | 'adjustment'> & {
+  kind: 'raster';
+  tileCount: number;
+  mask?: MaskState;
+  /** The layer is an adjustment, without pixels; its table stays in the engine. */
+  isAdjustment?: true;
+};
 
 /**
  * A node as the UI state has it: a raster with its `kind` and the number of tiles it paints, or a folder; a mask with
@@ -1084,8 +1136,14 @@ function nodeState(node: DocumentNode): RasterState | (Omit<GroupInfo, 'mask'> &
     return mask ? { ...node, mask } : { ...(node as Omit<LayerGroup, 'mask'>) };
   }
 
-  const { tiles, mask: _mask, adjustment: _table, ...layer } = node;
-  return { ...layer, kind: 'raster' as const, tileCount: tiles.size, ...(mask ? { mask } : {}) };
+  const { tiles, mask: _mask, adjustment, ...layer } = node;
+  return {
+    ...layer,
+    kind: 'raster' as const,
+    tileCount: tiles.size,
+    ...(adjustment ? { isAdjustment: true as const } : {}),
+    ...(mask ? { mask } : {})
+  };
 }
 
 /**

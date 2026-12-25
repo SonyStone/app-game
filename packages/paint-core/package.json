@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/composition/index.ts",
+    "./adjustments": "./src/adjustments.ts",
     "./asyncResult": "./src/asyncResult.ts",
     "./blendModes": "./src/blendModes.ts",
     "./testing/colorTable": "./src/colorTable.ts",
