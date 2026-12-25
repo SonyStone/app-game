@@ -149,3 +149,80 @@ test('a drawing with folders, masks, clips, adjustments and a framed picture com
   });
   expect((await shape()).hash).toBe(before.hash);
 });
+
+test('the storage keeps no more overviews than the drawing and its recent past need', async ({ paint }) => {
+  test.setTimeout(120_000);
+  const { page } = paint;
+  await paint.goto();
+  /** Stored overviews, and how many of them are made of nothing the storage still has. */
+  const stored = () =>
+    page.evaluate(async () => {
+      const read = <T>(request: IDBRequest<T>) =>
+        new Promise<T>((resolve, reject) => {
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+      const db = await read(indexedDB.open('paint-studio'));
+      const store = (name: string) => db.transaction(name).objectStore(name);
+      const [keys, records, tiles] = await Promise.all([
+        read(store('overviewIndex').getAllKeys()),
+        read(store('overviewIndex').getAll()) as Promise<{ parts?: string[] }[]>,
+        read(store('tiles').getAllKeys())
+      ]);
+      db.close();
+      const known = new Set([...keys, ...tiles].map(String));
+      return {
+        overviews: keys.length,
+        tiles: tiles.length,
+        orphans: records.filter(({ parts }) => !parts?.every((part) => known.has(part))).length
+      };
+    });
+
+  for (let count = 0; count < 24; count += 1) {
+    const y = 220 + (count % 12) * 30;
+    await page.mouse.move(420, y);
+    await page.mouse.down();
+    await page.mouse.move(760, y + 20, { steps: 5 });
+    await page.mouse.up();
+    await paint.waitSettled({ persisted: count % 6 === 5 });
+  }
+
+  const drawn = await stored();
+  const hash = () => page.evaluate(() => window.__paintDebug!.getDocumentHash());
+  const drawing = await hash();
+
+  // What earlier versions left behind: overviews that do not tell what they were made of.
+  await page.evaluate(async () => {
+    const opening = indexedDB.open('paint-studio');
+    await new Promise((resolve) => (opening.onsuccess = resolve));
+    const tx = opening.result.transaction(['overviews', 'overviewIndex'], 'readwrite');
+    for (let index = 0; index < 500; index += 1) {
+      tx.objectStore('overviews').put(new Uint8Array(64), `left-behind-${index}`);
+      tx.objectStore('overviewIndex').put({ bytes: 64, touched: index }, `left-behind-${index}`);
+    }
+
+    await new Promise((resolve) => (tx.oncomplete = resolve));
+    opening.result.close();
+  });
+
+  // The next session has no undo history, and its first saved edit collects both.
+  await page.reload();
+  await paint.waitSettled();
+  expect(await hash()).toBe(drawing);
+  await page.mouse.move(420, 600);
+  await page.mouse.down();
+  await page.mouse.move(500, 610, { steps: 3 });
+  await page.mouse.up();
+  await paint.waitSettled();
+  const edited = await hash();
+  await expect.poll(async () => (await stored()).orphans, { timeout: 30_000 }).toBe(0);
+  const kept = await stored();
+  console.info(`[overviews] ${JSON.stringify({ drawn, kept })}`);
+  expect(kept.tiles).toBeLessThan(drawn.tiles);
+  expect(kept.overviews).toBeLessThan(drawn.overviews / 2);
+
+  await page.reload();
+  await paint.waitSettled();
+  expect(await hash()).toBe(edited);
+  await paint.assertNoUnexpectedErrors();
+});

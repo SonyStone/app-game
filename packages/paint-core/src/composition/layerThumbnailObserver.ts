@@ -12,7 +12,7 @@ export const layerThumbnailObserver = {
       read: (data) => storage().read(data),
       storage: {
         read: (key) => storage().overviews.read(key),
-        write: (key, pixels) => storage().overviews.write(key, pixels)
+        write: (key, pixels, parts) => storage().overviews.write(key, pixels, parts)
       },
       idle,
       post: (update) => post({ type: 'layer-thumbnails', ...update }),

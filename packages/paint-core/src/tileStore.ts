@@ -38,7 +38,7 @@ export async function createTileStore(name: string, budget = 64 * 1048576) {
     await idbRequest(db.transaction('overviewIndex').objectStore('overviewIndex').getAllKeys())
   );
   let protectedOverviews = new Set<string>();
-  const overviewWrites = new Map<string, Uint8Array>();
+  const overviewWrites = new Map<string, { pixels: Uint8Array; parts: readonly string[] }>();
   let overviewPendingBytes = 0;
   let overviewReads = 0;
   let overviewSaved = 0;
@@ -142,7 +142,7 @@ export async function createTileStore(name: string, budget = 64 * 1048576) {
       const derived = [...overviewWrites];
       // Compressed before the transaction opens: one left waiting for other work commits early.
       const storedTiles = await compressAll(dirty.map(([, entry]) => entry.pixels));
-      const storedOverviews = await compressAll(derived.map(([, pixels]) => pixels));
+      const storedOverviews = await compressAll(derived.map(([, { pixels }]) => pixels));
       await new Promise<void>((resolve, reject) => {
         if (paintDebugEnabled && checkpoint && failNextCheckpoint) {
           failNextCheckpoint = false;
@@ -151,10 +151,10 @@ export async function createTileStore(name: string, budget = 64 * 1048576) {
 
         const tx = db.transaction(['tiles', 'documents', 'overviews', 'overviewIndex'], 'readwrite');
         dirty.forEach(([id], index) => tx.objectStore('tiles').put(storedTiles[index], id));
-        derived.forEach(([key], index) => {
+        derived.forEach(([key, { parts }], index) => {
           const stored = storedOverviews[index]!;
           tx.objectStore('overviews').put(stored, key);
-          tx.objectStore('overviewIndex').put({ bytes: stored.byteLength, touched: Date.now() }, key);
+          tx.objectStore('overviewIndex').put({ bytes: stored.byteLength, touched: Date.now(), parts } satisfies OverviewRecord, key);
         });
         if (checkpoint) {
           tx.objectStore('documents').put(checkpoint, 'current');
@@ -181,11 +181,11 @@ export async function createTileStore(name: string, budget = 64 * 1048576) {
           dirtyBytes -= entry.pixels.byteLength;
         }
       }
-      for (const [key, pixels] of derived)
-        if (overviewWrites.get(key) === pixels) {
+      for (const [key, write] of derived)
+        if (overviewWrites.get(key) === write) {
           overviewKeys.add(key);
           overviewWrites.delete(key);
-          overviewPendingBytes -= pixels.byteLength;
+          overviewPendingBytes -= write.pixels.byteLength;
         }
       overviewSaved += derived.length;
       writes += dirty.length;
@@ -315,7 +315,7 @@ export async function createTileStore(name: string, budget = 64 * 1048576) {
       },
       async read(key: string): Promise<Uint8Array | undefined> {
         const pending = overviewWrites.get(key);
-        if (pending) return pending;
+        if (pending) return pending.pixels;
         if (!overviewKeys.has(key)) return undefined;
         const stored = await idbRequest<unknown>(db.transaction('overviews').objectStore('overviews').get(key));
         if (!(stored instanceof Uint8Array)) {
@@ -325,9 +325,9 @@ export async function createTileStore(name: string, budget = 64 * 1048576) {
         overviewReads++;
         return restoreTile(stored);
       },
-      write(key: string, pixels: Uint8Array) {
-        overviewPendingBytes -= overviewWrites.get(key)?.byteLength ?? 0;
-        overviewWrites.set(key, pixels);
+      write(key: string, pixels: Uint8Array, parts: readonly string[]) {
+        overviewPendingBytes -= overviewWrites.get(key)?.pixels.byteLength ?? 0;
+        overviewWrites.set(key, { pixels, parts });
         overviewPendingBytes += pixels.byteLength;
         if (overviewPendingBytes >= 8 * 1048576) return flush();
       }
@@ -379,7 +379,7 @@ export async function createTileStore(name: string, budget = 64 * 1048576) {
       const document = restoreDocument(value);
       return { ...document, camera: restoreView(view) ?? document.camera, handoff: restoreHandoff(handoff) };
     },
-    /** Removes unreachable historical versions after a checkpoint.
+    /** Removes unreachable historical versions and the overviews made of them after a checkpoint.
      * `live` returns current, undo/redo and clipboard references. It is read when the queued collection
      * starts, so tiles captured while earlier saves were pending stay protected.
      */
@@ -401,22 +401,19 @@ export async function createTileStore(name: string, budget = 64 * 1048576) {
             const current = tx.objectStore('documents').get('current');
             current.onsuccess = () => {
               const saved = current.result as (SavedDocument & { overviewKeys?: string[] }) | undefined;
-              const records = metadata.result as { bytes: number; touched: number }[];
-              let total = records.reduce((sum, record) => sum + record.bytes, 0);
-              const sorted = records
-                .map((record, i) => ({ ...record, key: keys.result[i]! }))
-                .sort((a, b) => a.touched - b.touched);
-              for (const record of sorted) {
-                if (total <= 256 * 1048576) break;
-                if (protectedOverviews.has(String(record.key)) || saved?.overviewKeys?.includes(String(record.key)))
-                  continue;
-                tx.objectStore('overviews').delete(record.key);
-                tx.objectStore('overviewIndex').delete(record.key);
-                overviewKeys.delete(record.key);
-                total -= record.bytes;
+              const drawn = new Set(checkpointTiles(saved));
+              for (const id of drawn) {
+                keep.add(id);
               }
 
-              for (const id of checkpointTiles(saved)) keep.add(id);
+              const pages = metadata.result.map((record: OverviewRecord, i) => ({ ...record, key: String(keys.result[i]) }));
+              const pinned = new Set([...protectedOverviews, ...(saved?.overviewKeys ?? [])]);
+              for (const key of uselessOverviews(pages, drawn, keep, pinned)) {
+                tx.objectStore('overviews').delete(key);
+                tx.objectStore('overviewIndex').delete(key);
+                overviewKeys.delete(key);
+              }
+
               const request = tx.objectStore('tiles').openKeyCursor();
               request.onsuccess = () => {
                 const cursor = request.result;
@@ -594,6 +591,56 @@ export async function readLinkedFolder(name: string): Promise<FileSystemDirector
     db.close();
   }
 }
+
+/** What the index knows of a stored overview. Those of older versions of Paint do not tell their `parts`. */
+type OverviewRecord = { bytes: number; touched: number; parts?: readonly string[] };
+
+/**
+ * The stored overviews to delete. Every edit derives new ones up the pyramid, so a drawing leaves many more behind than
+ * it shows. The ones of the saved drawing, made of tiles in `drawn` alone, stay, as do `pinned` ones; those that need
+ * tiles only undo still has, in `keep`, stay within `historyBytes`, the latest first. The rest can never be read again,
+ * or, without `parts`, not be told from those; all are only a cache, made again from the tiles when one is missed.
+ */
+export function uselessOverviews(
+  pages: readonly (OverviewRecord & { key: string })[],
+  drawn: ReadonlySet<string>,
+  keep: ReadonlySet<string>,
+  pinned: ReadonlySet<string>
+): string[] {
+  const byKey = new Map(pages.map((page) => [page.key, page]));
+  /** Whether a page is made of `tiles` alone, down to the last. A pinned page is one the drawing shows. */
+  const madeOf = (tiles: ReadonlySet<string>) => {
+    const known = new Map<string, boolean>();
+    const check = (id: string): boolean => {
+      let whole = tiles.has(id) || pinned.has(id) || known.get(id);
+      if (whole === undefined) {
+        const parts = byKey.get(id)?.parts;
+        whole = !!parts?.length && parts.every(check);
+        known.set(id, whole);
+      }
+
+      return whole;
+    };
+    return check;
+  };
+  const shown = madeOf(drawn);
+  const undoable = madeOf(keep);
+  let history = 0;
+  return [...pages]
+    .sort((a, b) => b.touched - a.touched)
+    .filter(({ key, bytes }) => {
+      if (pinned.has(key) || shown(key)) {
+        return false;
+      }
+
+      history += undoable(key) ? bytes : 0;
+      return !undoable(key) || history > historyBytes;
+    })
+    .map(({ key }) => key);
+}
+
+/** Stored overviews kept for undo. */
+const historyBytes = 16 * 1048576;
 
 /** The version ids a saved checkpoint refers to; folders refer to none. */
 function checkpointTiles(checkpoint: unknown): string[] {

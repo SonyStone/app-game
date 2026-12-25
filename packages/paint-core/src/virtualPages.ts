@@ -118,7 +118,7 @@ export function createVirtualPages(
   };
   const contentKey = (page: VirtualPage): Promise<string> => {
     const index = layers.get(page.layerId);
-    if (!index?.counts.has(address(page))) return Promise.resolve('empty');
+    if (!index?.counts.has(address(page))) return Promise.resolve(emptyKey);
     if (page.level === 0) {
       const source = index.source.get(`${page.x},${page.y}`)!;
       if (!(source instanceof Uint8Array)) return Promise.resolve(source.storageId);
@@ -136,17 +136,7 @@ export function createVirtualPages(
     const value = (async () => {
       // Break cold metadata walks into budgeted nodes before descending the sparse tree.
       await work.run(() => {});
-      const ids: string[] = [];
-      // Limit cold hash traversal to one child per root; do not queue the entire tree at once.
-      for (let i = 0; i < 4; i++)
-        ids.push(
-          await contentKey({
-            ...page,
-            level: page.level - 1,
-            x: page.x * 2 + (i % 2),
-            y: page.y * 2 + Math.floor(i / 2)
-          })
-        );
+      const ids = await partKeys(page);
       const digest = await crypto.subtle.digest(
         'SHA-256',
         new TextEncoder().encode(JSON.stringify(['paint-overview-box-v1', page.level, ...ids]))
@@ -156,6 +146,33 @@ export function createVirtualPages(
     hashes.set(node, { revision, value });
     return value;
   };
+
+  /** The content keys of the four pages one level finer that make up `page`. */
+  async function partKeys(page: VirtualPage) {
+    const ids: string[] = [];
+    // Limit cold hash traversal to one child per root; do not queue the entire tree at once.
+    for (let i = 0; i < 4; i++) {
+      ids.push(
+        await contentKey({
+          ...page,
+          level: page.level - 1,
+          x: page.x * 2 + (i % 2),
+          y: page.y * 2 + Math.floor(i / 2)
+        })
+      );
+    }
+
+    return ids;
+  }
+
+  /** Stores a derived page with what it was made of. The parts hashed for `key` answer from memory. */
+  async function store(page: VirtualPage, key: string, pixels: Uint8Array) {
+    const parts = (await partKeys(page)).filter((part) => part !== emptyKey);
+    // An edit during the wait makes other parts, which must not be taken for those of the old key.
+    if ((await contentKey(page)) === key) {
+      await storage!.write(key, pixels, parts);
+    }
+  }
 
   const pixelToken = (page: VirtualPage) =>
     `${page.layerId}/${address(page)}/${layers.get(page.layerId)?.versions.get(address(page)) ?? 0}`;
@@ -219,7 +236,7 @@ export function createVirtualPages(
           }
       }
       if (!valid() || id !== pixelToken(page)) throw new ObsoletePageError();
-      if (key && !stored) await storage!.write(key, await work.run(() => packTile(pixels), valid));
+      if (key && !stored) await store(page, key, await work.run(() => packTile(pixels), valid));
       if (pixels !== EMPTY) {
         remember(id, pixels);
         if (!stored && page.level > 0) built++;
@@ -389,7 +406,7 @@ export function createVirtualPages(
           if (pixels) {
             remember(pixelToken(page), pixels);
             if (storage && keys) {
-              await storage.write(keys[i]!, await work.run(() => packTile(pixels)));
+              await store(page, keys[i]!, await work.run(() => packTile(pixels)));
             }
           }
         }
@@ -458,13 +475,19 @@ function downsampleInto(source: Uint8Array, target: Uint8Array, qx: number, qy: 
       output[(y + qy * 128) * 256 + x + qx * 128] = (low & 0x00ff00ff) | (high & 0x00ff00ff) << 8;
     }
 }
+/** The content key of a page without tiles. */
+const emptyKey = 'empty';
 const EMPTY = new Uint8Array(TILE_SIZE * TILE_SIZE * 4);
 
 /** Lossless derived-page storage; keys encode all child versions, independent of transient GPU state. */
 export type OverviewStorage = {
   retain?: (keys: string[]) => void;
   read: (key: string) => Promise<Uint8Array | undefined>;
-  write: (key: string, pixels: Uint8Array) => void | Promise<void>;
+  /**
+   * Stores a page. `parts` name what it was derived from: finer pages by key, or tiles by `TileReference.storageId`.
+   * A page is of use only while all of them are.
+   */
+  write: (key: string, pixels: Uint8Array, parts: readonly string[]) => void | Promise<void>;
 };
 
 /** Base document LOD before sparse-page residency budgets request a coarser level. */

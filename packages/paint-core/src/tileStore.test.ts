@@ -4,7 +4,8 @@ import { defaultCamera } from './camera';
 import { createDocument } from './document';
 import { restoreDocument, snapshotDocument, type EngineHandoff } from './storage';
 import { packTile, TILE_BYTES, unpackTile, type TileData } from './tilePixels';
-import { createTileStore } from './tileStore';
+import { createTileStore, uselessOverviews } from './tileStore';
+import { createVirtualPages } from './virtualPages';
 
 it('keeps tiles captured while collection waits behind earlier saves', async () => {
   // A zero RAM budget evicts clean tiles, so the final read must come from IndexedDB.
@@ -360,3 +361,73 @@ async function getRecords(name: string, store: string) {
   db.close();
   return records;
 }
+
+it('keeps the overviews of the saved drawing and few of its past, however long it is edited', async () => {
+  const name = 'overview-endurance';
+  const store = await createTileStore(name, 0);
+  const document = createDocument({ paged: true });
+  const key = '0,0';
+  const pages = createVirtualPages(store.read, undefined, store.overviews);
+  const edit = async (version: number) => {
+    const pixels = new Uint8Array(TILE_BYTES).fill(255);
+    new DataView(pixels.buffer).setUint16(0, version);
+    const after = store.capture(packTile(pixels));
+    document.commit([{ layerId: document.active.id, key, before: document.active.tiles.get(key), after }]);
+    pages.sync([...document.layers]);
+    await pages.pagePixels({ layerId: document.active.id, level: 6, x: 0, y: 0 });
+  };
+
+  try {
+    for (let version = 1; version <= 150; version++) {
+      await edit(version);
+    }
+
+    await store.save(snapshotDocument(document.nodes, document.active.id, defaultCamera()));
+    expect((await getRecords(name, 'overviews')).size).toBe(150 * 6);
+    await store.collect(() => document.snapshots());
+
+    // Six levels over the tile, for the drawing and the versions undo and redo still have.
+    const stored = await getRecords(name, 'overviews');
+    expect(stored.size).toBe(101 * 6);
+    expect([...(await getRecords(name, 'overviewIndex')).keys()].sort()).toEqual([...stored.keys()].sort());
+
+    // Without its history the drawing keeps only its own, and reads them instead of making them again.
+    await store.collect(() => []);
+    expect((await getRecords(name, 'overviews')).size).toBe(6);
+    const reopened = createVirtualPages(store.read, undefined, store.overviews);
+    reopened.sync([...document.layers]);
+    await reopened.pagePixels({ layerId: document.active.id, level: 6, x: 0, y: 0 });
+    expect(reopened.stats()).toMatchObject({ builtPages: 0, restoredPages: 1 });
+  } finally {
+    await store.close();
+  }
+});
+
+it('tells overviews that can still be read from those that cannot', () => {
+  const page = (key: string, parts?: string[], bytes = 1, touched = 0) => ({ key, bytes, touched, parts });
+  const useless = (pages: ReturnType<typeof page>[], pinned: string[] = []) =>
+    uselessOverviews(pages, new Set(['now', 'still']), new Set(['now', 'still', 'before']), new Set(pinned)).sort();
+
+  const current = page('current', ['now', 'still']);
+  const top = page('top', ['current']);
+  const undone = page('undone', ['before', 'still']);
+  const orphan = page('orphan', ['gone', 'still']);
+  const above = page('above', ['orphan', 'current']);
+  expect(useless([top, current, undone, orphan, above])).toEqual(['above', 'orphan']);
+
+  // Stored before pages told their parts: only those the drawing names stay.
+  const old = page('old');
+  expect(useless([old, page('over-old', ['old', 'now'])])).toEqual(['old', 'over-old']);
+  expect(useless([old, page('over-old', ['old', 'now'])], ['old'])).toEqual([]);
+
+  // Undo keeps the latest 16 MiB; the drawing keeps all of its own.
+  const large = 10 * 1048576;
+  expect(
+    useless([
+      page('first', ['before'], large, 1),
+      page('second', ['before', 'now'], large, 2),
+      page('own', ['now'], large, 0),
+      page('own too', ['still'], large, 0)
+    ])
+  ).toEqual(['first']);
+});
