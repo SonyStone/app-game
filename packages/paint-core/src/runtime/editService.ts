@@ -480,7 +480,9 @@ async function runEdit(runtime: EditRuntime, command: Command<'edit'>, op: EditT
 
     // After `restore`, which drops held frames: the presented frame stays until the result has loaded.
     hideFloating(restored.length > 0);
-    if (previewed.length && restored.length) {
+    // Floating pixels that stay over their own commit, as a stamped copy's do, wait for its pixels the same way.
+    const stamped = committed && interaction !== undefined && edits.floating !== undefined;
+    if ((previewed.length && restored.length) || stamped) {
       runtime.frame.renderer.holdPresented();
     }
 

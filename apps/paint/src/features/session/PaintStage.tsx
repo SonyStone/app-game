@@ -161,6 +161,7 @@ export function StageOverlays(props: {
             onDistort={(on) => dispatch('transform.editPreview', { action: 'distort', on })}
             onWarp={(on) => dispatch('transform.editPreview', { action: 'warp', on })}
             onWarpGrid={(cells) => dispatch('transform.editPreview', { action: 'warp-grid', cells })}
+            onStamp={() => dispatch('transform.stamp')}
             onReset={() => dispatch('transform.reset')}
             onCancel={() => dispatch('transform.cancel')}
             onDone={() => dispatch('transform.confirm')}

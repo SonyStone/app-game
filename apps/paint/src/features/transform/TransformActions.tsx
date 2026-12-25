@@ -9,7 +9,7 @@ import { maxWarpCells } from './warp';
 
 /**
  * Compact transform actions next to the box: flips, a quarter turn, distort and warp, exact values, the proportions and
- * pixel-art settings, reset, cancel and apply. The options of distort (perspective) and warp (its grid) appear in a
+ * pixel-art settings, reset, cancel, a copy and apply. The options of distort (perspective) and warp (its grid) appear in a
  * second row below. A pen or mouse resting on a button shows what it does; see `HintCard`.
  */
 export function TransformActions(props: {
@@ -33,6 +33,7 @@ export function TransformActions(props: {
   /** Whether the exact values are shown. */
   numbers: boolean;
   onNumbers: (shown: boolean) => void;
+  onStamp: () => void;
   onReset: () => void;
   onCancel: () => void;
   onDone: () => void;
@@ -114,6 +115,9 @@ export function TransformActions(props: {
         </button>
         <button aria-label="Cancel" onClick={() => props.onCancel()} {...on.cancel}>
           <SketchIcon name="close" size={20} />
+        </button>
+        <button aria-label="Stamp a copy" onClick={() => props.onStamp()} {...on.stamp}>
+          <SketchIcon name="copy" size={20} />
         </button>
         <button class={floatingBarPrimary} aria-label="Done" onClick={() => props.onDone()} {...on.done}>
           <SketchIcon name="check" size={20} />
@@ -214,7 +218,7 @@ const actionHints = {
       />
     )
   },
-  numbers: { title: 'Exact values', description: 'Type the width and height in percent, the angle and the offset.' },
+  numbers: { title: 'Exact values', description: 'Type the size in percent, the angle and the offset, and drag the crosshair they go about.' },
   proportions: {
     title: 'Keep proportions',
     shortcut: 'Shift: opposite',
@@ -226,5 +230,10 @@ const actionHints = {
   },
   reset: { title: 'Reset', description: 'Puts the pixels back where they started, keeping the transform open.' },
   cancel: { title: 'Cancel', shortcut: 'Esc', description: 'Leaves the pixels as they were.' },
+  stamp: {
+    title: 'Stamp a copy',
+    shortcut: 'Alt+drag',
+    description: 'Leaves the pixels here and goes on with a copy, on a layer of its own. Press again for more.'
+  },
   done: { title: 'Done', shortcut: 'Enter', description: 'Applies the transform as one undo step.' }
 } as const satisfies Record<string, Hint>;

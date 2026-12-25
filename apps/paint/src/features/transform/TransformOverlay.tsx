@@ -25,9 +25,11 @@ import { locateOnWarp, warpCells, warpOutline, warpSide } from './warp';
  * scale from the opposite handle, and drag the round handle to rotate about the center (Shift snaps to 15°). Corner
  * handles keep the proportions as the settings say; Shift does the opposite. A distorted box moves its corners on their
  * own instead, and its edge handles the two corners of their edge. A warped box shows its 16 control points over a
- * grid of the bent surface instead: drag a point to bend it, a corner to move it with its edges, inside to move it. The crosshair is the pivot that turns and exact
- * sizes go about; dragging it moves the pivot, not the pixels. Pen, mouse and touch all drag; touches
+ * grid of the bent surface instead: drag a point to bend it, a corner to move it with its edges, inside to move it. With the exact values open, a
+ * crosshair shows the pivot that turns and sizes go about; dragging it moves the pivot, not the pixels. Without them the
+ * middle of the box moves the pixels, as the rest of it does. Pen, mouse and touch all drag; touches
  * elsewhere keep navigating the canvas. A drag follows the pointer over the whole window until it is released. While
+ * Alt with a drag inside leaves the pixels where they are and moves a copy of them. While
  * the box is moved, only the pixels show; while any part is dragged, the actions are hidden.
  */
 export function TransformOverlay(props: {
@@ -50,6 +52,8 @@ export function TransformOverlay(props: {
   onWarp: (on: boolean) => void;
   /** Changes the warp's patches per side; see `Transform.warpGrid`. */
   onWarpGrid: (cells: number) => void;
+  /** Leaves the pixels where they are and goes on with a copy; see `Transform.stamp`. */
+  onStamp: () => void;
   onReset: () => void;
   onCancel: () => void;
   onDone: () => void;
@@ -122,7 +126,7 @@ export function TransformOverlay(props: {
   const toolbarHeight = () =>
     barHeight + (props.box.corners || props.box.warp ? barHeight + optionsGap : 0);
   const actionsAt = () => {
-    const group = { width: 480, height: toolbarHeight() + (numbers() ? numbersHeight + optionsGap : 0) };
+    const group = { width: 524, height: toolbarHeight() + (numbers() ? numbersHeight + optionsGap : 0) };
     const warped = warpScreen();
     if (warped) {
       return placeBeside(warped.bounds, props.size, group);
@@ -154,6 +158,10 @@ export function TransformOverlay(props: {
     event.stopPropagation();
     const id = event.pointerId;
     const start = { box: props.box, at: local(event) };
+    if (kind === 'move' && event.altKey) {
+      props.onStamp();
+    }
+
     const move = (moved: PointerEvent) => {
       if (moved.pointerId !== id) {
         return;
@@ -258,7 +266,7 @@ export function TransformOverlay(props: {
               />
             )}
           </For>
-          <Show when={!props.box.corners}>
+          <Show when={!props.box.corners && (numbers() || props.box.pivot)}>
             <g class={styles.pivot} aria-label="Pivot" role="slider" onPointerDown={begin('pivot')}>
               <circle cx={screen().pivot.x} cy={screen().pivot.y} r={9} />
               <path
@@ -292,6 +300,7 @@ export function TransformOverlay(props: {
           onWarpGrid={props.onWarpGrid}
           numbers={numbers()}
           onNumbers={setNumbers}
+          onStamp={props.onStamp}
           onReset={props.onReset}
           onCancel={props.onCancel}
           onDone={props.onDone}

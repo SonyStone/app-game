@@ -132,15 +132,13 @@ export async function runKitbashScenarios(
   {
     const count = (await layers()).nodes.length;
     const t = scenario('repeat-asset', 'Duplicate, flip & move an element', 4);
-    const properties = await openProperties(t);
-    await t.click('Duplicate', 'tap', properties.getByRole('button', { name: 'Dup' }));
-    await expect.poll(async () => (await layers()).nodes.length).toBe(count + 1);
-    await settled();
     await transform(t);
     const bar = page.getByRole('toolbar', { name: 'Transform actions' });
+    await t.click('Stamp a copy', 'tap', bar.getByRole('button', { name: 'Stamp a copy' }));
     await t.click('Flip', 'tap', bar.getByRole('button', { name: 'Flip horizontal' }));
     await placeTransform(page, t, origin);
     await settled();
+    await expect.poll(async () => (await layers()).nodes.length).toBe(count + 1);
     results.push(t.finish());
     await rest();
   }

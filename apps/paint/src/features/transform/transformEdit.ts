@@ -4,9 +4,10 @@ import type { Point } from '@app-game/paint-core/camera';
 import {
   defineDocumentEdit,
   editedLayer,
-  type DocumentEditContext
+  type DocumentEditContext,
+  type DocumentEditResult
 } from '@app-game/paint-core/composition/documentEdit';
-import { MAX_DOCUMENT_BYTES, type TileChange } from '@app-game/paint-core/document';
+import { MAX_DOCUMENT_BYTES, type RasterInfo, type TileChange } from '@app-game/paint-core/document';
 import { captureSelection, editSelection } from '@app-game/paint-core/selection';
 import {
   invertSelection,
@@ -36,7 +37,11 @@ import { maxWarpCells, warpNumbers, type Warp } from './warp';
  * selection moves with its pixels. `begin` captures the pixels, lifts them off the layer as floating pixels that the
  * renderer draws each frame, and replies with their bounds. Updates may prepare transformed tiles while the handles
  * are idle. Only `end` applies them to the document, and `cancel` discards the work. The result
- * is resampled bicubically in premultiplied color, or takes the nearest pixel for pixel art. Runs in the engine's realm.
+ * `stamp` applies the pixels where they are and goes on with a copy of them: what was lifted stays in its layer, and
+ * each later placement, stamped or ended, becomes a new layer above. Every copy is resampled from the lifted pixels, so
+ * that stamping again and again loses nothing, and every stamp is an undo step of its own.
+ *
+ * The result is resampled bicubically in premultiplied color, or takes the nearest pixel for pixel art. Runs in the engine's realm.
  *
  * It does not move masks yet: it refuses while a mask is the paint target (see `editedLayer`) and on a layer whose mask
  * is linked to its pixels, which would be left behind.
@@ -80,6 +85,26 @@ export const transformEdit = defineDocumentEdit({
       return { changes: [] };
     }
 
+    if (command.phase === 'stamp') {
+      // The selection moves with the pixels only as the transform ends: it still says what was lifted.
+      const { selection: _selection, ...placed }: DocumentEditResult = unchanged(session)
+        ? { changes: [] }
+        : await place(context, session);
+      session.preparation?.cancel();
+      const next: TransformSession = {
+        ...session,
+        layerId: placed.layer?.id ?? session.layerId,
+        stamped: { matrix: session.matrix, warp: session.warp },
+        preparation: undefined
+      };
+      context.state.set(next);
+      const { layerId, bounds, tiles, matrix, warp, interpolation } = next;
+      context.floating.show({
+        layerId, bounds, tiles, matrix, interpolation, copy: true, ...(warp && { warp: warpNumbers(warp) })
+      });
+      return placed;
+    }
+
     context.state.set(undefined);
     if (command.phase === 'cancel') {
       session.preparation?.cancel();
@@ -92,9 +117,7 @@ export const transformEdit = defineDocumentEdit({
       return { changes: [], noopReason: 'The transform did not move any pixels.' };
     }
 
-    const layer = sourceLayer(context, session);
-    const ready = await session.preparation?.take(context.revision);
-    return ready ?? materialize(context, layer, session);
+    return place(context, session);
   }
 });
 
@@ -130,6 +153,8 @@ const transformCommandSchema = z.discriminatedUnion('phase', [
       .refine((points) => warpLengths.includes(points.length), 'A warp has (3n + 1)² control points for n = 1 to 4.')
       .optional()
   }),
+  /** Applies the pixels where they are and goes on with a copy of them; see {@link transformEdit}. */
+  z.object({ phase: z.literal('stamp') }),
   z.object({ phase: z.literal('end') }),
   z.object({ phase: z.literal('cancel') })
 ]);
@@ -139,7 +164,12 @@ const warpLengths = Array.from({ length: maxWarpCells }, (_, index) => (3 * (ind
 
 /** What a transform started from. */
 type TransformSession = TransformRaster & {
+  /** The layer the pixels show in: their own, or once they are a copy the last layer a copy was stamped to. */
   layerId: string;
+  /** What a copy's layer takes from the layer the pixels come from. */
+  copyInfo: Omit<RasterInfo, 'id'>;
+  /** The placement last stamped, which leaves the pixels being a copy; absent while they are the layer's own. */
+  stamped?: Pick<TransformSession, 'matrix' | 'warp'>;
   /** The layer's tiles when the transform began; the source of every change's `before`. */
   original: ReadonlyMap<string, TileData>;
   /** The latest transform and resampling, which `end` draws into the layer; a warp replaces the matrix. */
@@ -185,6 +215,14 @@ async function begin(context: DocumentEditContext): Promise<TransformSession> {
 
   return {
     layerId: layer.id,
+    copyInfo: {
+      name: `${layer.name} copy`,
+      visible: true,
+      opacity: layer.opacity,
+      blend: layer.blend,
+      ...(layer.fill !== undefined && { fill: layer.fill }),
+      ...(layer.clipping && { clipping: true })
+    },
     original: new Map(layer.tiles),
     ...raster,
     matrix: identity,
@@ -193,8 +231,29 @@ async function begin(context: DocumentEditContext): Promise<TransformSession> {
   };
 }
 
-function unchanged(session: TransformSession) {
-  return !session.warp && session.matrix.every((value, index) => value === identity[index]);
+/** Whether the pixels lie where they were lifted, or a copy where it was last stamped. */
+function unchanged({ matrix, warp, stamped }: TransformSession) {
+  return warp === stamped?.warp && matrix.every((value, index) => value === (stamped?.matrix ?? identity)[index]);
+}
+
+/**
+ * The pixels where they are now, as changes of their own layer, or for a copy those of a new layer above, which takes
+ * the prepared result if it is still current.
+ */
+async function place(context: DocumentEditContext, session: TransformSession): Promise<DocumentEditResult> {
+  const layer = sourceLayer(context, session);
+  const placed: DocumentEditResult =
+    (await session.preparation?.take(context.revision)) ?? (await materialize(context, layer, session));
+  if (!session.stamped || !placed.changes.length) {
+    return placed;
+  }
+
+  const id = context.allocateId!();
+  return {
+    ...placed,
+    changes: placed.changes.map((change) => ({ ...change, layerId: id })),
+    layer: { id, ...session.copyInfo }
+  };
 }
 
 function sourceLayer(context: DocumentEditContext, session: TransformSession) {
@@ -375,9 +434,12 @@ async function materialize(
   check?: () => void
 ) {
   const offset = integerOffset(session);
-  const changes = offset
-    ? await translated(context, layer, session, offset, check)
-    : await transformed(context, session, check);
+  // A copy goes to an empty layer, where nothing was lifted from and nothing is selected.
+  const copy = session.stamped && { ...session, original: new Map<string, TileData>(), selection: undefined };
+  const drawn = offset
+    ? await (copy ? translateLayer(copy, offset, check) : translated(context, layer, session, offset, check))
+    : await transformed(context, copy ?? session, check);
+  const changes = copy ? drawn.filter(({ after }) => after) : drawn;
   check?.();
 
   if (session.selection) {
@@ -387,7 +449,7 @@ async function materialize(
     return { changes, selection };
   }
 
-  if (context.floating.prepareOverview && changes.length >= 16) {
+  if (context.floating.prepareOverview && !copy && changes.length >= 16) {
     // A tile-aligned move reuses storage references. Their pixels are still in the lifted raster.
     const loaded =
       offset && offset.x % TILE_SIZE === 0 && offset.y % TILE_SIZE === 0

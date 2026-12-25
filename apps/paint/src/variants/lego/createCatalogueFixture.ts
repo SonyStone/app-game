@@ -131,7 +131,7 @@ export function createCatalogueFixture() {
     transform: {
       setBox: () => {}, setSettings: () => {}, flip: () => {}, rotate: () => {},
       distort: () => {}, warp: () => {}, warpGrid: () => {},
-      active: off, end: async () => undefined, cancelAndWait: async () => undefined, reset: () => {} },
+      active: off, end: async () => undefined, stamp: async () => undefined, cancelAndWait: async () => undefined, reset: () => {} },
     localUndo: {
       open: () => false, apply: async () => undefined, cancelAndWait: async () => undefined,
       update: () => undefined, setDepth: () => {}

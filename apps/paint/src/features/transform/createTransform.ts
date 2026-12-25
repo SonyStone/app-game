@@ -22,7 +22,8 @@ import {
 /**
  * Controls one `transformEdit` preview over the selected pixels or the whole active layer. The box updates at once,
  * while the worker applies the latest placement with at most one update in flight. Apply commits one undo step and
- * Cancel discards the preview. Must be created within a Solid owner. Late replies are dropped after disposal.
+ * Cancel discards the preview. Stamp leaves a copy of the pixels where they are, as an undo step of its own, and the box
+ * goes on with them. Must be created within a Solid owner. Late replies are dropped after disposal.
  */
 export function createTransform(options: {
   /** Runs an edit and binds its preview before a following receipt can arrive. */
@@ -61,7 +62,7 @@ export function createTransform(options: {
   /** A pen or mouse drag on the canvas outside a warp, which moves the whole warp. */
   let outside: { box: BoxState & { warp: Warp }; start: Point } | undefined;
   /** The latest placement waiting in `chain`; later changes replace it instead of queueing more updates. */
-  let queued: { matrix: Projective; warp: Warp | undefined } | undefined;
+  let queued: { placement: { matrix: Projective; warp: Warp | undefined } } | undefined;
 
   createEffect(options.engineSession, (engine) => {
     if (running && running.engine !== engine) {
@@ -192,6 +193,11 @@ export function createTransform(options: {
     reset() {
       change(initialBox);
     },
+    /**
+     * Leaves the pixels where the box has them now and goes on with a copy: the first stamp leaves the layer's own, each
+     * later placement becomes a new layer above. Cancel then drops only the copy in hand.
+     */
+    stamp,
     end: (requestId?: string) => finish('end', requestId),
     cancel: () => finish('cancel'),
     /** Cancels the transform and returns the engine reply to the operation dispatcher. */
@@ -295,16 +301,21 @@ export function createTransform(options: {
       return;
     }
 
-    const waiting = queued !== undefined;
-    queued = placement;
-    if (!waiting) {
+    if (queued) {
+      queued.placement = placement;
+    } else {
+      const waiting = { placement };
+      queued = waiting;
       chain = chain.then(async () => {
         if (!owns(preview)) {
           return;
         }
 
-        const latest = queued!;
-        queued = undefined;
+        const latest = waiting.placement;
+        if (queued === waiting) {
+          queued = undefined;
+        }
+
         const updated = await send({
           phase: 'update',
           matrix: [...latest.matrix],
@@ -316,6 +327,30 @@ export function createTransform(options: {
         }
       }).catch(() => {});
     }
+  }
+
+  /** Stamps in turn with the updates: those sent before it place the stamp, those after it move the copy. */
+  async function stamp(requestId?: string) {
+    const preview = running;
+    if (!preview || preview.finishing || !owns(preview)) {
+      return;
+    }
+
+    queued = undefined;
+    // The commit replaces the preview by a successor, whose ID comes before the receipt of the one it replaces.
+    const bind = (opId: number) => {
+      if (owns(preview)) {
+        preview.opId = opId;
+      }
+    };
+    const stamping = chain.then(() => (owns(preview) ? send({ phase: 'stamp' }, requestId, preview.opId, bind) : undefined));
+    chain = stamping.catch(() => {});
+    const stamped = await stamping;
+    if (stamped?.isErr() && owns(preview)) {
+      options.onError(stamped.error);
+    }
+
+    return stamped;
   }
 
   /** Hides the box immediately and waits for begin and queued updates before finishing the preview. */

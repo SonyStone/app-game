@@ -244,7 +244,7 @@ export function createTestServices() {
     transform: {
       setBox: vi.fn(), setSettings: vi.fn(), flip: vi.fn(), rotate: vi.fn(),
       distort: vi.fn(), warp: vi.fn(), warpGrid: vi.fn(),
-      active: off, end: vi.fn(async () => undefined), cancelAndWait: vi.fn(async () => undefined), reset: vi.fn() },
+      active: off, end: vi.fn(async () => undefined), stamp: vi.fn(async () => undefined), cancelAndWait: vi.fn(async () => undefined), reset: vi.fn() },
     localUndo: {
       open: () => false, apply: vi.fn(async () => undefined), cancelAndWait: vi.fn(async () => undefined),
       update: vi.fn(), setDepth: vi.fn()

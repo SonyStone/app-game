@@ -320,6 +320,7 @@ function TransformSpecimen() {
         onSettings={(patch) => setSettings((current) => ({ ...current, ...patch }))}
         onFlip={() => {}}
         onRotate={() => {}}
+        onStamp={() => {}}
         distorted={false}
         perspective={false}
         onDistort={() => {}}

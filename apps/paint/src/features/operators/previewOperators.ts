@@ -8,7 +8,7 @@ import { defineDocumentOperator, defineLocalOperator, type AnyOperator } from '.
 /** Dependencies of the preview commands, shared by editor and catalogue hosts. */
 export type PreviewOperatorContext = {
   transform: Pick<ReturnType<typeof createTransform>,
-    'active' | 'end' | 'cancelAndWait' | 'reset' | 'setBox' | 'setSettings' | 'flip' | 'rotate' | 'distort' | 'warp' | 'warpGrid'
+    'active' | 'end' | 'stamp' | 'cancelAndWait' | 'reset' | 'setBox' | 'setSettings' | 'flip' | 'rotate' | 'distort' | 'warp' | 'warpGrid'
   >;
   localUndo: Pick<ReturnType<typeof createLocalUndo>, 'open' | 'apply' | 'cancelAndWait' | 'update' | 'setDepth'>;
   quickShape: Pick<ReturnType<typeof createQuickShape>, 'settings' | 'update'>;
@@ -59,6 +59,19 @@ export function createPreviewOperators(): readonly AnyOperator<PreviewOperatorCo
       category: 'transform',
       description: 'Starts transforming the selection or active layer, or applies the transform in progress.',
       run: (s, _params, requestId) => settleEdit(s.toggleTransform(requestId))
+    }),
+    documentOperator({
+      id: 'transform.stamp',
+      // It keeps the transform open, but like the closing commands runs only within one.
+      gremlin: { weight: 2, transform: 'close', adds: 'layer' },
+      scope: 'document',
+      modal: 'transform-contact',
+      label: 'Stamp a copy',
+      category: 'transform',
+      description:
+        'Leaves the transformed pixels where they are and goes on transforming a copy, which lands on a new layer.',
+      when: (s) => s.transform.active(),
+      run: (s, _params, requestId) => settleEdit(s.transform.stamp(requestId))
     }),
     documentOperator({
       id: 'transform.confirm',

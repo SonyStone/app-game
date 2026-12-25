@@ -407,13 +407,18 @@ function setup(
 ) {
   const layer: Layer = { id: 'layer', name: 'Layer', visible: true, opacity: 1, blend: 'normal', tiles, ...extra };
   let state: unknown;
+  let copies = 0;
   const floating = {
     show: vi.fn<DocumentEditContext['floating']['show']>(),
     move: vi.fn<DocumentEditContext['floating']['move']>(),
     clear: vi.fn(async () => {})
   };
   const context: DocumentEditContext = {
-    layers: [layer],
+    allocateId: () => `copy-${++copies}`,
+    // The runtime adds a stamped copy's layer before the next command.
+    get layers() {
+      return [layer, ...Array.from({ length: copies }, (_, index) => ({ ...layer, id: `copy-${index + 1}` }))];
+    },
     active: layer,
     ...(maskTarget && layer.mask ? { mask: layer.mask } : {}),
     readTile: async (pixels) => unpackTile(pixels),
@@ -471,6 +476,63 @@ it('moves the selected part with the selection, fading across a feathered edge, 
   expect(pixel(moved, 40, 20)[3]).toBe(Math.round((255 * (255 - edge)) / 255));
   expect(pixel(moved, 55, 20)).toEqual([0, 0, 255, 255]);
   expect(coverageAt(moved.selection!, 20, 120)).toBe(255);
+});
+
+it('stamps the pixels where they are and goes on with a copy for a layer of its own', async () => {
+  const blue = [0, 0, 255, 255];
+  const { run, floating } = setup(square(10, 20, 4, 6, blue), emptySelection, { blend: 'multiply', opacity: 0.5 });
+  await run({ phase: 'begin' });
+
+  // Stamped in place, the layer keeps its pixels and nothing is committed.
+  expect(await run({ phase: 'stamp' })).toEqual({ changes: [] });
+  expect(floating.show).toHaveBeenLastCalledWith(expect.objectContaining({ layerId: 'layer', copy: true }));
+
+  await run({ phase: 'update', interpolation: 'smooth', matrix: [1, 0, 100, 0, 1, 0, 0, 0, 1] });
+  const first = await run({ phase: 'stamp' });
+  expect(first.layer).toEqual({ id: 'copy-1', name: 'Layer copy', visible: true, opacity: 0.5, blend: 'multiply' });
+  expect(first.changes).toEqual([{ layerId: 'copy-1', key: '0,0', before: undefined, after: expect.any(Uint8Array) }]);
+  expect(pixel(first, 110, 20)).toEqual(blue);
+  expect(pixel(first, 10, 20)[3]).toBe(0);
+  expect(floating.show).toHaveBeenLastCalledWith(
+    expect.objectContaining({ layerId: 'copy-1', copy: true, matrix: [1, 0, 100, 0, 1, 0, 0, 0, 1] })
+  );
+
+  // Another placement counts from where the pixels were lifted, and ends on another layer.
+  await run({ phase: 'update', interpolation: 'pixels', matrix: [2, 0, 0, 0, 2, 0, 0, 0, 1] });
+  const second = await run({ phase: 'end' });
+  expect(second.layer).toMatchObject({ id: 'copy-2' });
+  expect(pixel(second, 27, 51)).toEqual(blue);
+  expect(alphaCount(second)).toBe(4 * 4 * 6);
+});
+
+it('moves the layer’s own pixels with the first stamp, and leaves no double where the last copy was stamped', async () => {
+  const { run } = setup(square(10, 20, 4, 6));
+  await run({ phase: 'begin' });
+  await run({ phase: 'update', interpolation: 'smooth', matrix: [1, 0, 100, 0, 1, 0, 0, 0, 1] });
+  const moved = await run({ phase: 'stamp' });
+  expect(moved.layer).toBeUndefined();
+  expect(pixel(moved, 10, 20)[3]).toBe(0);
+  expect(pixel(moved, 110, 20)[3]).toBe(255);
+  expect(await run({ phase: 'end' })).toEqual({ changes: [], noopReason: expect.any(String) });
+});
+
+it('copies the selected part alone, and takes the selection to the last copy', async () => {
+  const half = polygonSelection([
+    { x: 10, y: 20 },
+    { x: 12, y: 20 },
+    { x: 12, y: 26 },
+    { x: 10, y: 26 }
+  ]);
+  const { run } = setup(square(10, 20, 4, 6), half);
+  await run({ phase: 'begin' });
+  await run({ phase: 'stamp' });
+  await run({ phase: 'update', interpolation: 'pixels', matrix: [1, 0, 100, 0, 1, 0, 0, 0, 1] });
+  const stamped = await run({ phase: 'stamp' });
+  expect(stamped.selection).toBeUndefined();
+  expect(alphaCount(stamped)).toBe(2 * 6);
+  await run({ phase: 'update', interpolation: 'pixels', matrix: [1, 0, 0, 0, 1, 50, 0, 0, 1] });
+  const ended = await run({ phase: 'end' });
+  expect(selectionBounds(ended.selection!)).toEqual({ left: 10, top: 70, right: 12, bottom: 76 });
 });
 
 /** A rectangle of `rgba` with its top-left corner at (left, top), in tiles. */

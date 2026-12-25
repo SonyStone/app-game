@@ -9,7 +9,8 @@ import { transmittanceBlend } from './tileTextures';
  * Display-only pixels lifted off a layer and shown moved, such as a transform in progress. The renderer draws them
  * into their layer's pixels before the layer is blended, so they take the layer's opacity, blend mode and clipping:
  * first the lifted pixels are cut out where they were, then drawn through `matrix`. The document is unchanged; the
- * edit that lifted them commits the result itself.
+ * edit that lifted them commits the result itself. With `copy` they are not lifted: the layer keeps its pixels, and only
+ * the moved ones are drawn over them.
  */
 export type FloatingPixels = {
   layerId: string;
@@ -30,6 +31,8 @@ export type FloatingPixels = {
   warp?: readonly number[];
   /** `smooth` filters the pixels using downsampled pages when minified; `pixels` takes the nearest pixel. */
   interpolation: 'smooth' | 'pixels';
+  /** The pixels are a copy of what the layer goes on showing, so nothing is cut out of it. */
+  copy?: true;
 } & (
   | {
       /** Immutable raw or packed premultiplied RGBA8 tiles keyed by column,row. Missing tiles are transparent. */
@@ -136,10 +139,11 @@ export function createFloatingPixels(root: TgpuRoot, damage: (keys: readonly str
       const current = shown;
       const { bounds, matrix, warp, resources } = current;
       const {
-        cut: removed,
+        cut: lifted,
         draw: placed,
         slots
       } = await resources.pages.prepare(current, view, scale * camera.zoom, resources.upload);
+      const removed = current.copy ? [] : lifted;
       if (shown !== current || (!removed.length && !placed.length)) {
         return;
       }
