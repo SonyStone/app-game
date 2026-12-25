@@ -1,11 +1,27 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * Converts measured horizontal SelectionPoints and positioned origins into legacy pen and mark
- * arrays, including a supplied uniform shadow scale for strike descent. This imports source
- * caches. It does not shape text, reconstruct missing font context, or authorize edited saves.
+ * How far from a pixel, in pixels along each axis, the layer's shape can change `effect` there.
  */
-export function projectTypeEngineSelection26(bytes: Uint8Array, fonts: TypeEngineFontVersion[]): Uint8Array;
+export function psdEffectReach(effect: PsdLayerEffect): number;
+/**
+ * The coverage of `effect`, before its opacity, in a window `width` pixels wide of a layer whose shape there, alpha
+ * times mask, is `shape`. The shape counts as empty beyond the window, so only pixels farther than
+ * `psdEffectReach` from its edges are the layer's own.
+ */
+export function psdEffectCoverage(effect: PsdLayerEffect, shape: Uint8Array, width: number): Uint8Array;
+/**
+ * Converts modern horizontal cache origins through the native visual-origin addition before
+ * projecting schema 13/14. This converts stored coordinates, never shapes glyphs. Remaining
+ * import/layout dependencies still require comparison; no editor admission changes.
+ */
+export function projectTypeEngineGeometry26(bytes: Uint8Array, fonts: TypeEngineFontVersion[]): Uint8Array;
+/**
+ * Writes current engine values using the reference format binary32 decimals and canonical whitespace.
+ * Does not import a layout, resolve fonts or authorize an edited PSD/PSB save. The original bytes
+ * remain unchanged. Malformed packets and unsupported scalar/array encodings throw.
+ */
+export function writeTypeEngineValues26(bytes: Uint8Array): Uint8Array;
 /**
  * Projects measured schema-13/14 horizontal cached engine data into save schema 7 for compatibility
  * comparison. This is a diagnostic candidate. It does not produce local TySh descriptors, validate
@@ -19,18 +35,6 @@ export function projectTypeEngineSave26(bytes: Uint8Array, fonts: TypeEngineFont
  */
 export function formatTypeEngineReal26(value: number): Uint8Array;
 /**
- * Writes current engine values using the reference format binary32 decimals and canonical whitespace.
- * Does not import a layout, resolve fonts or authorize an edited PSD/PSB save. The original bytes
- * remain unchanged. Malformed packets and unsupported scalar/array encodings throw.
- */
-export function writeTypeEngineValues26(bytes: Uint8Array): Uint8Array;
-/**
- * Converts modern horizontal cache origins through the native visual-origin addition before
- * projecting schema 13/14. This converts stored coordinates, never shapes glyphs. Remaining
- * import/layout dependencies still require comparison; no editor admission changes.
- */
-export function projectTypeEngineGeometry26(bytes: Uint8Array, fonts: TypeEngineFontVersion[]): Uint8Array;
-/**
  * Converts measured modern major-axis caches and segment indices into schema 7.
  * Vertical caches require zero major origins and retain source layout and glyph IDs. Metric-box
  * rotation uses binary32 arithmetic. Malformed packets, unsupported layouts or font contexts throw.
@@ -38,6 +42,29 @@ export function projectTypeEngineGeometry26(bytes: Uint8Array, fonts: TypeEngine
  * it does not shape text, compute vertical font geometry or authorize edited saves.
  */
 export function projectTypeEngineLayoutCache26(bytes: Uint8Array, fonts: TypeEngineFontVersion[]): Uint8Array;
+/**
+ * Converts measured horizontal SelectionPoints and positioned origins into legacy pen and mark
+ * arrays, including a supplied uniform shadow scale for strike descent. This imports source
+ * caches. It does not shape text, reconstruct missing font context, or authorize edited saves.
+ */
+export function projectTypeEngineSelection26(bytes: Uint8Array, fonts: TypeEngineFontVersion[]): Uint8Array;
+/**
+ * Computes supplied-font ink and returns a complete diagnostic TySh candidate in explicit
+ * points units. Supply `unitsPerPixel = 72 / resolution`. Other import/layout properties remain
+ * source-dependent; a returned packet is not an editor admission certificate.
+ */
+export function writeTypeLayerGlyphs26(bytes: Uint8Array, fonts: TypeGlyphFont26[], glyphs: TypePositionedGlyph26[], units_per_pixel: number): Uint8Array;
+/**
+ * Computes local y-down ink from exact supplied font bytes and already positioned glyph IDs.
+ * Standard TrueType hinting only. Missing fonts, variable/CFF faces, nonfinite values and
+ * unsupported outline programs throw. Does not shape text or authorize a document save.
+ */
+export function computeTypeGlyphInk26(fonts: TypeGlyphFont26[], glyphs: TypePositionedGlyph26[], tx: number, ty: number): Float32Array;
+/**
+ * Reads native-normalized OS/2 metric words from explicit static TrueType bytes.
+ * Returns typo ascent/descent/gap, cap and x-height, with absent fields represented as null.
+ */
+export function readTypeFontMetrics26(bytes: Uint8Array, face_index: number): any;
 /**
  * Computes ordinary TrueType box/point baselines from supplied bytes and explicit manual leading.
  * The caller establishes line breaks; `count` is at most 1,000,000 and `leading` is finite/positive.
@@ -48,12 +75,6 @@ export function projectTypeEngineLayoutCache26(bytes: Uint8Array, fonts: TypeEng
  */
 export function computeTypeManualBaselines26(bytes: Uint8Array, face_index: number, size: number, leading: number, count: number, boxed: boolean): Float32Array;
 /**
- * Computes supplied-font ink and returns a complete diagnostic TySh candidate in explicit
- * points units. Supply `unitsPerPixel = 72 / resolution`. Other import/layout properties remain
- * source-dependent; a returned packet is not an editor admission certificate.
- */
-export function writeTypeLayerGlyphs26(bytes: Uint8Array, fonts: TypeGlyphFont26[], glyphs: TypePositionedGlyph26[], units_per_pixel: number): Uint8Array;
-/**
  * Accumulates nominal hmtx advances with explicit shaped design adjustments and point spacing.
  * Supply glyph IDs, signed design-unit adjustments and point spacing with equal lengths, plus a
  * size in 0.5..=32767 points. Returns one binary32 point pen per glyph and a terminal pen, starting
@@ -61,17 +82,6 @@ export function writeTypeLayerGlyphs26(bytes: Uint8Array, fonts: TypeGlyphFont26
  * Does not perform shaping, kerning, host font lookup or choose terminal tracking or save admission.
  */
 export function computeTypeHorizontalPens26(bytes: Uint8Array, face_index: number, glyphs: Uint16Array, size: number, adjustments: Int32Array, spacing: Float32Array): Float32Array;
-/**
- * Reads native-normalized OS/2 metric words from explicit static TrueType bytes.
- * Returns typo ascent/descent/gap, cap and x-height, with absent fields represented as null.
- */
-export function readTypeFontMetrics26(bytes: Uint8Array, face_index: number): any;
-/**
- * Computes local y-down ink from exact supplied font bytes and already positioned glyph IDs.
- * Standard TrueType hinting only. Missing fonts, variable/CFF faces, nonfinite values and
- * unsupported outline programs throw. Does not shape text or authorize a document save.
- */
-export function computeTypeGlyphInk26(fonts: TypeGlyphFont26[], glyphs: TypePositionedGlyph26[], tx: number, ty: number): Float32Array;
 /**
  * Reads the raster layers of an RGB, Grayscale or Bitmap PSD or PSB at any depth, groups flattened.
  */
@@ -86,6 +96,11 @@ export function readPsd(bytes: Uint8Array): any;
  */
 export function rasterizeCff2Strong(font_bytes: Uint8Array, design_coordinates: readonly number[], character: string, size: number, origin_x: number, origin_y: number): PsdCff2Coverage;
 /**
+ * Check prepared native-layout bytes under the closed the reference format v1 contract.
+ * Throws on unsupported metadata layouts. A false result grants no save certificate.
+ */
+export function checkPhotoshop26Save(left: Uint8Array, right: Uint8Array): any;
+/**
  * Write one saved-history event using explicit retained metadata state.
  * If retained_instance_id matches the final event's instanceID, updates only action,
  * instanceID, when and softwareAgent. Otherwise appends a saved event. Earlier events
@@ -97,11 +112,6 @@ export function rasterizeCff2Strong(font_bytes: Uint8Array, design_coordinates: 
  * generated. Invalid native element-form XMP or context throws TypeError.
  */
 export function writeSavedHistory(xmp: Uint8Array, context: PsdPhotoshop26SaveContext, retained_instance_id?: string | null): Uint8Array;
-/**
- * Check prepared native-layout bytes under the closed the reference format v1 contract.
- * Throws on unsupported metadata layouts. A false result grants no save certificate.
- */
-export function checkPhotoshop26Save(left: Uint8Array, right: Uint8Array): any;
 /**
  * Generate an independent baseline JPEG in the reference format resource-1036 envelope.
  * Complete sRGB8 RGBA canvas pixels and explicit resolution are required. Resizing
@@ -116,13 +126,13 @@ export function generatePhotoshop26Thumbnail(width: number, height: number, reso
  */
 export function readPsdSource(bytes: Uint8Array): PsdSourceSnapshot;
 /**
- * Samples an adjustment with `settings`. Throws for settings out of their ranges.
- */
-export function psdSettingsTable(settings: PsdAdjustmentSettings): PsdAdjustmentTable | undefined;
-/**
  * Reads the layers and folders of a PSD or PSB, with what is needed to save them again without loss.
  */
 export function readPsdLayers(bytes: Uint8Array): PsdLayeredDocument;
+/**
+ * Samples an adjustment with `settings`. Throws for settings out of their ranges.
+ */
+export function psdSettingsTable(settings: PsdAdjustmentSettings): PsdAdjustmentTable | undefined;
 /**
  * Samples adjustment layer `record` of `source`; undefined for one the codec cannot render.
  */
@@ -140,6 +150,66 @@ export function decoratePsdLayers(bytes: Uint8Array, decorations: readonly PsdLa
  * reconcile copyright or normalize a document for saving.
  */
 export function readPsdMetadataQueries(bytes: Uint8Array): PsdMetadataQueries;
+
+/** A layer effect of one color, as the Layer Style dialog sets it. Sizes and distances are in pixels. */
+export type PsdLayerEffect = {
+  /** A `PsdBlend`. */
+  blend: string;
+  /** 0 to 1. */
+  opacity: number;
+  /** sRGB bytes. */
+  color: [red: number, green: number, blue: number];
+} & (
+  | { kind: 'colorOverlay' }
+  | {
+      kind: 'stroke';
+      position: 'outside' | 'inside' | 'center';
+      size: number;
+      /**
+       * The stroke paints its color into what lies under the layer and replaces what it covers with the result;
+       * otherwise it blends with what it covers.
+       */
+      replaces: boolean;
+    }
+  | {
+      kind: 'dropShadow' | 'innerShadow';
+      /** Where the light comes from, in degrees counterclockwise from the right; the global light's with `globalLight`. */
+      angle: number;
+      globalLight: boolean;
+      distance: number;
+      /** Spread of a Drop Shadow or choke of an Inner Shadow, 0 to 100. */
+      spread: number;
+      size: number;
+      /** 0 to 100; not drawn. */
+      noise: number;
+      contour?: PsdContour;
+      smoothContour: boolean;
+      /** A Drop Shadow does not show through the layer. */
+      knockedOut: boolean;
+    }
+  | {
+      kind: 'outerGlow' | 'innerGlow';
+      /** The Precise technique instead of Softer. */
+      precise: boolean;
+      /** Spread of an Outer Glow or choke of an Inner Glow, 0 to 100. */
+      spread: number;
+      size: number;
+      /** 1 to 100. */
+      range: number;
+      /** 0 to 100; not drawn. */
+      noise: number;
+      /** An Inner Glow comes from the center instead of the edge. */
+      fromCenter: boolean;
+      contour?: PsdContour;
+      smoothContour: boolean;
+    }
+  | { kind: 'satin'; angle: number; distance: number; size: number; invert: boolean; contour?: PsdContour; smoothContour: boolean }
+);
+
+/** 2 to 16 points by rising input, each 0 to 255, and whether the curve is smooth there. Absent for a straight one. */
+export type PsdContour = [input: number, output: number, smooth: boolean][];
+
+
 
 /** Document-space rectangle. Input windows must be nonempty; clipped channel results may be empty. */
 export interface PsdNativeRect { left: number; top: number; width: number; height: number }
@@ -1724,6 +1794,10 @@ export type PsdLayerNode = {
   settings?: PsdAdjustmentSettings;
   /** Names of the enabled layer effects, which `pixels` do not show. */
   effects: string[];
+  /** The ones of `effects` with settings to draw them by, in painting order, the bottom one first. */
+  drawnEffects: PsdLayerEffect[];
+  /** The names of the others: gradients, patterns, bevels and unusual settings. */
+  undrawnEffects: string[];
   /** Other settings the fields above do not express. */
   hidden: ('blendIf' | 'knockout' | 'channels' | 'artboard' | 'clippedFolder' | 'blendMode')[];
 };
@@ -1773,6 +1847,8 @@ export type PsdLayerDecoration = {
   mask?: PsdNodeMask;
   /** The record of the source that the node came from. */
   record?: number;
+  /** Its drawable effects in painting order, in place of the source's; those stay when they are the same. */
+  effects?: PsdLayerEffect[];
   /** Makes the record an adjustment; the source's own block stays when it says the same. */
   settings?: PsdAdjustmentSettings;
 };
@@ -2294,6 +2370,8 @@ export interface InitOutput {
   readonly projectTypeEngineSave26: (a: number, b: number, c: any) => [number, number, number, number];
   readonly projectTypeEngineSelection26: (a: number, b: number, c: any) => [number, number, number, number];
   readonly psdAdjustmentTable: (a: number, b: number, c: number) => [number, number, number];
+  readonly psdEffectCoverage: (a: any, b: number, c: number, d: number) => [number, number, number, number];
+  readonly psdEffectReach: (a: any) => [number, number, number];
   readonly psdSettingsTable: (a: any) => [number, number, number];
   readonly psdallocationcontext_new: (a: any) => [number, number, number];
   readonly psdallocationcontext_retainedBytes: (a: number) => bigint;

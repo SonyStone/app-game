@@ -1,12 +1,14 @@
-import type { PsdAdjustmentSettings, PsdLayerDecoration, PsdLayeredDocument } from '../wasm/psd_codec_wasm.js';
+import type { PsdAdjustmentSettings, PsdLayerDecoration, PsdLayeredDocument, PsdLayerEffect } from '../wasm/psd_codec_wasm.js';
 import { loadPsd } from './index';
 
 export type {
   PsdAdjustmentSettings,
   PsdAdjustmentTable,
+  PsdContour,
   PsdCurve,
   PsdLayerDecoration,
   PsdLayeredDocument,
+  PsdLayerEffect,
   PsdLayerNode,
   PsdNodeMask
 } from '../wasm/psd_codec_wasm.js';
@@ -50,4 +52,21 @@ export async function psdAdjustmentTable(source: Uint8Array, record: number) {
 export async function psdSettingsTable(settings: PsdAdjustmentSettings) {
   const codec = await loadPsd();
   return codec.psdSettingsTable(settings);
+}
+
+/** Draws layer effects from the shape of the layer they are on. */
+export type PsdEffectPainter = {
+  /** How far from a pixel, in pixels along each axis, the shape can change `effect` there. */
+  reach(effect: PsdLayerEffect): number;
+  /**
+   * The coverage of `effect`, before its opacity, in a window `width` pixels wide of a layer whose shape there, alpha
+   * times mask, is `shape`. Pixels closer than `reach` to the window's edges are not the layer's own.
+   */
+  coverage(effect: PsdLayerEffect, shape: Uint8Array, width: number): Uint8Array;
+};
+
+/** Loads the codec on first use. The painter's methods throw for settings out of their ranges. */
+export async function psdEffectPainter(): Promise<PsdEffectPainter> {
+  const codec = await loadPsd();
+  return { reach: codec.psdEffectReach, coverage: codec.psdEffectCoverage };
 }
