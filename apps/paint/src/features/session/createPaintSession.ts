@@ -89,7 +89,9 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
   });
   const visibleArea = () => visibleAreaOf(camera.current(), size());
   const overlays = createSessionOverlays({
-    engine, camera, size, cursor, tool: tools.tool, visibleArea, onError: setError
+    engine, camera, size, cursor, tool: tools.tool, visibleArea,
+    confirmTransform: () => void operators.dispatch('transform.confirm', undefined, { source: 'session' }),
+    onError: setError
   });
   const { selection, selectionGuard, transform, localUndo, canStartEdit, finishes, activeModals } = overlays;
   engine.events.on('selection', selection.receive);

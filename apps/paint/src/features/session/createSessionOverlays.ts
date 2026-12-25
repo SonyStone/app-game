@@ -23,6 +23,8 @@ export function createSessionOverlays(options: {
   cursor: Accessor<Point | undefined>;
   tool: () => PaintTool;
   visibleArea: () => { left: number; top: number; width: number; height: number };
+  /** Applies the open transform as the session's command does, for a tap beside its box. */
+  confirmTransform?: () => void;
   onError: (error: PaintError) => void;
 }) {
   const { engine, camera, size, cursor } = options;
@@ -65,7 +67,9 @@ export function createSessionOverlays(options: {
     canStart: canStartEdit,
     onReceipt: engine.onReceipt,
     engineSession: engine.session,
-    onError: options.onError
+    onError: options.onError,
+    scale: () => camera.current().zoom,
+    confirm: options.confirmTransform
   });
 
   createSelectionView({

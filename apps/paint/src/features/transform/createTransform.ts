@@ -38,6 +38,10 @@ export function createTransform(options: {
   /** Identifies the engine instance, since preview IDs are scoped to an engine. */
   engineSession: () => object;
   onError: (error: PaintError) => void;
+  /** CSS pixels a document pixel takes on the screen, telling taps from drags. Default 1. */
+  scale?: () => number;
+  /** Applies the transform for a tap beside its box; the session's command by default leads to `end`. */
+  confirm?: () => void;
 }) {
   const owner = getOwner()!;
   const view = createTransactionalStore<{
@@ -55,12 +59,13 @@ export function createTransform(options: {
   const box = () => read('box');
   const settings = () => read('settings');
   const matrix = createMemo(() => transformMatrix(bounds(), box()));
+  const scale = () => options.scale?.() ?? 1;
   /** Commands in sending order; each starts after the previous one's reply. */
   let chain: Promise<unknown> = Promise.resolve();
   /** The preview being opened, displayed, or finished. */
   let running: Preview | undefined;
-  /** A pen or mouse drag on the canvas outside a warp, which moves the whole warp. */
-  let outside: { box: BoxState & { warp: Warp }; start: Point } | undefined;
+  /** A pen or mouse contact on the canvas beside the box. Its drag moves a warp whole; a tap applies the transform. */
+  let outside: { warped?: BoxState & { warp: Warp }; start: Point; tap: boolean } | undefined;
   /** The latest placement waiting in `chain`; later changes replace it instead of queueing more updates. */
   let queued: { placement: { matrix: Projective; warp: Warp | undefined } } | undefined;
 
@@ -203,24 +208,39 @@ export function createTransform(options: {
     /** Cancels the transform and returns the engine reply to the operation dispatcher. */
     cancelAndWait: (requestId?: string) => finish('cancel', requestId),
     /**
-     * Canvas contact handler: while transforming, pen and mouse contacts on the canvas neither draw nor select. Off a
-     * warp, as dragging inside it bends it, they move the whole warp.
+     * Canvas contact handler: while transforming, pen and mouse contacts on the canvas neither draw nor select. A tap
+     * well off the box applies the transform, as in Photoshop; one near its edge may have missed a handle and does
+     * nothing. A drag off a warp moves it whole, as dragging inside it bends it.
      */
     canvasAction: {
       enabled: (event: Pick<PointerEvent, 'pointerType'>) =>
         running !== undefined && !running.finishing && event.pointerType !== 'touch',
       run(point: Point) {
-        const current = box();
-        outside = current.warp ? { box: { ...current, warp: current.warp }, start: point } : undefined;
+        const { box: current, bounds } = view.peek((s) => s);
+        outside = {
+          warped: current.warp ? { ...current, warp: current.warp } : undefined,
+          start: point,
+          tap: !!bounds && distanceFromBox(bounds, current, point) * scale() > handleReach
+        };
       },
       move(point: Point) {
-        if (outside) {
-          const delta = { x: point.x - outside.start.x, y: point.y - outside.start.y };
-          change({ ...outside.box, warp: moveWarp(outside.box.warp, delta) });
+        if (!outside) {
+          return;
+        }
+
+        const { start, warped } = outside;
+        const delta = { x: point.x - start.x, y: point.y - start.y };
+        outside.tap &&= Math.hypot(delta.x, delta.y) * scale() < tapSlop;
+        if (warped && !outside.tap) {
+          change({ ...warped, warp: moveWarp(warped.warp, delta) });
         }
       },
-      end() {
+      end(cancelled?: boolean) {
+        const tapped = outside?.tap && !cancelled;
         outside = undefined;
+        if (tapped) {
+          (options.confirm ?? (() => void finish('end')))();
+        }
       }
     }
   };
@@ -434,6 +454,37 @@ export type BoxState = { offset: Point; scale: Point; angle: number; corners?: Q
 
 /** Four corners, clockwise from the top-left, of a convex quad. */
 export type Quad = readonly [Point, Point, Point, Point];
+
+/** The least distance from `point` to the outline of what `box` makes of `bounds`, in document pixels. */
+function distanceFromBox(bounds: TransformBounds, box: BoxState, point: Point) {
+  const place = boxPlacement(bounds, box, { perspective: true });
+  const { left, top, right, bottom } = bounds;
+  const corners = [{ x: left, y: top }, { x: right, y: top }, { x: right, y: bottom }, { x: left, y: bottom }];
+  // Sides of a warp bend, so they are measured in short pieces.
+  const outline = corners.flatMap((from, side) => {
+    const to = corners[(side + 1) % 4]!;
+    return Array.from({ length: outlineSteps }, (_, step) =>
+      place({ x: from.x + ((to.x - from.x) * step) / outlineSteps, y: from.y + ((to.y - from.y) * step) / outlineSteps })
+    );
+  });
+  return Math.min(
+    ...outline.map((from, index) => {
+      const to = outline[(index + 1) % outline.length]!;
+      const along = { x: to.x - from.x, y: to.y - from.y };
+      const length = along.x ** 2 + along.y ** 2;
+      const at = length ? Math.min(1, Math.max(0, ((point.x - from.x) * along.x + (point.y - from.y) * along.y) / length)) : 0;
+      return Math.hypot(point.x - from.x - along.x * at, point.y - from.y - along.y * at);
+    })
+  );
+}
+
+const outlineSteps = 12;
+
+/** CSS pixels around the box where a press may have meant a handle; the one that turns the box is the farthest out. */
+const handleReach = 44;
+
+/** CSS pixels a pen may slip within a tap. */
+const tapSlop = 8;
 
 /** Identity captured by queued work, scoped to the engine that opened the preview. */
 type Preview = { engine: object; opId?: number; finishing?: boolean };

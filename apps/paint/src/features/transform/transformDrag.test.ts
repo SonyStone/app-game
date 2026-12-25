@@ -106,3 +106,37 @@ it('moves the pivot without moving the pixels, then turns and scales about it', 
     expect(point.y).toBeCloseTo(30);
   }
 });
+
+it('applies for a tap well beside the box, not for one near a handle, a drag or a cancelled contact', async () => {
+  const session = {};
+  const confirm = vi.fn();
+  const transform = createRoot(() =>
+    createTransform({
+      run: vi.fn(async () => Object.assign(ok({ bounds }), { previewOpId: 1 })),
+      canStart: () => true,
+      onReceipt: () => () => {},
+      engineSession: () => session,
+      onError: () => {},
+      // Zoomed out: a document pixel takes half a CSS pixel.
+      scale: () => 0.5,
+      confirm
+    })
+  );
+  await transform.start();
+  flush();
+  const { run, move, end } = transform.canvasAction;
+  const press = (from: { x: number; y: number }, to = from, cancelled = false) => {
+    confirm.mockClear();
+    run(from);
+    move(to);
+    end(cancelled);
+    return confirm.mock.calls.length;
+  };
+
+  expect(press({ x: 250, y: 25 })).toBe(1);
+  expect(press({ x: 250, y: 25 }, { x: 258, y: 25 })).toBe(1);
+  expect(press({ x: 250, y: 25 }, { x: 290, y: 25 })).toBe(0);
+  expect(press({ x: 250, y: 25 }, undefined, true)).toBe(0);
+  // 30 CSS pixels above the box, where the handle that turns it is.
+  expect(press({ x: 50, y: -60 })).toBe(0);
+});

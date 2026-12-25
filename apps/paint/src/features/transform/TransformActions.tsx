@@ -235,5 +235,5 @@ const actionHints = {
     shortcut: 'Alt+drag',
     description: 'Leaves the pixels here and goes on with a copy, on a layer of its own. Press again for more.'
   },
-  done: { title: 'Done', shortcut: 'Enter', description: 'Applies the transform as one undo step.' }
+  done: { title: 'Done', shortcut: 'Enter', description: 'Applies the transform as one undo step. So does a tap beside the box.' }
 } as const satisfies Record<string, Hint>;
