@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import type { Browser, Page } from '@playwright/test';
 import { PNG } from 'pngjs';
 import { expect, test, type PaintPage } from './support/fixtures';
+import { craftScenarioCount, runCraftScenarios } from './support/craftScenarios';
 import { runKitbashScenarios } from './support/kitbashScenarios';
 import { installFakeShell } from './support/fakeShell';
 import { runZenScenarios, zenScenarioCount } from './support/zenScenarios';
@@ -26,7 +27,7 @@ type WorkspaceId = (typeof workspaces)[number]['id'];
 test('profiles core artist UX scenarios across Photoshop and Procreate workspaces and builds Flight-Path Posters', async ({
   browser
 }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(360_000);
   const report: UxAuditReport = {
     generatedAt: new Date().toISOString(),
     viewport,
@@ -47,6 +48,9 @@ test('profiles core artist UX scenarios across Photoshop and Procreate workspace
     });
     await withWorkspace(browser, ws.id, async (page) => {
       report.results.push(...(await runKitbashScenarios(page, ws.id, origin)));
+    });
+    await withWorkspace(browser, ws.id, async (page) => {
+      report.results.push(...(await runCraftScenarios(page, ws.id, origin)));
     });
   }
 
@@ -69,13 +73,20 @@ test('profiles core artist UX scenarios across Photoshop and Procreate workspace
     await page.keyboard.press('Tab');
     report.results.push(...(await runKitbashScenarios(page, 'zen', origin)));
   });
+  await withWorkspace(browser, 'procreate', async (page) => {
+    await page.keyboard.press('Tab');
+    report.results.push(...(await runCraftScenarios(page, 'zen', origin)));
+  });
 
   const outDir = resolve(process.cwd(), 'test-results/ux-scenarios');
   const { jsonPath, htmlPath } = await writeUxAuditArtifacts(outDir, report);
   console.log('\n' + formatUxSummaryTable(report));
   console.log(`\nUX audit artifacts:\n- JSON: ${jsonPath}\n- Poster: ${htmlPath}\n`);
 
-  expect(report.results.length).toBe(workspaces.length * 26 + zenScenarioCount + 7);
+  expect(report.results.length).toBe(
+    workspaces.length * 26 + zenScenarioCount + 7 +
+      craftScenarioCount.photoshop + craftScenarioCount.procreate + craftScenarioCount.zen
+  );
   for (const r of report.results) {
     expect(r.bimanualPenPx, `${r.workspace}:${r.id} bimanual <= single-hand`).toBeLessThanOrEqual(r.roundTripPx + 2);
   }
