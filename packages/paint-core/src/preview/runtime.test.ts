@@ -6,7 +6,7 @@ import { defaultBrush } from '../brush';
 import type { PaintRenderer } from '../composition/contracts';
 import { studioBrushRecipe } from '../composition/studioBrushRecipe';
 import { applyPressureCurve } from '../pressureCurve';
-import { preparePreview, previewBrushSize } from './prepare';
+import { preparePreview, previewBrushSize, rubsPaint } from './prepare';
 import { createPreviewRuntime, samplePath } from './runtime';
 
 afterEach(() => {
@@ -174,9 +174,7 @@ it.each(['SmTl', 'MixB', 'ShTl', 'BlTl'])('gives a %s brush of the library paint
     expect(reply.type === 'error' ? reply.message : reply.type).toBe('image');
     const layers = render.mock.calls[0]![0] as { name: string; tiles: Map<string, Uint8Array> }[];
     expect(layers.map(({ name }) => name)).toEqual(['background', 'paint']);
-    for (const { tiles } of layers) {
-      expect(tiles.get('0,0')![8 * 4 + 3]).toBe(255);
-    }
+    expect(layers[0]!.tiles.get('0,0')![8 * 4 + 3]).toBe(255);
 
   } finally {
     preview.dispose();
@@ -242,4 +240,32 @@ it('fits sample brush sizes inside compact dab and short previews while preservi
   );
   expect(airDab.brush.flow).toBeGreaterThan(0.3);
   expect(airDab.brush.flow).toBeLessThan(0.6);
+});
+
+it('rubs a sample of a brush without paint of its own, at a size its scattering does not shrink', () => {
+  const brush = (type: string, load = 100) => {
+    const preset = prepareAbrBrush({
+      id: 'preview',
+      name: 'Preview',
+      preset: { kind: 'brush', sourceId: 'fixture', tip: { kind: 'computed' } },
+      resources: [],
+      source: { format: 'abr-codec/v1', bytes: new Uint8Array() }
+    });
+    const settings = preset.engine.settings as AbrBrushSettings;
+    const values = {
+      ...settings.values,
+      useScattering: true,
+      scattering: { ...settings.values.scattering, scatter: 400 },
+      tool: { ...settings.values.tool, type, load }
+    };
+    return { ...defaultBrush(), size: 175, engine: { ...preset.engine, settings: { ...settings, values } } };
+  };
+  expect(['SmTl', 'BlTl', 'ShTl', 'MixB', 'PbTl'].map((type) => rubsPaint(brush(type)))).toEqual([true, true, true, false, false]);
+  expect(rubsPaint(brush('MixB', 3))).toBe(true);
+  expect(rubsPaint(defaultBrush())).toBe(false);
+
+  const size = (type: string) =>
+    preparePreview({ kind: 'brush', brush: brush(type), width: 360, height: 88, dpr: 2, background: '#333333' }, false).brush.size;
+  expect(size('SmTl')).toBe(24);
+  expect(size('PbTl')).toBeLessThan(12);
 });

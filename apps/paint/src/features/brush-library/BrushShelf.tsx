@@ -15,7 +15,7 @@ import { StrokePreview } from './StrokePreview';
  * in one place whatever the list shows.
  *
  * It opens on the brush in use and goes to it whenever another is taken up elsewhere. Search looks through every set by
- * name. A set's brushes show their own names, without the pack's, and an icon where the brush does something else than
+ * name. Brushes show their own names, without the pack's, and an icon where the brush does something else than
  * paint (`brushKind`). A brush imported twice shows once (`brushCopies`): the copy in use stands in for the one shown,
  * and starring, pinning or deleting it goes for all of its copies. Choosing a brush leaves the shelf open.
  */
@@ -118,7 +118,7 @@ export function BrushShelf(props: {
     }
   );
 
-  const Brush = (own: { preset: BrushPreset; full?: boolean }) => {
+  const Brush = (own: { preset: BrushPreset }) => {
     const selected = () => own.preset.id === inUse();
     /** The brush the row stands for: of several copies, the one in use. */
     const actual = () => (selected() ? current() : undefined) ?? own.preset;
@@ -137,7 +137,7 @@ export function BrushShelf(props: {
         onClick={() => choose(actual().id)}
       >
         <span class={styles.name}>
-          <span>{own.full ? own.preset.name : brushOwnName(own.preset.name)}</span>
+          <span>{brushOwnName(own.preset.name)}</span>
           <Show when={props.modified(actual().id)}>
             <span class={styles.modified} title="Changed, not saved" />
           </Show>
@@ -259,7 +259,7 @@ export function BrushShelf(props: {
               <Show when={presets().length > 0} fallback={<p class={styles.empty}>No brush is named “{query().trim()}”</p>}>
                 <div class={styles.brushes}>
                   <For each={presets()} keyed={(preset) => preset.id}>
-                    {(preset) => <Brush preset={preset()} full />}
+                    {(preset) => <Brush preset={preset()} />}
                   </For>
                 </div>
               </Show>

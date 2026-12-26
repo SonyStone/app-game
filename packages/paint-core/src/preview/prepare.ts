@@ -21,7 +21,9 @@ export function preparePreview(
       const cssWidth = configuration.width / configuration.dpr;
       const cssHeight = configuration.height / configuration.dpr;
       const variant = configuration.variant ?? 'stroke';
-      brush.size = previewBrushSize(brush, cssHeight, variant, cssWidth);
+      brush.size = rubsPaint(brush)
+        ? Math.max(1, Math.round(Math.min(brush.size, cssHeight * rubShare)))
+        : previewBrushSize(brush, cssHeight, variant, cssWidth);
       if (variant === 'dab' && brush.flow < 1) {
         const layers = Math.min(4, 1 / Math.max(0.1, brush.spacing));
         brush.flow = 1 - (1 - brush.flow) ** layers;
@@ -76,6 +78,23 @@ export function preparePreview(
   };
   return { brush, resources: [primary, ...(pattern ? [pattern] : []), ...(dual ? [dual] : [])] };
 }
+
+/**
+ * Whether `brush` only moves, softens or sharpens the paint that is there, as a smudge, a blur or a mixer brush without
+ * paint of its own: a sample rubs it over paint, as such a brush is used, where one stroke of a weak one shows nothing.
+ */
+export function rubsPaint(brush: Pick<Brush, 'engine'>) {
+  const tool = abrTool(brush);
+  return !!tool && (['SmTl', 'ShTl', 'BlTl'].includes(tool.type) || (tool.type === 'MixB' && tool.load < 20));
+}
+
+/** The Photoshop tool a brush was imported with, or `undefined` for Paint's own brushes. */
+export function abrTool(brush: Pick<Brush, 'engine'>) {
+  return brush.engine?.id === 'abr' ? (brush.engine.settings as Partial<AbrBrushSettings>).values?.tool : undefined;
+}
+
+/** Share of the strip's height a rubbing brush takes. Its scattering may run over the edge: the bars there tell enough. */
+const rubShare = 0.55;
 
 /**
  * The size, in whole document pixels, at which a sample preview draws `brush` for `variant`:

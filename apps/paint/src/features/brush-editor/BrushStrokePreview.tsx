@@ -35,6 +35,7 @@ export function BrushStrokePreview(props: {
         background={props.background}
         resources={props.resources}
         pressureCurve={props.pressureCurve}
+        passing
       />
       <p class={styles.previewSize} data-shown={scaled() ? '' : undefined} aria-hidden={scaled() ? undefined : 'true'}>
         Preview size: {size()} px

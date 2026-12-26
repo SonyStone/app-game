@@ -1,7 +1,6 @@
 import { studioBrushRecipe } from '../composition/studioBrushRecipe';
 import { generatePreviewTip } from '@app-game/abr-brush/physical-tip';
 import { syntheticPath, type PreviewPoint } from '@app-game/abr-brush/stroke';
-import type { AbrBrushSettings } from '@app-game/abr-paint/engine';
 import { createBrushResources } from '@app-game/abr-paint/resources';
 import { initAbr } from '@app-game/abr-parser';
 import { TILE_SIZE, type Sample } from '../brush';
@@ -12,8 +11,9 @@ import type { Layer } from '../document';
 import { createPaintRenderer } from '../gpu/renderer';
 import { pressureMapping } from '../pressureCurve';
 import { polygonSelection } from '../selectionMask';
+import { unpackTile } from '../tilePixels';
 import { barsFixture, retouchFixture } from './fixture';
-import { preparePreview } from './prepare';
+import { abrTool, preparePreview, rubsPaint } from './prepare';
 import type { PreviewConfiguration, PreviewJob, PreviewReply } from './protocol';
 import { createPreviewResourceCache } from './resourceCache';
 import { renderResourcePixels } from './resourcePixels';
@@ -26,7 +26,16 @@ export function createPreviewRuntime(rendererFactory = createPaintRenderer) {
   const loaded = new Set<string>();
   let renderer: Awaited<ReturnType<typeof createPaintRenderer>> | undefined;
   let session: BrushSession | undefined;
-  let current: { target: number; revision: number; configuration: PreviewConfiguration; layers: Layer[] } | undefined;
+  let current:
+    | {
+        target: number;
+        revision: number;
+        configuration: PreviewConfiguration;
+        layers: Layer[];
+        /** Starts another stroke of the sample on `layer`, for a brush that rubs paint (`rubsPaint`) only. */
+        rub?: { layer: Layer; stroke: (seed: number) => BrushSession; most: number };
+      }
+    | undefined;
   let documentId = 0;
   let lost: string | undefined;
 
@@ -88,7 +97,6 @@ export function createPreviewRuntime(rendererFactory = createPaintRenderer) {
           }
 
           const { layers, layer, historySource } = previewLayers(configuration, ++documentId, prepared.brush);
-          current = { target: job.target, revision: job.revision, configuration, layers };
           const brush = prepared.brush;
           renderer.setLinearBlending(brush.mixing === 'linear');
           const width = configuration.width / configuration.dpr;
@@ -105,11 +113,11 @@ export function createPreviewRuntime(rendererFactory = createPaintRenderer) {
           if (!engine) {
             throw new Error(`Preview engine ${brush.engine?.id} is not registered.`);
           }
-          const processor =
+          const processor = () =>
             configuration.variant === 'dab'
               ? studioBrushRecipe.processors.none()
               : studioBrushRecipe.processors[studioBrushRecipe.selectProcessor(brush)](brush, 1);
-          session = createResourceSession(cache, (resources) =>
+          const stroke = (seed: number) => createResourceSession(cache, (resources) =>
             engine({
               brush,
               settings: brush.engine?.settings,
@@ -118,19 +126,30 @@ export function createPreviewRuntime(rendererFactory = createPaintRenderer) {
               layer,
               layers,
               historySource,
-              processor,
-              seed: 12345,
+              processor: processor(),
+              seed,
               adaptiveQuality: false
             })
           );
+          // A sample that follows a slider must keep up with it; one kept on the device is worth its time.
+          const most = configuration.thumbnail === true && abrTool(brush)?.type !== 'MixB' ? mostPasses : fewPasses;
+          current = {
+            target: job.target,
+            revision: job.revision,
+            configuration,
+            layers,
+            rub: configuration.kind === 'brush' && rubsPaint(brush) ? { layer, stroke, most } : undefined
+          };
+          session = stroke(12345);
         }
 
         if (!session || !current || current.target !== job.target || current.revision !== job.revision) {
           return { type: 'done', id: job.id };
         }
 
-        const { configuration, layers } = current;
+        const { configuration, layers, rub } = current;
         const points = job.action === 'sample' ? samplePath(configuration) : job.points;
+        const untouched = rub && new Map(rub.layer.tiles);
         let idle = !!session.idle;
         if (points.length) {
           await session.add(toSamples(points, configuration));
@@ -142,16 +161,20 @@ export function createPreviewRuntime(rendererFactory = createPaintRenderer) {
         }
 
         if (job.action === 'finish' || job.action === 'sample' || job.end) {
-          const changes = await session.finish();
+          applyChanges(layers, await session.finish());
           session = undefined;
-          for (const change of changes) {
-            const layer = layers.find((layer) => layer.id === change.layerId)!;
-            if (change.after) {
-              layer.tiles.set(change.key, change.after);
-            } else {
-              layer.tiles.delete(change.key);
+          // As a painter does with a weak smudge: there and back until it shows.
+          for (let passes = 4; job.action === 'sample' && rub && passes <= rub.most; passes *= 2) {
+            if (tileChange(untouched!, rub.layer.tiles, configuration) >= shows) {
+              break;
             }
+
+            session = rub.stroke(12345 + passes);
+            await session.add(toSamples(rubbed(points, passes), configuration));
+            applyChanges(layers, await session.finish());
+            session = undefined;
           }
+
           idle = false;
         } else {
           session.preview(true);
@@ -194,6 +217,40 @@ export function createPreviewRuntime(rendererFactory = createPaintRenderer) {
 
 const engines: PaintModules['engines'] = studioBrushRecipe.engines;
 
+function applyChanges(layers: readonly Layer[], changes: Awaited<ReturnType<BrushSession['finish']>>) {
+  for (const change of changes) {
+    const layer = layers.find((layer) => layer.id === change.layerId)!;
+    if (change.after) {
+      layer.tiles.set(change.key, change.after);
+    } else {
+      layer.tiles.delete(change.key);
+    }
+  }
+}
+
+/** How much the sample's pixels changed on the average, in 8-bit levels of their coverage or color. */
+function tileChange(before: Layer['tiles'], after: Layer['tiles'], { width, height, dpr }: PreviewConfiguration) {
+  let sum = 0;
+  for (const [key, tile] of before) {
+    const now = after.get(key);
+    if (now && now !== tile) {
+      const [was, is] = [tile, now].map((pixels) => unpackTile(pixels as Uint8Array));
+      for (let index = 0; index < was!.length; index += 4) {
+        sum += Math.max(Math.abs(was![index]! - is![index]!), Math.abs(was![index + 3]! - is![index + 3]!));
+      }
+    }
+  }
+
+  return sum / ((width / dpr) * (height / dpr));
+}
+
+/** The change at which a rubbed sample tells its brush: about half of its bars blended away where the brush went. */
+const shows = 26;
+/** The longest rub, after shorter ones each half of the next: the weakest smudges of Photoshop's packs show by then. */
+const mostPasses = 64;
+/** For a sample that passes, and for a mixer brush, whose dabs come one after another, many times slower. */
+const fewPasses = 4;
+
 /** The sample path for `variant` (`stroke`, `short`, or `dab`), mapped through `pressureCurve` when supplied. */
 export function samplePath(configuration: Pick<PreviewConfiguration, 'pressureCurve' | 'variant'>): PreviewPoint[] {
   const path =
@@ -208,6 +265,18 @@ export function samplePath(configuration: Pick<PreviewConfiguration, 'pressureCu
 
   const map = pressureMapping(configuration.pressureCurve);
   return path.map((point) => ({ ...point, pressure: map(point.pressure) }));
+}
+
+/** `path` there and back without lifting, `passes` times in all, pressed firmly all along. */
+function rubbed(path: readonly PreviewPoint[], passes: number): PreviewPoint[] {
+  const lasts = path.at(-1)!.time;
+  return Array.from({ length: passes }, (_, pass) =>
+    (pass % 2 ? path.toReversed() : path).map((point) => ({
+      ...point,
+      pressure: Math.max(point.pressure, 0.6),
+      time: lasts * pass + (pass % 2 ? lasts - point.time : point.time)
+    }))
+  ).flat();
 }
 
 /** One centered full-pressure contact for square compact brush tiles. */
@@ -314,12 +383,6 @@ function previewLayers(
   }
   layers.push(layer);
   return { layers, layer, historySource: undefined };
-}
-
-/** The Photoshop tool a Paint brush was imported with, or `undefined` for Paint's own brushes. */
-function abrTool(brush: ReturnType<typeof preparePreview>['brush']) {
-  const settings = brush.engine?.settings as Partial<AbrBrushSettings> | undefined;
-  return settings?.values?.tool;
 }
 
 /** The mid-tone, as RGB, that an erasing preview's paint is mostly made of; see `previewLayers`. */

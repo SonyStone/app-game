@@ -1,6 +1,7 @@
 import type { BrushResource } from '@app-game/abr-paint/resources';
 import type { Brush } from '@app-game/paint-core/brush';
 import type { PressureCurve } from '@app-game/paint-core/pressureCurve';
+import { rubsPaint } from '@app-game/paint-core/preview/prepare';
 import type { PreviewConfiguration, PreviewVariant } from '@app-game/paint-core/preview/protocol';
 import { createEffect, createSignal, onSettled, runWithOwner, Show, untrack, useContext } from 'solid-js';
 import { PreviewAttachment } from './previewAttachment';
@@ -77,6 +78,8 @@ export function StrokePreview(props: {
         background: props.background ?? '#333333',
         ...(props.variant && { variant: props.variant }),
         ...(props.pressureCurve && { pressureCurve: props.pressureCurve }),
+        // Rubbed over and over, these take longest: the other samples of a list come first.
+        ...(rubsPaint(brush) && { priority: -1 }),
         thumbnail: props.passing ? 'session' : true
       };
       if (visible) {

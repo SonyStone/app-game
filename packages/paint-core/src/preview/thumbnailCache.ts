@@ -30,7 +30,7 @@ export async function thumbnailKey(configuration: PreviewConfiguration) {
  * before any image is read: a hash of `signature`, the configuration as JSON.
  */
 export function sampleKey(signature: string) {
-  return `paint-v3-${hash(signature, 0)}${hash(signature, 0x9e3779b9)}`;
+  return `paint-v4-${hash(signature, 0)}${hash(signature, 0x9e3779b9)}`;
 }
 
 /** 53 bits of `text` (cyrb53) from `seed`; two seeds make a key no library's samples share by chance. */

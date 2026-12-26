@@ -22,8 +22,9 @@ export function retouchFixture(width: number, height: number, dpr: number) {
 }
 
 /**
- * Upright bars of paint on the ground `rgb`, for a library's small sample of a brush that works on the paint that is
- * there: even a weak smudge bends their edges, and a blur softens them, where a ramp would hide it.
+ * Upright bars of paint on an empty layer over the ground `rgb`, for a library's small sample of a brush that works on
+ * the paint that is there: their edges show even a weak smudge, and the empty room between them what a dry mixer brush
+ * carries off, which hardly shows on paint.
  */
 export function barsFixture(width: number, height: number, rgb: readonly number[]) {
   const pixels = new Uint8Array(width * height * 4);
@@ -31,7 +32,9 @@ export function barsFixture(width: number, height: number, rgb: readonly number[
   const bar = rgb.map((channel) => Math.round(channel + ((light ? 255 : 0) - channel) * barStrength));
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
-      pixels.set([...(x % barPitch < barWidth ? bar : rgb), 255], (y * width + x) * 4);
+      if (x % barPitch < barWidth) {
+        pixels.set([...bar, 255], (y * width + x) * 4);
+      }
     }
   }
 
@@ -41,4 +44,4 @@ export function barsFixture(width: number, height: number, rgb: readonly number[
 const barPitch = 12;
 const barWidth = 5;
 /** How far a bar stands out from the ground towards white or black. */
-const barStrength = 0.38;
+const barStrength = 0.55;

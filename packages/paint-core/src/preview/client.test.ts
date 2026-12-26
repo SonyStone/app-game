@@ -207,7 +207,7 @@ test('a sample drawn once shows again at once, without its images or the worker'
   const drawn = image(worker);
   expect(first.draw).toHaveBeenCalledWith(drawn, 0, 0);
   expect(first.canvas.dataset.previewState).toBe('ready');
-  expect(store).toHaveBeenCalledWith(expect.stringMatching(/^paint-v3-/), drawn, true);
+  expect(store).toHaveBeenCalledWith(expect.stringMatching(/^paint-v4-/), drawn, true);
 
   const second = attach();
   expect(second.connection.show(sample)).toBe(true);
