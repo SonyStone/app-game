@@ -140,21 +140,18 @@
   }
 }
 
-/* The modes' list: a plain Settings list (`SettingsRows`) on a card under the trigger, in the panel's colors. */
+/* The modes' list: a grid of pictures (`BlendModeGrid`) on a card under the trigger, in the panel's colors. */
 .blendList {
-  --settings-list-ink: var(--layers-ink, var(--ink, #444));
-  --settings-list-quiet: var(--layers-muted, var(--muted));
-  --settings-list-selected: var(--layers-menu-selected, #e3eef5);
-  --settings-list-selected-ink: var(--layers-accent, var(--accent));
-  --settings-list-selected-quiet: var(--layers-muted, var(--muted));
-  --settings-list-focus: var(--layers-accent, var(--accent));
-  --settings-list-inset: 0;
-  --settings-list-text: 12px;
+  --blend-grid-ink: var(--layers-ink, var(--ink, #444));
+  --blend-grid-selected: var(--layers-menu-selected, #e3eef5);
+  --blend-grid-selected-ink: var(--layers-accent, var(--accent));
+  --blend-grid-ring: inset 0 0 0 2px var(--layers-accent, var(--accent));
+  --blend-grid-focus: var(--layers-accent, var(--accent));
 
   position: fixed;
   inset: auto;
   margin: 0;
-  width: var(--layers-menu-width, 180px);
+  width: var(--layers-menu-width, 300px);
   max-width: calc(100vw - 16px);
   max-height: calc(100dvh - 16px);
   overflow: auto;
@@ -172,14 +169,4 @@
   border-radius: 8px;
   background: var(--layers-surface, #fff);
   box-shadow: var(--layers-menu-shadow, 0 6px 20px #0002);
-}
-
-.blendMore {
-  min-height: 36px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--layers-muted, var(--muted));
-  font: inherit;
-  font-weight: 600;
 }

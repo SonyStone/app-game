@@ -30,7 +30,6 @@ test('a Photoshop document opens as it looks, says what is missing, and saves wi
   await page.getByRole('button', { name: 'Layer properties', exact: true }).click();
   await page.getByRole('button', { name: 'Open blend modes' }).click();
   await page.screenshot({ path: testInfo.outputPath('blending.png') });
-  await page.getByRole('button', { name: 'All modes' }).click();
   await expect(page.getByRole('option')).toHaveCount(27);
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');

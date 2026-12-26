@@ -4,7 +4,8 @@ import {
 import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import type { BrushResource } from '@app-game/abr-paint/resources';
 import type { Brush } from '@app-game/paint-core/brush';
-import type { Camera, Point } from '@app-game/paint-core/camera';
+import type { Camera, Point, ViewSize } from '@app-game/paint-core/camera';
+import type { GroupBlendMode } from '@app-game/paint-core/document';
 import type { ColorSample, PickedColor } from '@app-game/paint-core/colorSample';
 import type { DebugProbe } from '@app-game/paint-core/debugProtocol';
 import type { DocumentRect } from '@app-game/paint-core/layersInView';
@@ -177,6 +178,7 @@ export function createPaintEngine(options: {
     runBrushCommand,
     pickColor,
     layersAt,
+    blendPictures,
     runEdit,
     liveList,
     liveRead,
@@ -325,6 +327,21 @@ export function createPaintEngine(options: {
   }
 
   /**
+   * Draws the view as it would be with `layer` in each of `modes`, in pictures of `size` pixels of the part where the
+   * mode makes a difference, or of what `camera` shows, and changes nothing; see `drawBlendPictures`. Never rejects.
+   */
+  function blendPictures(
+    layer: string,
+    modes: readonly GroupBlendMode[],
+    size: ViewSize,
+    camera?: Camera
+  ): Promise<Result<WireReply<'blend-pictures'>, PaintError>> {
+    return rpc.request('blends', (requestId) =>
+      post({ type: 'blend-pictures', requestId, layer, modes: [...modes], size, ...(camera ? { camera } : {}) })
+    );
+  }
+
+  /**
    * Exports the document as a `.paint` file (`document`) or the presented view as a PNG (`view`), or the
    * `region` of the drawing at 100% in place of the view, and resolves the file instead of downloading it. The engine commits a stroke in progress first. Never rejects.
    */
@@ -394,6 +411,7 @@ type EngineReplies = {
   edit: EditReply;
   operation: WireReply<'operated'>;
   layers: WireReply<'layers-found'>;
+  blends: WireReply<'blend-pictures'>;
   liveList: WireReply<'live-listed'>;
   liveTiles: WireReply<'live-tiles'>;
   export: Blob;

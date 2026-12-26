@@ -16,6 +16,7 @@ import { inputGeneration, invalidOperationRequest } from '../protocol/envelope';
 import { filterPaintSamples } from '../protocol/validate';
 import type { EngineHandoff } from '../storage';
 import { createFailureReporter, systemClock, type Command, type RuntimeClock } from './context';
+import { drawBlendPictures } from './blendPictures';
 import * as edit from './editService';
 import * as effectService from './effectService';
 import * as io from './ioService';
@@ -139,6 +140,7 @@ export function assemblePaintKernel(
     view: viewport.view,
     'pick-color': viewport.pickColor,
     'layers-at': viewport.findLayers,
+    'blend-pictures': drawBlendPictures,
     png: io.png,
     recover,
     checkpoint: storage.checkpoint,

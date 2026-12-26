@@ -1293,25 +1293,33 @@
   align-content: start;
   gap: 1px;
   max-height: min(464px, calc(100dvh - 96px));
-  /* The pictures start at the panel's very edge. */
-  margin: 0 0 calc(-1 * var(--panel-pad)) calc(-1 * var(--panel-pad));
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 
-/* Stays in sight under the common modes, however many of them fit. */
-.blendMore {
-  position: sticky;
-  bottom: 0;
-  min-height: var(--panel-control);
-  border: 0;
+/* Every mode with its picture. As high as the screen lets it be, so that they are all in sight. */
+.popover[data-pictures] {
+  width: max-content;
+  max-height: calc(100dvh - 8px);
+}
+
+.blendGrid {
+  --blend-grid-ink: var(--panel-ink);
+  --blend-grid-ground: var(--panel-tile);
+  --blend-grid-hover: var(--panel-hover);
+  --blend-grid-pressed: var(--lego-pressed);
+  --blend-grid-selected: var(--panel-chosen);
+  --blend-grid-selected-ink: var(--panel-chosen-ink);
+  --blend-grid-ring: var(--lego-picture-ring);
+  --blend-grid-focus: var(--panel-accent);
+  --blend-grid-radius: var(--panel-radius);
+  --blend-grid-text: var(--panel-small);
+
+  width: 336px;
+  max-height: calc(100dvh - 72px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   border-radius: var(--lego-r-popup-tile);
-  background: var(--lego-tile);
-  color: var(--lego-ink);
-  font: inherit;
-  font-size: var(--panel-text);
-  font-weight: 600;
-  text-align: center;
 }
 
 /* The Effects page: a switch and a name for each effect of the layer. */
@@ -1483,10 +1491,10 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: var(--panel-picture);
-  padding: 0 8px 0 0;
+  min-height: var(--panel-control);
+  padding: 0 8px;
   border: 0;
-  border-radius: 0 var(--panel-radius) var(--panel-radius) 0;
+  border-radius: var(--panel-radius);
   background: transparent;
   color: var(--lego-ink);
   font-size: var(--panel-text);

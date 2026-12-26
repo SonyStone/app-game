@@ -1,8 +1,10 @@
+import { blendModes } from '@app-game/paint-core/blendModes';
 import { createMemo, merge, onSettled, Show } from 'solid-js';
 import { hexToRgb } from '../../../features/color';
 import {
   blendModeLabel,
   BlendModePicker,
+  createBlendPictures,
   layerCommand,
   type LayerCommand,
   LayerList,
@@ -59,7 +61,7 @@ export const layerParts = [
       const model = documentLayersModel(s, f);
       return {
         model,
-        extension: createDocumentExtension(s.document.state, model),
+        extension: createDocumentExtension(s.document, model),
         get wide() {
           return f.look === 'wide';
         },
@@ -215,6 +217,13 @@ export const layerParts = [
         get compact() {
           return !fits(blendModeLabel(mode()), blendStyle, f.width - 1.5 * f.height - blendChrome);
         },
+        pictures: () =>
+          s.document.blendPictures && createBlendPictures({
+            draw: s.document.blendPictures,
+            layer: createMemo(() => s.document.state().activeId),
+            modes: createMemo(() => [...(folder() ? (['pass-through'] as const) : []), ...blendModes]),
+            drawing: s.document.state
+          }),
         // A pick is one event, so the layer it lands on is the one shown as it is made.
         onChange: f.command((blend: Parameters<typeof BlendModePicker>[0]['mode']) => {
           const layer = active();

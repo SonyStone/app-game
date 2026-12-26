@@ -668,6 +668,21 @@ async function assemblePaintRenderer(
       const view = targets.attach(target);
       await composer.render(view, layers, camera, size, dpr, exact);
     },
+    /**
+     * Renders `target`, a small picture of the drawing that is read once, at one backing pixel per pixel of `size`: as
+     * the canvas shows it, from the streamed pages, and again once those it lacks have loaded, for a moment at most.
+     */
+    async renderRefined(layers: ShownLayer[], camera: Camera, size: ViewSize, target: OffscreenCanvas) {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        await this.render(layers, camera, size, 1, false, target);
+        const coarse = targets.get(target)?.pages()?.debug().some((page) => !page.resident || page.fallback);
+        if (!virtual || !coarse) {
+          return;
+        }
+
+        await Promise.race([virtual.whenIdle(), new Promise((resolve) => setTimeout(resolve, 150))]);
+      }
+    },
     /** Applies GPU backpressure to the worker frame scheduler, without blocking incoming messages. */
     async submitted() {
       await device.queue.onSubmittedWorkDone();

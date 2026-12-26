@@ -302,18 +302,13 @@ describe('layers:strip over the drawing', () => {
     popover.querySelector<HTMLButtonElement>('[aria-label="Open blend modes"]')!.click();
     flush();
     const options = [...popover.querySelectorAll<HTMLButtonElement>('[role="option"]')];
-    // The common modes first; the rest wait behind a button.
-    const common = ['NormalN', 'MultiplyM', 'ScreenSc', 'Color DodgeCD', 'Linear Dodge (Add)Add', 'OverlayOv', 'Soft LightSL', 'ColorCo'];
-    expect(options.map((option) => option.textContent)).toEqual(common);
+    // Every mode at once, in Photoshop's order.
+    expect(options.map((option) => option.textContent)).toEqual(blendModeCatalog.map(({ label, short }) => label + short));
     expect(popover.querySelector('[role="slider"][aria-label="Fill"]')).toBeNull();
     expect(popover.querySelector('[aria-label^="Favorite"]')).toBeNull();
-    options[2]!.click();
+    options.find((option) => option.textContent === 'ScreenSc')!.click();
     flush();
     expect(layers.action).toHaveBeenLastCalledWith({ type: 'update', id: ids.ink, patch: { blend: 'screen' } });
-
-    [...popover.querySelectorAll('button')].find((button) => button.textContent === 'All modes')!.click();
-    flush();
-    expect(popover.querySelectorAll('[role="option"]')).toHaveLength(blendModes.length);
   });
 
   it('commits a rename once, on Enter', () => {
@@ -874,9 +869,9 @@ describe('blending folders on the drawing', () => {
     popover.querySelector<HTMLButtonElement>('[aria-label="Open blend modes"]')!.click();
     flush();
     const options = [...popover.querySelectorAll<HTMLButtonElement>('[role="option"]')];
-    expect(options.slice(0, 3).map((option) => option.textContent)).toEqual(['Pass ThroughPT', 'NormalN', 'MultiplyM']);
+    expect(options.slice(0, 2).map((option) => option.textContent)).toEqual(['Pass ThroughPT', 'NormalN']);
     expect(options[0]!.getAttribute('aria-selected')).toBe('true');
-    options[2]!.click();
+    options.find((option) => option.textContent === 'MultiplyM')!.click();
     flush();
     expect(layers.action).toHaveBeenLastCalledWith({ type: 'update', id: folder, patch: { blend: 'multiply' } });
     expect(tile(folder).querySelector('[class*="modeBadge"]')?.textContent).toBe('M 60%');

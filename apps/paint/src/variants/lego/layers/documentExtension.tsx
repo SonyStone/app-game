@@ -2,7 +2,7 @@ import { fillShapesBlend } from '@app-game/paint-core/blendModes';
 import type { GroupBlendMode } from '@app-game/paint-core/document';
 import { effectNames } from '@app-game/paint-core/layerEffects';
 import { createMemo, For, Show, untrack } from 'solid-js';
-import { BlendPreview } from '../../../features/layers';
+import { BlendModeGrid, BlendPreview, createBlendPictures } from '../../../features/layers';
 import type { LegoServices } from '../LegoServices';
 import type { LayersStripExtension } from './layersExtension';
 import type { LayersModel } from './layersModel';
@@ -14,12 +14,12 @@ import { LegoSlider } from './LegoSlider';
  *
  * - Fill beside Opacity, where it does something Opacity does not: in the modes that take it inside the blend, on a
  *   layer with effects, which Fill leaves alone, and where it was lowered already;
- * - what each blend mode does, beside its name;
+ * - the drawing in each blend mode, over the mode's name;
  * - one small badge on a layer that has effects or is more than pixels in the Photoshop document it came from, and one
  *   popover row that opens the details, in place of a control for every such setting.
  */
 export function createDocumentExtension(
-  state: LegoServices['document']['state'],
+  { state, blendPictures }: Pick<LegoServices['document'], 'state' | 'blendPictures'>,
   model: Pick<LayersModel, 'properties'>
 ): LayersStripExtension {
   const nodes = createMemo(() => new Map(state().nodes.map((node) => [node.id, node])));
@@ -35,8 +35,27 @@ export function createDocumentExtension(
       </Show>
     ),
 
-    // The same circles as in the blend mode's own list on the board.
+    // The same sample as on the blend mode's own button on the board.
     blendPicture: (mode) => <BlendPreview mode={mode.id as GroupBlendMode} linear={state().linearBlending} />,
+
+    blendModes: (view) => (
+      <BlendModeGrid
+        label="Blend modes"
+        modes={view.modes()}
+        selected={view.selected()}
+        linear={state().linearBlending}
+        pictures={() =>
+          blendPictures &&
+          createBlendPictures({
+            draw: blendPictures,
+            layer: createMemo(() => view.layer().id),
+            modes: createMemo(() => view.modes().map(({ id }) => id as GroupBlendMode)),
+            drawing: state
+          })
+        }
+        onSelect={view.choose}
+      />
+    ),
 
     blendingSliders(layer) {
       const id = createMemo(() => layer().id);

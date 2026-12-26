@@ -84,8 +84,8 @@ for (const { name, open, stays, parts } of panels) {
     });
 
     if (!stays) {
-      // The box of parts takes the middle of so low a window.
-      await page.mouse.click(name === 'Add parts' ? 90 : 860, 690);
+      // The box of parts takes the middle of so low a window, the pictures of the blend modes its right.
+      await page.mouse.click(name === 'Add parts' ? 90 : name === 'Layer properties, Blend mode' ? 400 : 860, 690);
       await expect(page.locator(surfaces)).toHaveCount(0);
       expect(await hash(paint)).toBe(before);
     }
@@ -94,7 +94,7 @@ for (const { name, open, stays, parts } of panels) {
   });
 }
 
-test('a picture that leads a row is as high as the row and starts at its edge', async ({ paint }) => {
+test('a picture that leads a row is as high as the row and starts at its edge, and one over a name as wide as its tile', async ({ paint }) => {
   const { page } = paint;
   /** The pictures under `rows` that leave room around them, as `[top, left, bottom]` in pixels, and how many there are. */
   const pictures = (rows: Locator, picture: string) =>
@@ -110,14 +110,64 @@ test('a picture that leads a row is as high as the row and starts at its edge', 
   await start(paint, {});
   await page.getByRole('button', { name: 'New layer' }).click();
   await expect.poll(() => pictures(page.locator('[data-layers-look="wide"] [data-layer-tile]'), 'button')).toEqual({ count: 2, spare: [] });
+  /** How many tiles there are, and those whose picture leaves room above it or beside it. */
+  const tiles = (options: Locator) =>
+    options.evaluateAll((elements) => ({
+      count: elements.length,
+      spare: elements.filter((tile) => {
+        const outer = tile.getBoundingClientRect();
+        const inner = tile.querySelector('canvas')!.getBoundingClientRect();
+        return [inner.top - outer.top, inner.left - outer.left, outer.right - inner.right].some((side) => Math.round(side) !== 0);
+      }).length
+    }));
   await press('ps-blend')(page);
-  await expect.poll(() => pictures(opened(page).getByRole('option'), 'canvas')).toEqual({ count: 8, spare: [] });
+  await expect.poll(() => tiles(opened(page).getByRole('option'))).toEqual({ count: 27, spare: 0 });
   await page.keyboard.press('Escape');
   await layer('Open blend modes')(page);
-  await expect.poll(() => pictures(opened(page).getByRole('option'), 'canvas')).toEqual({ count: 8, spare: [] });
+  await expect.poll(() => tiles(opened(page).getByRole('option'))).toEqual({ count: 27, spare: 0 });
   await start(paint, {}, partsBoard);
   await press('workspace')(page);
   await expect.poll(() => pictures(opened(page).getByRole('option'), 'svg')).toEqual({ count: 3, spare: [] });
+});
+
+test('every blend mode shows the drawing in it, and leaves the drawing alone', async ({ paint }) => {
+  const { page } = paint;
+  await start(paint, {});
+  const drag = async (color: string, from: readonly [number, number], to: readonly [number, number]) => {
+    await run('color.set', { color })(page);
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    await page.mouse.move(...to, { steps: 8 });
+    await page.mouse.up();
+  };
+  /** The tiles' pictures: how many are drawn, how many differ from each other, and a color of the first. */
+  const shown = () =>
+    opened(page).getByRole('option').evaluateAll((options) => {
+      const images = options.map((option) => {
+        const canvas = option.querySelector('canvas')!;
+        return canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height);
+      });
+      return {
+        size: `${images[0]!.width}×${images[0]!.height}`,
+        kinds: new Set(images.map(({ data }) => data.join())).size
+      };
+    });
+  await drag('#e08a40', [400, 300], [800, 300]);
+  await press('ps-blend')(page);
+  // Over nothing no mode does anything: samples.
+  await expect.poll(shown).toEqual({ size: '240×160', kinds: 27 });
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('button', { name: 'New layer' }).click();
+  await drag('#3c78d8', [600, 200], [600, 420]);
+  const before = await hash(paint);
+  await press('ps-blend')(page);
+  await expect.poll(async () => (await shown()).size).toBe('210×140');
+  expect((await shown()).kinds).toBeGreaterThan(18);
+  expect(await hash(paint)).toBe(before);
+  await opened(page).getByRole('option', { name: 'Multiply', exact: true }).click();
+  await expect(page.locator('[data-layer-tile]').filter({ hasText: 'Multiply' })).toHaveCount(1);
+  await paint.assertNoUnexpectedErrors();
 });
 
 test('the bars over the drawing take the measures of the panels', async ({ paint }) => {

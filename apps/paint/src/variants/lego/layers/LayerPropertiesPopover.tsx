@@ -3,8 +3,8 @@ import { effectNames } from '@app-game/paint-core/layerEffects';
 import { createEventListener } from '@solid-primitives/event-listener';
 import type { JSX } from '@solidjs/web';
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js';
-import { SketchIcon, type SketchIconName } from '../../../shared/ui/SketchIcon';
 import { PanelButton, PanelHeader } from '../../../shared/ui/PanelHeader';
+import { SketchIcon, type SketchIconName } from '../../../shared/ui/SketchIcon';
 import { besideRect } from '../board';
 import { AdjustmentPage, resetSettings } from './AdjustmentPage';
 import { EffectList, EffectSettings } from './EffectPages';
@@ -40,12 +40,12 @@ export function LayerPropertiesPopover(props: {
 }) {
   const [page, setPage] = createSignal<PopoverPage>(untrack(() => homePage(props.layer)));
   /** Whether the Blending page lists every mode rather than the common ones and the layer's own. */
-  const [everyMode, setEveryMode] = createSignal(false);
   const [editingName, setEditingName] = createSignal(false);
   /** The effect that the `effect` page shows, by its place in the layer's effects. */
   const [openEffect, setOpenEffect] = createSignal(0);
   const [element, setElement] = createSignal<HTMLDivElement>();
-  const [place, setPlace] = createSignal<{ x: number; y: number }>({ x: 16, y: 16 });
+  /** Where the tile that the popover belongs to is; measured once both are there. */
+  const [anchorRect, setAnchorRect] = createSignal({ left: 0, top: 0, width: 60, height: 60 });
 
   const layer = () => props.layer;
   const model = () => props.model;
@@ -72,7 +72,23 @@ export function LayerPropertiesPopover(props: {
     setPage(next);
   });
 
-  // Re-position beside the active anchor tile whenever the popover mounts or follows selection.
+  /** Whether the open page is the one with a picture for every blend mode, which needs room. */
+  const pictured = () => page() === 'blending' && !!props.extension?.blendModes;
+  /** The popover's place beside its tile: held by the edge next to the tile, so that its width may differ. */
+  const place = createMemo(() => {
+    const anchor = anchorRect();
+    const view = {
+      width: Math.max(320, window.innerWidth || 1024),
+      height: Math.max(320, window.innerHeight || 768)
+    };
+    const size = pictured() ? blendGridSize : { width: 340, height: 420 };
+    const { x, y } = besideRect(anchor, size, view);
+    return x + size.width <= anchor.left
+      ? { left: 'auto', right: `${view.width - x - size.width}px`, top: `${y}px` }
+      : { left: `${x}px`, right: 'auto', top: `${y}px` };
+  });
+
+  // Measure the active anchor tile whenever the popover mounts or follows selection.
   createEffect(
     () => ({ popover: element(), anchor: props.anchor }),
     ({ popover, anchor }) => {
@@ -80,18 +96,8 @@ export function LayerPropertiesPopover(props: {
         return;
       }
 
-      const anchorRect = anchor.getBoundingClientRect();
-      const view = {
-        width: Math.max(320, window.innerWidth || 1024),
-        height: Math.max(320, window.innerHeight || 768)
-      };
-      const rect = {
-        left: anchorRect.left,
-        top: anchorRect.top,
-        width: anchorRect.width || 60,
-        height: anchorRect.height || 60
-      };
-      setPlace(besideRect(rect, { width: 340, height: 420 }, view));
+      const { left, top, width, height } = anchor.getBoundingClientRect();
+      setAnchorRect({ left, top, width: width || 60, height: height || 60 });
 
       try {
         if (!popover.matches(':popover-open')) {
@@ -182,12 +188,6 @@ export function LayerPropertiesPopover(props: {
   const isActiveMask = () => model().activeId() === layer().id && model().masks?.target() === 'mask';
   const availableModes = () =>
     capabilities().blendModes.filter((mode) => (layer().type === 'group' ? true : !mode.groupOnly));
-  const shownModes = () => {
-    const modes = availableModes();
-    return everyMode() || !modes.some((mode) => mode.common)
-      ? modes
-      : modes.filter((mode) => mode.common || mode.id === fields().blend.read());
-  };
   const hasLock = (kind: string) => capabilities().locks.includes(kind) && !layer().adjustment;
   const hasQuickToggles = () => hasLock('alpha') || capabilities().clipping || !!model().masks;
   const pages = () => (props.extension?.pages ?? []).filter((entry) => entry.offered?.(layer()) ?? true);
@@ -239,7 +239,8 @@ export function LayerPropertiesPopover(props: {
       role="dialog"
       aria-label={`Layer properties: ${layer().name}`}
       data-keeps-panel
-      style={{ left: `${place().x}px`, top: `${place().y}px` }}
+      data-pictures={pictured() ? '' : undefined}
+      style={place()}
       onPointerDown={(event) => event.stopPropagation()}
     >
       {/* MAIN PAGE */}
@@ -286,10 +287,7 @@ export function LayerPropertiesPopover(props: {
             type="button"
             class={styles.tileRowBtn}
             aria-label="Open blend modes"
-            onClick={() => {
-              setEveryMode(false);
-              setPage('blending');
-            }}
+            onClick={() => setPage('blending')}
           >
             <span class={styles.tileRowLead}>
               <Show
@@ -484,48 +482,48 @@ export function LayerPropertiesPopover(props: {
       <Show when={page() === 'blending'}>
         <PageHeader title="Blend mode" />
         <div class={styles.blendingSplit}>
-          <div class={styles.blendList} role="listbox" aria-label="Blend modes">
-            {props.extension?.blendListHead?.({
-              modes: availableModes,
-              selected: () => fields().blend.read(),
-              choose: (id) => fields().blend.set(id)
-            })}
-
-            <For
-              each={
-                everyMode() || !shownModes().some((mode) => mode.common) ? blendModeGroups(shownModes()) : ['Common']
-              }
-            >
-              {(groupName) => {
-                const entries = () => shownModes().filter((mode) => groupName === 'Common' || mode.group === groupName);
-                return (
-                  <Show when={entries().length > 0}>
-                    <Show when={groupName !== 'Common'}>
-                      <p class={styles.sectionLabel}>{groupName}</p>
-                    </Show>
-                    <For each={entries()}>
-                      {(mode) => (
-                        <LayerBlendRow
-                          label={mode.label}
-                          short={mode.short}
-                          picture={props.extension?.blendPicture && (() => props.extension!.blendPicture!(mode))}
-                          selected={fields().blend.read() === mode.id}
-                          onSelect={() => fields().blend.set(mode.id)}
-                        >
-                          {props.extension?.blendRowEnd?.(mode)}
-                        </LayerBlendRow>
-                      )}
-                    </For>
-                  </Show>
-                );
-              }}
-            </For>
-            <Show when={shownModes().length < availableModes().length}>
-              <button type="button" class={styles.blendMore} onClick={() => setEveryMode(true)}>
-                All modes
-              </button>
-            </Show>
-          </div>
+          <Show
+            when={props.extension?.blendModes}
+            fallback={
+              <div class={styles.blendList} role="listbox" aria-label="Blend modes">
+                {props.extension?.blendListHead?.({
+                  modes: availableModes,
+                  selected: () => fields().blend.read(),
+                  choose: (id) => fields().blend.set(id)
+                })}
+                <For each={blendModeGroups(availableModes())}>
+                  {(group) => (
+                    <>
+                      <p class={styles.sectionLabel}>{group}</p>
+                      <For each={availableModes().filter((mode) => mode.group === group)}>
+                        {(mode) => (
+                          <LayerBlendRow
+                            label={mode.label}
+                            short={mode.short}
+                            selected={fields().blend.read() === mode.id}
+                            onSelect={() => fields().blend.set(mode.id)}
+                          >
+                            {props.extension?.blendRowEnd?.(mode)}
+                          </LayerBlendRow>
+                        )}
+                      </For>
+                    </>
+                  )}
+                </For>
+              </div>
+            }
+          >
+            {(blendModes) => (
+              <div class={styles.blendGrid}>
+                {blendModes()({
+                  layer,
+                  modes: availableModes,
+                  selected: () => fields().blend.read(),
+                  choose: (id) => fields().blend.set(id)
+                })}
+              </div>
+            )}
+          </Show>
 
           <div class={styles.verticalSliders}>
             <LegoSlider label="Opacity" value={fields().opacity.read()} vertical onChange={fields().opacity.set} />
@@ -774,8 +772,6 @@ function homePage(layer: LayerNode): PopoverPage {
 export function LayerBlendRow(props: {
   label: string;
   short: string;
-  /** Drawn before the name, in place of the short name after it. */
-  picture?: () => JSX.Element;
   selected: boolean;
   onSelect: () => void;
   children?: JSX.Element;
@@ -789,18 +785,16 @@ export function LayerBlendRow(props: {
         aria-selected={props.selected ? 'true' : 'false'}
         onClick={() => props.onSelect()}
       >
-        <Show when={props.picture}>
-          {(picture) => <span class={styles.blendPicture}>{picture()()}</span>}
-        </Show>
         <span class={styles.blendName}>{props.label}</span>
-        <Show when={!props.picture}>
-          <span class={styles.popMuted}>{props.short}</span>
-        </Show>
+        <span class={styles.popMuted}>{props.short}</span>
       </button>
       {props.children}
     </div>
   );
 }
+
+/** About the size of the Blending page with a picture for every mode, in CSS pixels. */
+const blendGridSize = { width: 408, height: 930 };
 
 /** An action tile of the popover's action row, such as Delete: an icon over a label. A host's actions use it too. */
 export function LayerActionTile(props: {

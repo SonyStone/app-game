@@ -189,7 +189,9 @@ export function createLegoServices(
       wantThumbnails: (cssSize?: number) => thumbnails?.want(cssSize) ?? (() => {}),
       thumbnail: (id: string) => thumbnails?.thumbnail(id)?.src,
       /** The layers painted at a point of the canvas, in CSS pixels, topmost first; see `PaintEngine.layersAt`. */
-      layersAt: session.tools.layerPicker.find
+      layersAt: session.tools.layerPicker.find,
+      /** Small pictures of the drawing with a layer in other blend modes; see `PaintEngine.blendPictures`. */
+      blendPictures: session.document.engine.blendPictures
     },
     /** Active tool, eraser mode, QuickShape, transform modal state, and live pen pressure probes. */
     tools: {
@@ -237,7 +239,9 @@ export type LegoSession = {
     penPressure: Pick<PaintSession['host']['penPressure'], 'marker' | 'measured'>;
   };
   document: Pick<PaintSession['document'], 'ready'> & {
-    engine: Pick<PaintSession['document']['engine'], 'state' | 'maskView'>;
+    engine: Pick<PaintSession['document']['engine'], 'state' | 'maskView'> &
+      /** Without it blend modes show samples. */
+      Partial<Pick<PaintSession['document']['engine'], 'blendPictures'>>;
     /** Layer images for the layer parts; without it they show none. */
     layerThumbnails?: Pick<PaintSession['document']['layerThumbnails'], 'want' | 'thumbnail'>;
   };

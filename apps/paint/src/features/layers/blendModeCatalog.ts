@@ -8,8 +8,6 @@ export type BlendModeEntry = {
   short: string;
   /** What the mode does, by which menus group it. */
   group: 'Normal' | 'Darken' | 'Lighten' | 'Contrast' | 'Compare' | 'Color';
-  /** One of the few modes a painter reaches for, which menus offer before the rest. */
-  common?: true;
   /** A sentence for tooltips. */
   description: string;
 };
@@ -20,7 +18,6 @@ export const passThroughMode = {
   label: 'Pass Through',
   short: 'PT',
   group: 'Normal',
-  common: true,
   description: 'Pass Through: the folder shows its layers as they are'
 } as const;
 
@@ -31,7 +28,6 @@ export const blendModeCatalog: readonly BlendModeEntry[] = [
     label: 'Normal',
     short: 'N',
     group: 'Normal',
-    common: true,
     description: 'Normal: the classic blend of encoded colors'
   },
   {
@@ -53,7 +49,6 @@ export const blendModeCatalog: readonly BlendModeEntry[] = [
     label: 'Multiply',
     short: 'M',
     group: 'Darken',
-    common: true,
     description: 'Multiply: darkens, like layered transparent ink'
   },
   {
@@ -89,7 +84,6 @@ export const blendModeCatalog: readonly BlendModeEntry[] = [
     label: 'Screen',
     short: 'Sc',
     group: 'Lighten',
-    common: true,
     description: 'Screen: lightens, like projected light'
   },
   {
@@ -97,7 +91,6 @@ export const blendModeCatalog: readonly BlendModeEntry[] = [
     label: 'Color Dodge',
     short: 'CD',
     group: 'Lighten',
-    common: true,
     description: 'Color Dodge: burns highlights in, for glows and sparks'
   },
   {
@@ -105,7 +98,6 @@ export const blendModeCatalog: readonly BlendModeEntry[] = [
     label: 'Linear Dodge (Add)',
     short: 'Add',
     group: 'Lighten',
-    common: true,
     description: 'Linear Dodge: adds light to light'
   },
   {
@@ -120,7 +112,6 @@ export const blendModeCatalog: readonly BlendModeEntry[] = [
     label: 'Overlay',
     short: 'Ov',
     group: 'Contrast',
-    common: true,
     description: 'Overlay: raises contrast, darkening darks and lightening lights'
   },
   {
@@ -128,7 +119,6 @@ export const blendModeCatalog: readonly BlendModeEntry[] = [
     label: 'Soft Light',
     short: 'SL',
     group: 'Contrast',
-    common: true,
     description: 'Soft Light: a gentle Overlay'
   },
   {
@@ -201,7 +191,6 @@ export const blendModeCatalog: readonly BlendModeEntry[] = [
     label: 'Color',
     short: 'Co',
     group: 'Color',
-    common: true,
     description: 'Color: tints, keeping the light and dark below'
   },
   {

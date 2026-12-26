@@ -3,6 +3,7 @@ import type { GroupBlendMode } from '@app-game/paint-core/document';
 import { render } from '@solidjs/web';
 import { createSignal, flush } from 'solid-js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { blendModeCatalog } from './blendModeCatalog';
 import { BlendModePicker } from './BlendModePicker';
 
 let dispose: (() => void) | undefined;
@@ -21,7 +22,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('lists the modes as Settings rows, the current one selected, and chooses one by pen, keys and a press', () => {
+it('shows every mode at once, the current one selected, and chooses one by keys and a press', () => {
   const [mode, setMode] = createSignal<GroupBlendMode>('multiply');
   const change = vi.fn(setMode);
   const host = document.createElement('div');
@@ -34,33 +35,26 @@ it('lists the modes as Settings rows, the current one selected, and chooses one 
 
   const list = host.querySelector<HTMLElement>('[role="listbox"][aria-label="Layer blend modes"]')!;
   const options = [...list.querySelectorAll<HTMLButtonElement>('[role="option"]')];
-  expect(options.map((option) => [option.textContent, option.getAttribute('aria-selected')])).toEqual([
-    ['Normal', 'false'],
-    ['Multiply', 'true'],
-    ['Screen', 'false'],
-    ['Color Dodge', 'false'],
-    ['Linear Dodge (Add)', 'false'],
-    ['Overlay', 'false'],
-    ['Soft Light', 'false'],
-    ['Color', 'false']
-  ]);
-  // Each mode's picture leads its row; what the mode does is its tooltip.
-  expect(options.every((option) => option.querySelector('[data-picture] > canvas'))).toBe(true);
-  expect(options[2]!.title).toBe('Screen: lightens, like projected light');
+  expect(options.map((option) => option.textContent)).toEqual(blendModeCatalog.map(({ label }) => label));
+  const selected = () => options.filter((option) => option.getAttribute('aria-selected') === 'true');
+  expect(selected().map((option) => option.textContent)).toEqual(['Multiply']);
+  // Each mode's picture leads its tile; what the mode does is its tooltip.
+  expect(options.every((option) => option.firstElementChild!.matches('canvas'))).toBe(true);
+  expect(options[3]!.title).toBe('Multiply: darkens, like layered transparent ink');
 
   const press = (key: string) =>
     document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
-  options[1]!.focus();
+  expect(document.activeElement).toBe(options[3]);
+  press('ArrowRight');
+  expect(document.activeElement).toBe(options[4]);
   press('ArrowDown');
-  expect(document.activeElement).toBe(options[2]);
+  expect(document.activeElement).toBe(options[7]);
   press('End');
   expect(document.activeElement).toBe(options.at(-1));
+  press('ArrowDown');
+  expect(document.activeElement).toBe(options.at(-1));
 
-  const overlay = options.find((option) => option.textContent === 'Overlay')!;
-  overlay.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, isPrimary: true, pointerType: 'pen' }));
-  flush();
-  expect(overlay.hasAttribute('data-pressed')).toBe(true);
-  overlay.click();
+  options.find((option) => option.textContent === 'Overlay')!.click();
   flush();
   expect(change).toHaveBeenCalledWith('overlay');
   expect(host.querySelector('[role="listbox"]')).toBeNull();
@@ -74,17 +68,17 @@ it('lists the modes as Settings rows, the current one selected, and chooses one 
   expect(change).toHaveBeenCalledOnce();
 });
 
-it('lists every mode on demand, and the current one even when it is not common', () => {
+it('asks for pictures of the drawing once per opened list', () => {
   const host = document.createElement('div');
   document.body.append(host);
-  dispose = render(() => <BlendModePicker mode="linear-burn" linear={false} onChange={() => undefined} />, host);
+  const pictures = vi.fn(() => () => undefined);
+  dispose = render(
+    () => <BlendModePicker mode="normal" linear={false} pictures={pictures} onChange={() => undefined} />,
+    host
+  );
   flush();
+  expect(pictures).not.toHaveBeenCalled();
   host.querySelector<HTMLButtonElement>('[aria-label="Layer blend mode"]')!.click();
   flush();
-  const names = () => [...host.querySelectorAll('[role="option"]')].map((option) => option.textContent);
-  expect(names()).toContain('Linear Burn');
-  expect(names()).not.toContain('Hue');
-  [...host.querySelectorAll('button')].find((button) => button.textContent?.startsWith('All'))!.click();
-  flush();
-  expect(names()).toHaveLength(27);
+  expect(pictures).toHaveBeenCalledOnce();
 });

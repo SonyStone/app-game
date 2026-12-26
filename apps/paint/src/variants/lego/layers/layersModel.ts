@@ -222,15 +222,13 @@ export type BlendModeInfo = {
   label: string;
   short: string;
   group: string;
-  /** Offered first; a model that marks some modes so has the rest behind a button. */
-  common?: true;
   /** Offered to folders only, as Pass Through is. */
   groupOnly?: true;
 };
 
 /** The blend modes of the drawing's engine: Pass Through for folders, and those raster layers take too. */
 export const layerBlendModes: readonly BlendModeInfo[] = [
-  { id: 'pass-through', label: 'Pass Through', short: 'PT', group: 'Normal', common: true, groupOnly: true },
+  { id: 'pass-through', label: 'Pass Through', short: 'PT', group: 'Normal', groupOnly: true },
   ...blendModeCatalog
 ];
 

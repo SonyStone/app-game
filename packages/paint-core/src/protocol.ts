@@ -9,11 +9,12 @@ import type { Camera, Point, ViewSize } from './camera';
 import type { ColorSample, PickedColor } from './colorSample';
 import type { BrushEngine } from './composition/contracts';
 import type { RenderGraphSnapshot } from './gpu/renderGraph';
-import type { HistorySource, LayerAction, createDocument } from './document';
+import type { GroupBlendMode, HistorySource, LayerAction, createDocument } from './document';
 import type { PassTiming } from './gpu/gpuTiming';
 import type { DocumentRect } from './layersInView';
 import type { DebugProbe, DebugProbePhase, DebugProbeReply } from './debugProtocol';
 import type { LayerThumbnailsUpdate } from './layerThumbnails';
+import type { BlendPictures } from './runtime/blendPictures';
 import type { LiveListing, LiveState, LiveTileBytes } from './liveDrawing';
 import type { SelectionPreview, SelectionSummary } from './selectionMask';
 
@@ -85,6 +86,20 @@ export type PaintCommand =
   | { type: 'pick-color'; requestId: string; point: Point; sample?: ColorSample }
   /** Asks which layers are painted at `point` in CSS pixels of the primary canvas, or within a pen's reach of it. */
   | { type: 'layers-at'; requestId: string; point: Point }
+  /**
+   * Draws the view as it would be with `layer`, a layer or a folder, in each of `modes`: pictures of `size` pixels of
+   * the part of the view where the mode makes a difference, or of what `camera` shows. Changes nothing. Ask for a few
+   * modes at a time, passing on the camera of the first reply, so that a stroke does not wait for all of them; see
+   * `drawBlendPictures`.
+   */
+  | {
+      type: 'blend-pictures';
+      requestId: string;
+      layer: string;
+      modes: GroupBlendMode[];
+      size: ViewSize;
+      camera?: Camera;
+    }
   | { type: 'live-tail'; enabled: boolean }
   | { type: 'adaptive-quality'; enabled: boolean }
   /** Whether every layer blends in linear light ("Smooth color") or in encoded sRGB; saved with the document. */
@@ -372,6 +387,8 @@ export type PaintEvent =
   | { type: 'picked-color'; requestId: string; result: Result<PickedColor, string> }
   /** Ids of the raster layers painted at a `layers-at` point, topmost first; see `layersAt`. */
   | { type: 'layers-found'; requestId: string; result: Result<string[], string> }
+  /** The pictures a `blend-pictures` command asked for, in the order of its modes. */
+  | { type: 'blend-pictures'; requestId: string; result: Result<BlendPictures, string> }
   | { type: 'live-listed'; requestId: string; result: Result<LiveListing, string> }
   | { type: 'live-tiles'; requestId: string; result: Result<LiveTileBytes[], string> }
   | ObserverEvent

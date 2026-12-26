@@ -1,0 +1,78 @@
+/*
+ * Tiles of a picture over a name. A host sets `--blend-grid-ink` for the names, `--blend-grid-text` for their size,
+ * `--blend-grid-ground` behind a tile, `--blend-grid-hover` and `--blend-grid-pressed` over it,
+ * `--blend-grid-selected` and `--blend-grid-selected-ink` for the current mode, `--blend-grid-ring` around its
+ * picture, `--blend-grid-radius` and `--blend-grid-gap`.
+ */
+.grid {
+  display: grid;
+  grid-template-columns: repeat(var(--blend-grid-columns), minmax(0, 1fr));
+  align-content: start;
+  gap: var(--blend-grid-gap, 4px);
+}
+
+.grid .mode {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  align-items: center;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--blend-grid-radius, 6px);
+  background: var(--blend-grid-ground, transparent);
+  color: var(--blend-grid-ink, inherit);
+  font: inherit;
+  font-size: var(--blend-grid-text, 11px);
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+  touch-action: manipulation;
+
+  canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 3 / 2;
+    object-fit: cover;
+  }
+
+  span {
+    padding: 4px 0 5px;
+    overflow: hidden;
+    line-height: 13px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  @media (hover: hover) {
+    &:hover {
+      background: var(--blend-grid-hover, rgb(0 0 0 / 0.05));
+    }
+  }
+
+  &:active {
+    background: var(--blend-grid-pressed, rgb(0 0 0 / 0.1));
+  }
+
+  &[aria-selected='true'] {
+    background: var(--blend-grid-selected, #e3eef5);
+    color: var(--blend-grid-selected-ink, inherit);
+
+    &::after {
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      box-shadow: var(--blend-grid-ring, inset 0 0 0 2px #3d7eff);
+      pointer-events: none;
+      content: '';
+    }
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--blend-grid-focus, #3d7eff);
+    outline-offset: -4px;
+  }
+}

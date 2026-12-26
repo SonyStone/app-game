@@ -55,8 +55,15 @@ export type LayersStripExtension = {
     selected: Accessor<string>;
     choose: (id: string) => void;
   }) => JSX.Element;
-  /** What a mode does, drawn before its name in the Blending list in place of its short name after it. */
+  /** What the layer's mode does, drawn on the row that opens the Blending page. */
   blendPicture?: (mode: BlendModeInfo) => JSX.Element;
+  /** The Blending page's modes, all with a picture, in place of its list of names; `view` as in `blendListHead`. */
+  blendModes?: (view: {
+    layer: Accessor<LayerNode>;
+    modes: Accessor<readonly BlendModeInfo[]>;
+    selected: Accessor<string>;
+    choose: (id: string) => void;
+  }) => JSX.Element;
   /** A control at the end of a mode's row in the Blending list, such as a favourite star. */
   blendRowEnd?: (mode: BlendModeInfo) => JSX.Element;
 };

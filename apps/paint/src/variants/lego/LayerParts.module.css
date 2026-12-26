@@ -311,7 +311,7 @@
   }
 }
 
-/* The modes' list: a panel with its header over rows led by pictures, as `.pictureRows`. */
+/* The modes' list: a panel with its header over a grid of pictures. */
 [popover].blendList {
   --panel-pad: 8px;
   --layers-surface: var(--panel-ground);
@@ -319,20 +319,17 @@
   --layers-muted: var(--panel-ink);
   --layers-line: transparent;
   --layers-menu-shadow: var(--lego-shadow);
-  --layers-menu-width: 280px;
-  --settings-list-quiet: var(--panel-quiet);
-  --settings-list-selected: var(--panel-chosen);
-  --settings-list-selected-ink: var(--panel-chosen-ink);
-  --settings-list-hover: var(--panel-hover);
-  --settings-list-pressed: var(--lego-pressed);
-  --settings-list-focus: var(--panel-accent);
-  --settings-list-row: var(--panel-picture);
-  --settings-list-picture: calc(1.5 * var(--panel-picture));
-  --settings-list-radius: 0px;
-  --settings-list-gap: 1px;
-  --settings-list-icon-gap: 12px;
-  --settings-list-text: var(--panel-text);
-  --settings-list-weight: 600;
+  --layers-menu-width: 352px;
+  --blend-grid-ink: var(--panel-ink);
+  --blend-grid-ground: var(--panel-tile);
+  --blend-grid-hover: var(--panel-hover);
+  --blend-grid-pressed: var(--lego-pressed);
+  --blend-grid-selected: var(--panel-chosen);
+  --blend-grid-selected-ink: var(--panel-chosen-ink);
+  --blend-grid-ring: var(--lego-picture-ring);
+  --blend-grid-focus: var(--panel-accent);
+  --blend-grid-radius: var(--panel-radius);
+  --blend-grid-text: var(--panel-small);
 
   padding: 0;
   border-radius: var(--lego-r-plate);
@@ -347,13 +344,8 @@
     background: var(--panel-ground);
   }
 
-  > button {
-    min-height: var(--panel-control);
-    border-radius: 0;
-
-    &:hover {
-      background: var(--panel-hover);
-    }
+  > [role='listbox'] {
+    margin: 0 var(--panel-pad) var(--panel-pad);
   }
 }
 
