@@ -6,7 +6,7 @@ import { enterEdit, openParts, selectPart, storeBoard, waitForBoard } from './le
  * Independently verifies the dev-only LEGO UI introspection surface (`window.__paintLegoDebug`) in real Chrome:
  * - Enumerates mounted `[data-part]` DOM elements independently from the API and verifies 1 px rect parity.
  * - Compares `hitTest()` against `document.elementFromPoint()` across parts, floating-over-regular overlaps,
- *   and stacked modals (`brushStudio` under `catalog`) including unnamed `closeOverlay()`.
+ *   and stacked modals (`abrViewer` under `catalog`) including unnamed `closeOverlay()`.
  * - Runs equivalent real Playwright pointer gestures and `act()` calls for move, resize, and spawn against the
  *   same seeded fixture and asserts identical resulting board state.
  * - Verifies regressions for Findings 1–6 (busy drag rejection, edit/selection/drop guards, fabricated UI refusal,
@@ -76,10 +76,10 @@ export async function verifyLegoDebug(browser, url) {
       }
     }
 
-    // 2. Modal stacking order (Finding 5): open Brush Studio, then Catalog on top -> Chrome and hitTest agree.
+    // 2. Modal stacking order (Finding 5): open the ABR viewer, then Catalog on top -> Chrome and hitTest agree.
     const modalCheck = await page.evaluate(async () => {
       const api = window.__paintLegoDebug;
-      const studio = await api.act({ type: 'openOverlay', overlay: 'brushStudio' });
+      const studio = await api.act({ type: 'openOverlay', overlay: 'abrViewer' });
       const catalog = await api.act({ type: 'openOverlay', overlay: 'catalog', target: 'parts' });
       const center = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
       const topDomBefore = document.elementFromPoint(center.x, center.y)?.closest('dialog')?.getAttribute('aria-label');
@@ -105,18 +105,18 @@ export async function verifyLegoDebug(browser, url) {
       };
     });
 
-    assert.equal(modalCheck.studioOk, true, 'openOverlay(brushStudio) succeeds');
-    assert.equal(modalCheck.studioSettled, 'ready', 'openOverlay(brushStudio) awaits DOM readiness');
+    assert.equal(modalCheck.studioOk, true, 'openOverlay(abrViewer) succeeds');
+    assert.equal(modalCheck.studioSettled, 'ready', 'openOverlay(abrViewer) awaits DOM readiness');
     assert.equal(modalCheck.catalogOk, true, 'openOverlay(catalog) succeeds');
     assert.equal(modalCheck.catalogSettled, 'ready', 'openOverlay(catalog) awaits DOM readiness');
     assert.equal(modalCheck.topDomBefore, 'Add parts', 'Chrome puts later-opened catalog dialog on top');
     assert.equal(modalCheck.topApiBefore.target, 'overlay', 'hitTest hits overlay on stacked modals');
-    assert.equal(modalCheck.topApiBefore.overlay.name, 'catalog', 'hitTest reports catalog over brushStudio');
+    assert.equal(modalCheck.topApiBefore.overlay.name, 'catalog', 'hitTest reports catalog over abrViewer');
     assert.equal(modalCheck.closeTopOk, true, 'unnamed closeOverlay closes topmost modal');
-    assert.equal(modalCheck.topDomAfter, 'Brush studio', 'Chrome reveals brushStudio after closing catalog');
-    assert.equal(modalCheck.topApiAfter.target, 'overlay', 'hitTest hits remaining brushStudio modal');
-    assert.equal(modalCheck.topApiAfter.overlay.name, 'brushStudio', 'hitTest reports brushStudio underneath');
-    assert.equal(modalCheck.closeSecondOk, true, 'second unnamed closeOverlay closes brushStudio');
+    assert.equal(modalCheck.topDomAfter, 'ABR brush editor', 'Chrome reveals abrViewer after closing catalog');
+    assert.equal(modalCheck.topApiAfter.target, 'overlay', 'hitTest hits remaining abrViewer modal');
+    assert.equal(modalCheck.topApiAfter.overlay.name, 'abrViewer', 'hitTest reports abrViewer underneath');
+    assert.equal(modalCheck.closeSecondOk, true, 'second unnamed closeOverlay closes abrViewer');
     assert.deepEqual(modalCheck.remainingModals, [], 'no modals remain open');
 
     // 3. Floating panel (z-index 2) over regular panel + Findings 1–4 & 6 regressions in real Chrome.

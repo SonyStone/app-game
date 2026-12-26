@@ -4,6 +4,7 @@
  * `--panel-line`, and `--panel-control` and `--panel-small-control` for the height of what is pressed.
  */
 .shelf {
+  container: brush-shelf / inline-size;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -69,31 +70,6 @@
     &[data-danger] {
       background: var(--panel-danger);
       color: #fff;
-    }
-  }
-}
-
-.chips {
-  display: flex;
-  flex: none;
-  gap: 4px;
-  margin-bottom: 8px;
-  padding: 0 8px;
-  overflow-x: auto;
-  scrollbar-width: none;
-
-  button {
-    flex: none;
-    min-height: 32px;
-    padding: 0 12px;
-    border-radius: var(--panel-radius);
-    background: var(--panel-tile);
-    font-weight: 600;
-    white-space: nowrap;
-
-    &[aria-selected='true'] {
-      background: var(--panel-accent);
-      color: var(--panel-accent-on);
     }
   }
 }
@@ -189,12 +165,9 @@
 
 .brushes {
   display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(136px, 100%), 1fr));
   gap: 4px;
   padding-bottom: 4px;
-
-  [data-look='tiles'] & {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 
 /* The name over its stroke, never on it. */
@@ -206,6 +179,8 @@
   border-radius: var(--panel-radius);
   content-visibility: auto;
   contain-intrinsic-block-size: 66px;
+  /* Clear of the section's name, which stays at the top. */
+  scroll-margin: 36px 0 4px;
 
   .shelf & {
     background: var(--panel-sample);
@@ -222,25 +197,37 @@
 }
 
 .name {
-  display: block;
-  padding: 0 10px;
-  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 18px;
+  padding: 0 8px 0 10px;
   font-size: 11px;
   font-weight: 600;
-  line-height: 18px;
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+
+  > span:first-child {
+    overflow: hidden;
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }
 
 .modified {
-  display: inline-block;
+  flex: none;
   width: 6px;
   height: 6px;
-  margin-left: 6px;
   border-radius: 50%;
   corner-shape: round;
   background: var(--panel-accent);
+}
+
+/* What the brush does, where that is not painting; a column of them shows a set's smudges and erasers at a glance. */
+.kind {
+  display: grid;
+  flex: none;
+  margin-left: auto;
+  opacity: 0.8;
 }
 
 .empty {
@@ -300,6 +287,12 @@
     justify-content: center;
     gap: 8px;
     font-weight: 600;
+  }
+
+  @container brush-shelf (width < 320px) {
+    .settings span {
+      display: none;
+    }
   }
 }
 

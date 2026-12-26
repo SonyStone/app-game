@@ -1,5 +1,5 @@
 import { initAbr } from '@app-game/abr-parser';
-import { createEffect, onCleanup, onSettled } from 'solid-js';
+import { createEffect, onCleanup, onSettled, untrack } from 'solid-js';
 import type { Workspace } from './workspace';
 import { packBrushData, unpackBrushData } from './workspace-binary';
 
@@ -14,7 +14,7 @@ export function persistWorkspace(workspace: Workspace, report: (message: string)
   let pending: ReturnType<Workspace['snapshot']> | undefined;
   let writing = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const initial = workspace.root();
+  const initial = untrack(workspace.root);
 
   async function flush() {
     if (!db || writing || !pending) return;

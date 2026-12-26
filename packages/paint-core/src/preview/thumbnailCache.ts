@@ -22,8 +22,66 @@ export async function thumbnailKey(configuration: PreviewConfiguration) {
     return value;
   });
   const digests = await Promise.all(buffers.map(hashBytes));
-  return hashBytes(new TextEncoder().encode(JSON.stringify(['paint-engine-v2', json, digests])));
+  return hashBytes(new TextEncoder().encode(JSON.stringify(['paint-engine-v3', json, digests])));
 }
+
+/**
+ * The key of a sample whose settings name their images by content, as Paint's presets do, so that it is known at once,
+ * before any image is read: a hash of `signature`, the configuration as JSON.
+ */
+export function sampleKey(signature: string) {
+  return `paint-v3-${hash(signature, 0)}${hash(signature, 0x9e3779b9)}`;
+}
+
+/** 53 bits of `text` (cyrb53) from `seed`; two seeds make a key no library's samples share by chance. */
+function hash(text: string, seed: number) {
+  let high = 0xdeadbeef ^ seed;
+  let low = 0x41c6ce57 ^ seed;
+  for (let index = 0; index < text.length; index++) {
+    const code = text.charCodeAt(index);
+    high = Math.imul(high ^ code, 2654435761);
+    low = Math.imul(low ^ code, 1597334677);
+  }
+
+  high = Math.imul(high ^ (high >>> 16), 2246822507) ^ Math.imul(low ^ (low >>> 13), 3266489909);
+  low = Math.imul(low ^ (low >>> 16), 2246822507) ^ Math.imul(high ^ (high >>> 13), 3266489909);
+  return (4294967296 * (2097151 & low) + (high >>> 0)).toString(16).padStart(14, '0');
+}
+
+/**
+ * Drawn samples kept ready to show in the frame that asks, the oldest dropped past `readyBytes`. The images are the
+ * cache's own: draw them, never transfer or close them.
+ */
+export const readySamples = {
+  get(key: string) {
+    const bitmap = ready.get(key);
+    if (bitmap) {
+      ready.delete(key);
+      ready.set(key, bitmap);
+    }
+
+    return bitmap;
+  },
+  put(key: string, bitmap: ImageBitmap) {
+    ready.get(key)?.close();
+    ready.delete(key);
+    ready.set(key, bitmap);
+    let bytes = [...ready.values()].reduce((sum, { width, height }) => sum + width * height * 4, 0);
+    for (const [oldest, old] of ready) {
+      if (bytes <= readyBytes || oldest === key) {
+        break;
+      }
+
+      ready.delete(oldest);
+      bytes -= old.width * old.height * 4;
+      old.close();
+    }
+  }
+};
+
+const ready = new Map<string, ImageBitmap>();
+/** About three hundred samples of a brush library on a tablet. */
+const readyBytes = 32 * 1024 * 1024;
 
 /** Cached PNGs own no GPU resources. Storage failure only disables persistence, never drawing. */
 export async function readThumbnail(key: string): Promise<Blob | undefined> {
@@ -112,8 +170,19 @@ function hashBytes(bytes?: Uint8Array): Promise<string> {
   return result;
 }
 function openCache() {
-  return typeof caches === 'undefined' ? undefined : caches.open('paint-engine-thumbnails-v1');
+  if (typeof caches === 'undefined') {
+    return undefined;
+  }
+
+  if (!retired) {
+    retired = true;
+    void caches.delete?.('paint-engine-thumbnails-v1').catch(warn);
+  }
+
+  return caches.open('paint-engine-thumbnails-v2');
 }
+/** Whether the store of samples drawn before 2026-12-26, with a light line along two edges, was asked to go. */
+let retired = false;
 function cacheUrl(key: string) {
   return new URL(`/__abr_thumbnail__/${key}`, location.origin).href;
 }

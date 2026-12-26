@@ -340,63 +340,6 @@ it('drops legacy workbench panels and their owned folders when loading a stored 
   expect(board.board().panels.map((panel) => panel.id)).toEqual(['tools']);
 });
 
-it('shows the brush sets as a sidebar in LEGO and as pills in Procreate, the chosen set listing its brushes', () => {
-  const { services } = owned(createTestServices);
-  const [brush, other] = builtInPresets;
-  services.tools.preset = createSignal(other!.id)[0];
-  services.presets.all = () => [brush!, other!];
-  services.presets.listed = services.presets.all;
-  services.presets.recent = () => [brush!.id];
-  mount(() => (
-    <LegoServicesContext value={services}>
-      <PartFrame kind="action:brushes" popup />
-    </LegoServicesContext>
-  ));
-  const sets = () => document.querySelector<HTMLElement>('nav[aria-label="Brush sets"]')!;
-  const brushes = () =>
-    [...document.querySelectorAll<HTMLButtonElement>('[role="listbox"] [role="option"]')].map((option) => [
-      option.textContent,
-      option.getAttribute('aria-selected')
-    ]);
-
-  expect(sets().parentElement!.className).toMatch(/sidebar/);
-  expect(sets().parentElement!.dataset.view).toBe('list');
-  // The library opens on the set of the brush in use, with that brush marked.
-  expect(sets().querySelector('[aria-current="page"]')!.getAttribute('data-item')).toBe('basic');
-  expect(brushes()).toEqual([
-    [brush!.name, 'false'],
-    [other!.name, 'true']
-  ]);
-
-  sets().querySelector<HTMLButtonElement>('[data-item="recent"]')!.click();
-  flush();
-  expect(sets().querySelector('[aria-current="page"]')!.getAttribute('data-item')).toBe('recent');
-  expect(brushes()).toEqual([[brush!.name, 'false']]);
-
-  // Where the library is narrow, the set opens its brushes as a screen of their own, under a way back to the sets.
-  const pane = sets().parentElement!.children[1] as HTMLElement;
-  expect(sets().parentElement!.dataset.view).toBe('detail');
-  const back = [...pane.querySelectorAll('button')].find((button) => button.textContent === 'Sets')!;
-  expect(back.parentElement!.textContent).toBe('SetsRecent');
-  back.click();
-  flush();
-  expect(sets().parentElement!.dataset.view).toBe('list');
-
-  document.body.replaceChildren();
-  mount(() => (
-    <BrushLibraryView
-      title="Brush Library"
-      presets={[brush!]}
-      recent={[]}
-      preset={brush!.id}
-      disabled={false}
-      onChoose={vi.fn()}
-    />
-  ));
-  expect(sets().parentElement!.className).not.toMatch(/sidebar/);
-  expect(sets().querySelector('[aria-current="page"]')!.getAttribute('data-item')).toBe('basic');
-});
-
 it("lays the File menu's commands out as Settings rows the arrow keys move through", () => {
   const { services } = owned(createTestServices);
   mount(() => (
@@ -421,73 +364,6 @@ it("lays the File menu's commands out as Settings rows the arrow keys move throu
   expect(document.activeElement).toBe(items[6]);
   items[6]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
   expect(document.activeElement).toBe(items[5]);
-});
-
-it("wires LEGO's library to the services' own brushes and lists brushes being deleted", () => {
-  const one: BrushPreset = { id: 'one', name: 'Soft round 2', settings: defaultBrush(), resourceIds: [] };
-  const two: BrushPreset = { id: 'two', name: 'Soft round 3', settings: defaultBrush(), resourceIds: [] };
-  const { services } = owned(createTestServices);
-  const [deleting, setDeleting] = createSignal<ReadonlyMap<string, number>>(new Map());
-  services.tools.preset = createSignal(two.id)[0];
-  services.presets.listed = () => [one, two];
-  services.presets.all = () => [two];
-  services.presets.own.deleting = deleting;
-  mount(() => (
-    <LegoServicesContext value={services}>
-      <PartFrame kind="action:brushes" popup />
-    </LegoServicesContext>
-  ));
-  setDeleting(new Map([[one.id, Date.now() + 5000]]));
-  flush();
-  expect(document.querySelector('[aria-label="Soft round 2 deleted"]')).not.toBeNull();
-
-  pressButton('Delete brush');
-  expect(services.presets.own.remove).toHaveBeenCalledWith(two.id, undefined);
-  pressButton('Undo delete');
-  expect(services.presets.own.undo).toHaveBeenCalledWith(one.id);
-  pressButton('Rename brush');
-  const field = document.querySelector<HTMLInputElement>('input[aria-label="Brush name"]')!;
-  field.value = 'Wet ink';
-  field.dispatchEvent(new InputEvent('input', { bubbles: true }));
-  flush();
-  field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-  flush();
-  expect(services.presets.own.rename).toHaveBeenCalledWith(two.id, 'Wet ink');
-});
-
-it('pins the active brush directly to the board from the Brushes popup and notifies when already placed', () => {
-  const [soft, hard] = builtInPresets;
-  const [placed, setPlaced] = createSignal<ReadonlySet<string>>(new Set([`preset:${soft!.id}`]));
-  const [active, setActive] = createSignal(hard!.id);
-  const onDone = vi.fn();
-  const onPopup = vi.fn();
-  const placePart = vi.fn((kind: string) => setPlaced((prev) => new Set([...prev, kind])));
-  const { services } = owned(createTestServices);
-  services.tools.preset = active;
-  services.presets.all = () => [soft!, hard!];
-  services.presets.listed = services.presets.all;
-  services.workspace.onBoard = (kind) => placed().has(kind);
-  services.workspace.placePart = placePart;
-
-  mount(() => (
-    <LegoServicesContext value={services}>
-      <PartFrame kind="action:brushes" popup onDone={onDone} onPopup={onPopup} />
-    </LegoServicesContext>
-  ));
-
-  pressButton('Pin to board');
-  expect(placePart).toHaveBeenCalledWith(`preset:${hard!.id}`);
-  expect(onDone).toHaveBeenCalledTimes(1);
-
-  // Clicking again on an already-placed brush notifies without adding a duplicate.
-  setActive(soft!.id);
-  flush();
-  pressButton('Pinned to board');
-  expect(placePart).toHaveBeenCalledTimes(1);
-  expect(onPopup).toHaveBeenCalledWith(expect.any(Element), {
-    kind: 'note',
-    text: `${soft!.name} is already on the board.`
-  });
 });
 
 /** Clicks the button labelled `label`. */

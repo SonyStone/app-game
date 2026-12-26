@@ -1,4 +1,4 @@
-/* The brush panel (BrushPanel): one plate, a header, a scrolling body and a footer, whichever page and look it shows. */
+/* The brush panel (BrushPanel): one plate, a header, a scrolling body and a footer, whichever page it shows. */
 .panel {
   composes: brushStudio from './LegoStudio.module.css';
 
@@ -23,22 +23,14 @@
   position: absolute;
   /* Over the board, under its popups, as a value's keypad opened from a row. */
   z-index: 940;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  border-radius: var(--lego-r-plate);
-  background: var(--panel-ground);
   color: var(--panel-ink);
-  box-shadow: var(--lego-shadow);
   font-size: 13px;
+  transition: opacity 160ms ease-out;
 
-  &[data-look='side'] {
-    width: min(320px, calc(100% - 16px));
-  }
-
-  &[data-look='card'] {
-    width: min(380px, calc(100% - 16px));
-    height: 540px;
+  /* Out of the way while a setting is carried from it onto the board. */
+  &[data-away] {
+    opacity: 0;
+    pointer-events: none;
   }
 
   button {
@@ -50,6 +42,100 @@
   }
 }
 
+.plate {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+  border-radius: var(--lego-r-plate);
+  background: var(--panel-ground);
+  box-shadow: var(--lego-shadow);
+}
+
+/* What the panel is drawn to size by: a band across each edge and a square at each corner, mostly outside the plate. */
+.edge {
+  --reach: 14px;
+
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+
+  &[data-edge='top'],
+  &[data-edge='bottom'] {
+    cursor: ns-resize;
+  }
+
+  &[data-edge='left'],
+  &[data-edge='right'] {
+    cursor: ew-resize;
+  }
+
+  &[data-edge='top left'],
+  &[data-edge='bottom right'] {
+    cursor: nwse-resize;
+  }
+
+  &[data-edge='top right'],
+  &[data-edge='bottom left'] {
+    cursor: nesw-resize;
+  }
+
+  &[data-edge*='top'] {
+    top: calc(-1 * var(--reach));
+    bottom: calc(100% - 4px);
+  }
+
+  &[data-edge*='bottom'] {
+    top: calc(100% - 4px);
+    bottom: calc(-1 * var(--reach));
+  }
+
+  &[data-edge*='left'] {
+    left: calc(-1 * var(--reach));
+    right: calc(100% - 4px);
+  }
+
+  &[data-edge*='right'] {
+    left: calc(100% - 4px);
+    right: calc(-1 * var(--reach));
+  }
+
+  &[data-edge='top left'],
+  &[data-edge='top right'],
+  &[data-edge='bottom left'],
+  &[data-edge='bottom right'] {
+    width: calc(var(--reach) + 18px);
+    height: calc(var(--reach) + 18px);
+  }
+
+  /* The header's controls reach into the upper corners. */
+  &[data-edge*='top '] {
+    width: calc(var(--reach) + 4px);
+    height: calc(var(--reach) + 4px);
+  }
+
+  &[data-edge*=' right'] {
+    left: auto;
+  }
+
+  &[data-edge*='bottom '] {
+    top: auto;
+  }
+
+  /* The corner that says so: a short arc in the plate's margin. */
+  &[data-edge='bottom right']::after {
+    position: absolute;
+    right: calc(var(--reach) + 2px);
+    bottom: calc(var(--reach) + 2px);
+    width: 14px;
+    height: 14px;
+    border: solid var(--panel-quiet);
+    border-width: 0 2.5px 2.5px 0;
+    border-bottom-right-radius: calc(var(--lego-r-plate) - 2px);
+    content: '';
+  }
+}
+
 .header {
   display: flex;
   flex: none;
@@ -58,10 +144,8 @@
   min-height: calc(var(--lego-hit-size) + 4px);
   padding: 0 6px 0 16px;
 
-  [data-look='card'] & {
-    cursor: grab;
-    touch-action: none;
-  }
+  cursor: grab;
+  touch-action: none;
 
   &:has(> button:first-child) {
     padding-left: 6px;
@@ -96,11 +180,6 @@
   }
 }
 
-.header .look {
-  color: var(--panel-quiet);
-  font-weight: 700;
-}
-
 .sample {
   position: relative;
   flex: none;
@@ -133,6 +212,46 @@
 
 .empty {
   flex: 1;
+}
+
+/* The pen's curve, or the steps that measure it, over the pad they are drawn on. */
+.curve {
+  flex: 3;
+  min-height: 0;
+  margin: 0 8px 8px;
+  overflow: auto;
+  scrollbar-width: none;
+
+  > div[data-tall] {
+    height: 100%;
+  }
+}
+
+.pad {
+  /* Its own corners are the studio column's; its buttons stand closer to them in so small a pad. */
+  --studio-column-radius: 0;
+
+  position: relative;
+  flex: 2;
+  min-height: 0;
+  margin: 0 8px 8px;
+  overflow: hidden;
+  border-radius: var(--panel-radius);
+}
+
+.measure {
+  --calibration-pad: 0;
+  --calibration-gap: 8px;
+  --calibration-seam: 1px;
+  --calibration-joined-radius: 0px;
+  --calibration-tile: var(--panel-tile);
+  --calibration-tile-ink: var(--panel-ink);
+  --calibration-chosen: var(--panel-chosen);
+  --calibration-ring: transparent;
+  --calibration-paper: var(--panel-tile);
+  --calibration-radius: var(--panel-radius);
+  --calibration-target: var(--panel-control);
+  --line: transparent;
 }
 
 .footer {

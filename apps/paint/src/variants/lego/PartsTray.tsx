@@ -19,7 +19,7 @@ import { useGrid } from './grid';
 import { type createKits, type Kit } from './kits';
 import { LegoServicesContext, type LegoServices } from './LegoServices';
 import styles from './LegoStudio.module.css';
-import { accentOptions, brushPanelOptions, cornerOptions, luminancePresets } from './options';
+import { accentOptions, cornerOptions, luminancePresets } from './options';
 import { PartFrame } from './PartFrame';
 import { boxSections, kindLabel, lookOf, partDefaultSpan } from './parts';
 import { gridSizeKind, uiBrightnessKind } from './parts/options';
@@ -579,29 +579,6 @@ function AppearanceSection(props: { services: LegoServices }) {
           </For>
         </div>
       </div>
-
-      <Show when={props.services.workspace.brushPanel}>
-        {(panel) => (
-          <div class={dialogStyles.controlGroup}>
-            <h3 class={dialogStyles.groupHeading}>Brushes open in</h3>
-            <div class={dialogStyles.segmented} role="group" aria-label="Brush panel look">
-              <For each={brushPanelOptions}>
-                {(option) => (
-                  <button
-                    type="button"
-                    class={dialogStyles.segmentButton}
-                    aria-pressed={panel().look() === option.id ? 'true' : 'false'}
-                    data-active={panel().look() === option.id ? '' : undefined}
-                    onClick={() => panel().choose(option.id)}
-                  >
-                    <span>{option.label}</span>
-                  </button>
-                )}
-              </For>
-            </div>
-          </div>
-        )}
-      </Show>
 
       <div class={dialogStyles.controlGroup}>
         <h3 class={dialogStyles.groupHeading}>Corners</h3>

@@ -2,25 +2,28 @@ import type { BrushResource } from '@app-game/abr-paint/resources';
 import type { Result } from 'neverthrow';
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js';
 import { SketchIcon, type SketchIconName } from '../../shared/ui/SketchIcon';
+import { brushKind } from './brushKind';
 import { brushOwnName } from './brushOwnName';
 import type { BrushPreset } from './brushPresets';
 import styles from './BrushShelf.module.css';
-import { brushSets, setOf, type BrushSet } from './brushSets';
+import { brushCopies, brushSets, setOf, type BrushSet } from './brushSets';
 import { StrokePreview } from './StrokePreview';
 
 /**
- * The brush library for a panel that stays beside the drawing: the sets, the chosen set's brushes, and a bar for the
- * brush in use, which keeps its commands in one place whatever the list shows. Two looks, tried against each other:
+ * The brush library for a panel that stays beside the drawing: the name of a set, which opens the list of sets, that
+ * set's brushes in as many columns as the panel has room for, and a bar for the brush in use, which keeps its commands
+ * in one place whatever the list shows.
  *
- * - `rows`: the sets as a line of chips, the brushes one under another as wide strokes;
- * - `tiles`: the set's name as a menu that opens the list of sets, the brushes in two columns.
- *
- * Search looks through every set by name. A set's brushes show their own names, without the pack's. Choosing a brush
- * leaves the shelf open.
+ * It opens on the brush in use and goes to it whenever another is taken up elsewhere. Search looks through every set by
+ * name. A set's brushes show their own names, without the pack's, and an icon where the brush does something else than
+ * paint (`brushKind`). A brush imported twice shows once (`brushCopies`): the copy in use stands in for the one shown,
+ * and starring, pinning or deleting it goes for all of its copies. Choosing a brush leaves the shelf open.
  */
 export function BrushShelf(props: {
-  look: 'rows' | 'tiles';
+  /** The library's brushes as saved, those being deleted included. */
   presets: readonly BrushPreset[];
+  /** A brush as it draws now, with its unsaved changes. */
+  drawn: (preset: BrushPreset) => BrushPreset;
   recent: readonly string[];
   favorites: { ids: readonly string[]; toggle: (id: string) => void };
   /** The preset the tool paints with. */
@@ -47,13 +50,40 @@ export function BrushShelf(props: {
   };
   pin?: { isPinned: (id: string) => boolean; toggle: (id: string) => void };
 }) {
-  const listed = createMemo(() => props.presets.filter(({ id }) => !props.own.deleting.has(id)));
-  const sets = createMemo(() => brushSets(listed(), props.recent, props.favorites.ids));
-  const [chosen, setChosen] = createSignal(untrack(() => setOf(sets(), props.preset)));
-  const shown = createMemo(
-    () => sets().find((set) => set.id === chosen()) ?? sets().find((set) => set.id === setOf(sets(), props.preset))!
+  const copies = createMemo(() => brushCopies(props.presets));
+  /** The brush the list shows for `id`: itself, or the one it is a copy of. */
+  const shownFor = (id: string) => copies().get(id) ?? id;
+  /** `id` and every copy of the same brush. */
+  const twins = (id: string) => [
+    shownFor(id),
+    ...[...copies()].filter(([, shown]) => shown === shownFor(id)).map(([copy]) => copy)
+  ];
+  const listed = createMemo(() => props.presets.filter(({ id }) => !props.own.deleting.has(id) && !copies().has(id)));
+  const sets = createMemo(() =>
+    brushSets(listed(), [...new Set(props.recent.map(shownFor))], [...new Set(props.favorites.ids.map(shownFor))])
   );
-  /** The list of sets is open in place of the brushes; only in tiles. */
+  const inUse = () => shownFor(props.preset);
+  /** The set the user went to; the brush in use's own until then, and again once another brush is taken up elsewhere. */
+  const [visited, setVisited] = createSignal<string>();
+  const shown = createMemo(
+    () => sets().find((set) => set.id === visited()) ?? sets().find((set) => set.id === setOf(sets(), inUse()))!
+  );
+  let chosenHere: string | undefined;
+  createEffect(
+    () => props.preset,
+    (id) => {
+      if (id !== chosenHere) {
+        setVisited(undefined);
+      }
+
+      chosenHere = undefined;
+    }
+  );
+  const choose = (id: string) => {
+    chosenHere = id;
+    props.onChoose(id);
+  };
+  /** The list of sets is open in place of the brushes. */
   const [choosingSet, setChoosingSet] = createSignal(false);
   const [query, setQuery] = createSignal('');
   const found = createMemo(() => {
@@ -69,53 +99,75 @@ export function BrushShelf(props: {
   const open = (set: BrushSet, label: string) =>
     folded().get(`${set.id}\0${label}`) ??
     (set.sections.length === 1 ||
-      set.sections.find(({ presets }) => presets.some(({ id }) => id === props.preset))?.label === label ||
-      (label === set.sections[0]!.label && !set.presets.some(({ id }) => id === props.preset)));
+      set.sections.find(({ presets }) => presets.some(({ id }) => id === inUse()))?.label === label ||
+      (label === set.sections[0]!.label && !set.presets.some(({ id }) => id === inUse())));
   const [list, setList] = createSignal<HTMLElement>();
   const current = () => props.presets.find(({ id }) => id === props.preset);
+  /** The copy of the brush in use that lies on the board. */
+  const pinned = () => twins(props.preset).find((id) => props.pin?.isPinned(id));
 
+  /** The set the brush in use was brought into sight in. The library may still be loading when the shelf opens. */
+  let revealed: string | undefined;
   createEffect(
-    () => [list(), shown().id] as const,
-    ([element]) => {
+    () => [list(), shown(), inUse()] as const,
+    ([element, set]) => {
+      const row = element?.querySelector('[aria-selected="true"]');
       // Scrolling returns a promise in newer browsers, which is no cleanup.
-      void element?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'center' });
+      void row?.scrollIntoView?.({ block: row && revealed === set.id ? 'nearest' : 'center' });
+      revealed = row ? set.id : undefined;
     }
   );
 
-  const Brush = (own: { preset: BrushPreset; full?: boolean }) => (
-    <button
-      type="button"
-      class={styles.brush}
-      role="option"
-      aria-selected={own.preset.id === props.preset ? 'true' : 'false'}
-      aria-label={own.preset.name}
-      title={own.preset.name}
-      disabled={props.disabled || !!own.preset.unavailable}
-      onClick={() => props.onChoose(own.preset.id)}
-    >
-      <span class={styles.name}>
-        {own.full ? own.preset.name : brushOwnName(own.preset.name)}
-        <Show when={props.modified(own.preset.id)}>
-          <span class={styles.modified} title="Changed, not saved" />
-        </Show>
-      </span>
-      <StrokePreview
-        settings={own.preset.settings}
-        height={sampleHeight}
-        resources={async () => {
-          const result = await props.resources(own.preset);
-          if (result.isErr()) {
-            throw result.error;
-          }
+  const Brush = (own: { preset: BrushPreset; full?: boolean }) => {
+    const selected = () => own.preset.id === inUse();
+    /** The brush the row stands for: of several copies, the one in use. */
+    const actual = () => (selected() ? current() : undefined) ?? own.preset;
+    const drawn = createMemo(() => props.drawn(actual()));
+    const kind = createMemo(() => brushKind(own.preset.settings));
 
-          return result.value;
-        }}
-      />
-    </button>
-  );
+    return (
+      <button
+        type="button"
+        class={styles.brush}
+        role="option"
+        aria-selected={selected() ? 'true' : 'false'}
+        aria-label={own.preset.name}
+        title={kind() === 'brush' ? own.preset.name : `${own.preset.name} · ${kindNames[kind()]}`}
+        disabled={props.disabled || !!own.preset.unavailable}
+        onClick={() => choose(actual().id)}
+      >
+        <span class={styles.name}>
+          <span>{own.full ? own.preset.name : brushOwnName(own.preset.name)}</span>
+          <Show when={props.modified(actual().id)}>
+            <span class={styles.modified} title="Changed, not saved" />
+          </Show>
+          <Show when={kindIcons[kind()]}>
+            {(icon) => (
+              <span class={styles.kind} data-kind={kind()}>
+                <SketchIcon name={icon()} size={14} />
+              </span>
+            )}
+          </Show>
+        </span>
+        <StrokePreview
+          settings={drawn().settings}
+          height={sampleHeight}
+          rasterWidth={sampleWidth}
+          resources={async () => {
+            const result = await props.resources(actual());
+            if (result.isErr()) {
+              throw result.error;
+            }
+
+            return result.value;
+          }}
+        />
+      </button>
+    );
+  };
 
   return (
-    <div class={styles.shelf} data-look={props.look}>
+    <div class={styles.shelf}>
       <Show when={props.searching}>
         <SearchField value={query()} onInput={setQuery} />
       </Show>
@@ -130,43 +182,20 @@ export function BrushShelf(props: {
         />
       </Show>
       <Show when={!found()}>
-        <Show
-          when={props.look === 'rows'}
-          fallback={
-            <button
-              type="button"
-              class={styles.setMenu}
-              aria-expanded={choosingSet() ? 'true' : 'false'}
-              onClick={() => setChoosingSet(!choosingSet())}
-            >
-              <SketchIcon name={setIcons[shown().kind]} size={18} />
-              <span>{shown().name}</span>
-              <small>{shown().presets.length}</small>
-              <SketchIcon name={choosingSet() ? 'up' : 'down'} size={16} />
-            </button>
-          }
+        <button
+          type="button"
+          class={styles.setMenu}
+          aria-expanded={choosingSet() ? 'true' : 'false'}
+          onClick={() => setChoosingSet(!choosingSet())}
         >
-          <div class={styles.chips} role="tablist" aria-label="Brush sets">
-            <For each={sets()} keyed={(set) => set.id}>
-              {(set) => (
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={shown().id === set().id ? 'true' : 'false'}
-                  onClick={(event) => {
-                    setChosen(set().id);
-                    event.currentTarget.scrollIntoView?.({ block: 'nearest', inline: 'center', behavior: 'smooth' });
-                  }}
-                >
-                  {set().name}
-                </button>
-              )}
-            </For>
-          </div>
-        </Show>
+          <SketchIcon name={setIcons[shown().kind]} size={18} />
+          <span>{shown().name}</span>
+          <small>{shown().presets.length}</small>
+          <SketchIcon name={choosingSet() ? 'up' : 'down'} size={16} />
+        </button>
       </Show>
       <Show
-        when={!(choosingSet() && props.look === 'tiles' && !found())}
+        when={!choosingSet() || found()}
         fallback={
           <div class={styles.setList} role="listbox" aria-label="Brush sets">
             <For each={sets()} keyed={(set) => set.id}>
@@ -176,7 +205,7 @@ export function BrushShelf(props: {
                   role="option"
                   aria-selected={shown().id === set().id ? 'true' : 'false'}
                   onClick={() => {
-                    setChosen(set().id);
+                    setVisited(set().id);
                     setChoosingSet(false);
                   }}
                 >
@@ -242,7 +271,7 @@ export function BrushShelf(props: {
         {(id) => (
           <div class={styles.undo} role="status">
             <span>{brushOwnName(props.presets.find((preset) => preset.id === id)?.name ?? 'Brush')} deleted</span>
-            <button type="button" onClick={() => props.own.undo(id)}>
+            <button type="button" onClick={() => twins(id).forEach((twin) => props.own.undo(twin))}>
               Undo
             </button>
           </div>
@@ -251,16 +280,26 @@ export function BrushShelf(props: {
       <Show when={current()?.id} keyed>
         <CurrentBrush
           preset={current()!}
-          starred={props.favorites.ids.includes(props.preset)}
-          pinned={props.pin?.isPinned(props.preset)}
+          starred={props.favorites.ids.some((id) => shownFor(id) === inUse())}
+          pinned={!!pinned()}
           disabled={props.disabled}
-          onStar={() => props.favorites.toggle(props.preset)}
-          onPin={props.pin && (() => props.pin!.toggle(props.preset))}
+          onStar={() => {
+            const starred = props.favorites.ids.filter((id) => shownFor(id) === inUse());
+            (starred.length > 0 ? starred : [inUse()]).forEach((id) => props.favorites.toggle(id));
+          }}
+          onPin={props.pin && (() => props.pin!.toggle(pinned() ?? props.preset))}
           onRename={(name) => props.own.rename(props.preset, name)}
           onDelete={() => {
             const ids = shown().presets.map(({ id }) => id);
-            const index = ids.indexOf(props.preset);
-            props.own.remove(props.preset, ids[index + 1] ?? ids[index - 1]);
+            const index = ids.indexOf(inUse());
+            const { preset } = props;
+            for (const twin of twins(preset)) {
+              if (twin !== preset) {
+                props.own.remove(twin);
+              }
+            }
+
+            props.own.remove(preset, ids[index + 1] ?? ids[index - 1]);
           }}
           onSettings={props.onSettings}
         />
@@ -271,8 +310,20 @@ export function BrushShelf(props: {
 
 /** Finding more than this many brushes takes another word, not scrolling. */
 const foundLimit = 120;
-/** The height of a brush's sample stroke, in CSS pixels. */
+/**
+ * A brush's sample stroke, in CSS pixels. The height is as shown; the width is that of a column of a panel of the usual
+ * width, so that resizing the panel draws nothing anew.
+ */
 const sampleHeight = 44;
+const sampleWidth = 180;
+
+const kindIcons = {
+  brush: undefined, pencil: 'pencil', eraser: 'erase', smudge: 'smudge', mixer: 'mixer', sharpen: 'sharpen', blur: 'blur'
+} as const satisfies Record<ReturnType<typeof brushKind>, SketchIconName | undefined>;
+const kindNames = {
+  brush: 'Brush', pencil: 'Pencil', eraser: 'Eraser', smudge: 'Smudge', mixer: 'Mixer brush', sharpen: 'Sharpen',
+  blur: 'Blur'
+} as const satisfies Record<ReturnType<typeof brushKind>, string>;
 
 const setIcons = {
   favorites: 'star', recent: 'recent', basic: 'brush', mine: 'pencil', group: 'folder'
@@ -388,7 +439,12 @@ function CurrentBrush(props: {
             }}
           >
             <input
-              ref={(field) => queueMicrotask(() => field.select())}
+              ref={(field) =>
+                queueMicrotask(() => {
+                  field.focus();
+                  field.select();
+                })
+              }
               name="name"
               aria-label="Brush name"
               value={untrack(() => props.preset.name)}
@@ -436,7 +492,7 @@ function CurrentBrush(props: {
             <SketchIcon name="trash" size={18} />
           </button>
         </Show>
-        <button type="button" class={styles.settings} onClick={() => props.onSettings()}>
+        <button type="button" class={styles.settings} aria-label="Brush settings" title="Brush settings" onClick={() => props.onSettings()}>
           <SketchIcon name="sliders" size={18} />
           <span>Settings</span>
         </button>

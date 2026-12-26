@@ -1,6 +1,6 @@
 import type { PreviewVariant } from '@app-game/paint-core/preview/protocol';
 import { createEffect, createSignal, onSettled, Show } from 'solid-js';
-import { brushOwnName, PresetStroke } from '../../../features/brush-library';
+import { brushKind, brushOwnName, PresetStroke } from '../../../features/brush-library';
 import { path } from '../../../features/properties';
 import { SketchIcon } from '../../../shared/ui/SketchIcon';
 import { useGrid } from '../grid';
@@ -93,7 +93,11 @@ export function PresetPart(
         ));
   const height = () => length(props.span.rows) - (large() && caption() ? 22 : 0);
   const sampleWidth = () => (large() || !caption() ? length(props.span.columns) : length(1));
-  const variant = () => presetSampleVariant(sampleWidth(), height());
+  const variant = () => {
+    const fitting = presetSampleVariant(sampleWidth(), height());
+    // One touch of a brush that only moves or softens paint shows nothing.
+    return fitting === 'dab' && props.preset && movesPaint.has(brushKind(props.preset.settings)) ? 'short' : fitting;
+  };
 
   // The preview engine accepts hex colors only; read the CSS palette after mount and whenever theme options change.
   const readPalette = () => {
@@ -234,6 +238,8 @@ function hexRelativeLuminance(hex: string) {
   });
   return 0.2126 * channels[0]! + 0.7152 * channels[1]! + 0.0722 * channels[2]!;
 }
+
+const movesPaint: ReadonlySet<ReturnType<typeof brushKind>> = new Set(['smudge', 'mixer', 'sharpen', 'blur']);
 
 /** The height in CSS pixels from which a preset stacks its sample over its name. */
 const largePreset = 60;

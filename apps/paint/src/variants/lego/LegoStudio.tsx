@@ -6,7 +6,6 @@ import { createElementSize } from '@solid-primitives/resize-observer';
 import type { JSX } from '@solidjs/web';
 import { createEffect, createMemo, createSignal, Match, onCleanup, Show, Switch, untrack, useContext } from 'solid-js';
 import { AbrViewerDialog } from '../../features/abr';
-import { BrushStudioDialog } from '../../features/brush';
 import { isViewMeasured } from '../../features/camera';
 import type { BrushPreset } from '../../features/brush-library';
 import { createSideButtonMenu } from '../../features/canvas';
@@ -30,7 +29,6 @@ import { SketchIcon } from '../../shared/ui/SketchIcon';
 import { besideRect, clamp, findPart, type Board, type Rect, type Span } from './board';
 import { BoardView, type BoardControls } from './BoardView';
 import { BrushPanel } from './BrushPanel';
-import { BrushStepper, brushStepperWidth } from './BrushStepper';
 import type { InitialGrid } from './createBoard';
 import { installLegoDebugSurface } from './debug/legoDebug';
 import {
@@ -45,7 +43,7 @@ import { legoKeymap } from './legoKeymap';
 import { createFaceBoard, FaceBoardContext } from './GpuFace';
 import { cellGap, createGrid, GridContext, plateRadius, referenceCell } from './grid';
 import { createKits } from './kits';
-import { clearColumn, safeArea } from './layout';
+import { safeArea } from './layout';
 import { coversDrawing, initialLegoUi, openLegoModal, reduceLegoUi, type LegoModalName, type LegoUi, type LegoUiEvent } from './legoUiState';
 import { createLegoServices, LegoServicesContext } from './LegoServices';
 import styles from './LegoStudio.module.css';
@@ -66,7 +64,7 @@ import { StudioSettingRow } from './StudioSettingRow';
 import { resolveLegoTheme } from './theme';
 import { createWorkspaces, type WorkspaceControls } from './workspaces';
 import { createTransactionalStore } from '../../shared/createTransactionalStore';
-import { pinHintSeen, settingsStore, zenHintSeen } from '../../shared/settings/settingsStore';
+import { settingsStore, zenHintSeen } from '../../shared/settings/settingsStore';
 
 /**
  * The Paint interface, a UI built like printed LEGO tiles: panels lie freely on the drawing at 1:1 scale, each a plate
@@ -89,12 +87,11 @@ import { pinHintSeen, settingsStore, zenHintSeen } from '../../shared/settings/s
  * button or Q. Zen mode (Tab) hides the board and leaves the drawing with the pen menu and one small button that calls
  * it; a Back brings the board back.
  *
- * The "Brush settings" part opens the brush studio over everything, in the board's plates and tiles: each number
- * setting there is its value part itself, and the Pen page the pen pressure curve's part (`StudioSettingRow`); a
- * row's grip lifts a new part of it onto the board, in edit mode or not; the studio gets out of the way while the part
- * is carried and comes back once it lands. Pen pressure lives on the studio's Pen page: the "Pressure calibration"
- * part opens the studio there, and the curve's Measure, on the board or on that page, runs the calibration steps
- * there, drawn on the studio's pad.
+ * The "Brushes" and "Brush settings" parts open the brush panel beside them (`BrushPanel`): each number setting there is
+ * its value part itself, and the Pen page the pen pressure curve's part (`StudioSettingRow`); a row's grip lifts a new
+ * part of it onto the board, in edit mode or not; the panel gets out of the way while the part is carried and comes back
+ * once it lands. The "Pressure calibration" part opens the panel's Pen page, and the curve's Measure, on the board or on
+ * that page, runs the calibration steps there, drawn on that page's pad.
  *
  * The "Menu" part and the File menu's Interface open the Menu over everything (`PartsTray`), on the editor's own settings,
  * among them the grid size, which every plate and part follows at once.
@@ -125,8 +122,6 @@ export function LegoStudio(
   const editing = createMemo(() => ui().layout === 'editing');
   /** Which section the unified Options & Parts dialog is open on, or `undefined` while closed. */
   const catalog = createMemo(() => openLegoModal(ui(), 'catalog')?.target);
-  /** The brush studio while it covers the screen, with its Pen page start and calibration. */
-  const studio = createMemo(() => openLegoModal(ui(), 'brushStudio'));
   const abrOpen = createMemo(() => openLegoModal(ui(), 'abrViewer') !== undefined);
   const abrMounted = createMemo(() => ui().abrMounted);
   /** The swatch whose panel is open; see `BoardView`. */
@@ -154,8 +149,8 @@ export function LegoStudio(
     debugBridge: debugHost,
     panel: () => {
       const open = popup()?.popup;
-
-      return open?.kind === 'part' ? open.partKind : open?.kind;
+      const page = ui().brushPanel?.page;
+      return open?.kind === 'part' ? open.partKind : open?.kind ?? (page && brushPanelKinds[page]);
     }
   });
   const faceBoard = createFaceBoard(session);
@@ -212,15 +207,6 @@ export function LegoStudio(
       send({ type: 'showPopup', popup: { popup: { kind: 'note', text: zenHint }, rect: new DOMRect() } });
     }
   }
-
-  /** Whether the user has put a setting on the board from the studio once, which retires the studio's pin hint. */
-  const [pinHinted, setPinHinted] = createSignal(readPinHinted());
-  const learnPin = () => {
-    if (!pinHinted()) {
-      setPinHinted(true);
-      keepPinHinted();
-    }
-  };
 
   /**
    * The workspaces as the lists and the Workspace part see them. A switch first closes the popup and the open swatch
@@ -280,14 +266,9 @@ export function LegoStudio(
   };
   const services = createLegoServices(
     session,
-    () => {
-      if (options.brushPanel()) {
-        send({ type: 'toggleBrushPanel', page: 'settings', anchor: controlRect('action:brush-editor') });
-      } else {
-        send({ type: 'openBrushStudio' });
-      }
-    },
-    (measure) => send({ type: 'openPen', measure }),
+    () => send({ type: 'toggleBrushPanel', page: 'settings', anchor: controlRect('action:brush-editor') }),
+    (measure) =>
+      send({ type: 'openPen', measure, anchor: controlRect('action:pressure') ?? controlRect(penPressureKind) }),
     () => send({ type: 'openAbrViewer' }),
     {
       cell: grid.cell,
@@ -309,11 +290,7 @@ export function LegoStudio(
       workspaces: workspaceControls,
       onBoard,
       placePart: (kind, span) => boardControls()?.place(kind, span ?? partDefaultSpan(kind)),
-      togglePart: (kind) => togglePart(kind, partDefaultSpan(kind)),
-      brushPanel: { look: options.brushPanel, choose: options.setBrushPanel },
-      popupKept: () => popup()?.kept === true,
-      popupAtPen: () => popup()?.at !== undefined,
-      keepPopup: () => send({ type: 'keepPopup' })
+      togglePart: (kind) => togglePart(kind, partDefaultSpan(kind))
     }
   );
   /** The layer pieces were copied from, for the selection bar, while deleting it leaves something. */
@@ -401,7 +378,7 @@ export function LegoStudio(
     !untrack(() => session.tools.colorPicker.armed() || session.tools.layerPicker.armed());
 
   // A press anywhere but in the popup or on the control that opened it closes the popup; the press goes on to draw or to
-  // press a part. On the drawing only a stroke goes on: a tap just closes (`tapCloses`). A popup kept beside the drawing stays. The opener is exempt because pressing it again asks for the same popup, so it must not close it first.
+  // press a part. On the drawing only a stroke goes on: a tap just closes (`tapCloses`). The brush panel closes its library itself. The opener is exempt because pressing it again asks for the same popup, so it must not close it first.
   createEventListener(
     window,
     'pointerdown',
@@ -409,12 +386,9 @@ export function LegoStudio(
       const element = popupElement();
       const inside = (container: Node | undefined) =>
         event.target instanceof Node && !!container?.contains(event.target);
-      pressCloses =
-        coversDrawing(uiStore.peek((s) => s.ui)) || menuPopoverOpen() ||
-        // The panel's card closes its library, as a popup.
-        (uiStore.peek((s) => s.ui.brushPanel?.page) === 'library' && untrack(options.brushPanel) === 'card');
+      pressCloses = coversDrawing(uiStore.peek((s) => s.ui)) || menuPopoverOpen();
       const open = uiStore.peek((s) => s.ui.popup);
-      if (open && !open.kept && !inside(element) && !inside(open.opener)) {
+      if (open && !inside(element) && !inside(open.opener)) {
         send({ type: 'closePopup' });
       }
     },
@@ -456,8 +430,7 @@ export function LegoStudio(
       return besideRect(open.rect, box, size, canvasArea());
     }
 
-    // Kept open, it is there to draw beside, too.
-    if (open.popup.kind === 'part' && (open.kept || partDefinition(open.popup.partKind)?.popupAside)) {
+    if (open.popup.kind === 'part' && partDefinition(open.popup.partKind)?.popupAside) {
       const { x, y } = open.at;
       const kept = { left: x - workedOn / 2, top: y - workedOn / 2, width: workedOn, height: workedOn };
       return besideRect(kept, box, size, canvasArea());
@@ -470,19 +443,6 @@ export function LegoStudio(
   };
 
   const stepperInset = () => (freeSide() === 'left' ? canvasArea().left : rightInset());
-  /** The brush library is kept open, to try brushes on the drawing. */
-  const tryingBrushes = createMemo(() => {
-    const open = popup();
-    if (editing() || !open?.kept || open.popup.kind !== 'part' || open.popup.partKind !== 'action:brushes') {
-      return false;
-    }
-
-    // A library that lies at the free hand's edge is itself at hand, and would cover the stepper.
-    const place = popupPlace();
-    const room = freeSide() === 'left' ? (place?.x ?? 0) : session.host.size().width - (place?.x ?? 0) - (popupSize.width ?? 0);
-    return room >= stepperInset() + brushStepperWidth;
-  });
-
   if (paintDebugEnabled && semanticTree) {
     installLegoDebugSurface({
       session,
@@ -511,14 +471,8 @@ export function LegoStudio(
         look="slider"
         name={setting.label}
         onBoard={onBoard(kind)}
-        onLift={(event) => {
-          learnPin();
-          boardControls()?.lift(event, kind, liftedSpan(kind));
-        }}
-        onToggle={() => {
-          learnPin();
-          togglePart(kind, liftedSpan(kind));
-        }}
+        onLift={(event) => boardControls()?.lift(event, kind, liftedSpan(kind))}
+        onToggle={() => togglePart(kind, liftedSpan(kind))}
       />
     );
   };
@@ -706,7 +660,7 @@ export function LegoStudio(
                         // else, and a looks popup's anchor is the whole part, which a press starts dragging.
                         const opener = next.kind === 'part' ? control ?? undefined : undefined;
                         const at = anchor.closest('[data-pen-menu]') ? latestUi().penMenu : undefined;
-                        if (options.brushPanel() && next.kind === 'part' && next.partKind === 'action:brushes') {
+                        if (next.kind === 'part' && next.partKind === 'action:brushes') {
                           const { x, y, width, height } = anchor.getBoundingClientRect();
                           send({
                             type: 'toggleBrushPanel',
@@ -725,13 +679,6 @@ export function LegoStudio(
                     />
                   </FileApplicationControls>
                 </RegionBoundary>
-                <Show when={tryingBrushes()}>
-                  <BrushStepper
-                    side={freeSide()}
-                    inset={stepperInset()}
-                    onStep={(by) => services.operators.dispatch('brush.step', { by }, { source: 'part' })}
-                  />
-                </Show>
                 <Show when={zen() && !editing()}>
                   <PenMenuAnchor
                     side={freeSide()}
@@ -879,7 +826,7 @@ export function LegoStudio(
                 </Show>
                 {paintDebugEnabled && (
                   <Show when={abrOpen()}>
-                    {(open) => {
+                    {(_shown) => {
                       registerSemanticNode({
                         id: semanticOverlayId('abrViewer'),
                         nodeKind: 'overlay',
@@ -895,7 +842,7 @@ export function LegoStudio(
                         }),
                         ready: () => {
                           if (
-                            !open() ||
+                            !openLegoModal(latestUi(), 'abrViewer') ||
                             uiElement?.querySelector('[aria-label="The brush file viewer failed"]')
                           ) {
                             return true;
@@ -912,21 +859,53 @@ export function LegoStudio(
                     }}
                   </Show>
                 )}
+                {paintDebugEnabled && (
+                  <Show when={ui().brushPanel !== undefined && !editing()}>
+                    {(_shown) => {
+                      const element = () => uiElement?.querySelector<HTMLElement>('[data-brush-panel]') ?? null;
+                      registerSemanticNode({
+                        id: semanticOverlayId('brushPanel'),
+                        nodeKind: 'overlay',
+                        role: 'region',
+                        name: () => element()?.getAttribute('aria-label') ?? 'Brushes',
+                        element,
+                        fallbackRect: () => null,
+                        zTier: () => 940,
+                        meta: () => ({ overlay: 'brushPanel', kind: 'popup', ...latestUi().brushPanel }),
+                        ready: () => element() !== null,
+                        actions: {
+                          close: () => send({ type: 'closeBrushPanel' })
+                        }
+                      });
+                      return null;
+                    }}
+                  </Show>
+                )}
                 <RegionBoundary name="The brush panel" onClose={() => send({ type: 'closeBrushPanel' })}>
                   <Show when={!editing() && ui().brushPanel}>
                     {(open) => (
                       <BrushPanel
-                        look={options.brushPanel() ?? 'side'}
-                        page={open().page}
+                        open={open()}
                         session={session}
                         services={services}
+                        size={options.brushPanel()}
+                        onSize={options.setBrushPanel}
                         area={canvasArea()}
-                        column={(left, width) =>
-                          clearColumn(grid.pitch(), zen() ? { panels: [] } : board.board(), session.host.size(), partStretch, canvasArea(), left, width)
-                        }
-                        side={freeSide()}
-                        anchor={open().anchor}
+                        free={{ side: freeSide(), inset: stepperInset() }}
+                        away={boardControls()?.carrying() ?? false}
                         hostRow={settingRow}
+                        curve={
+                          <StudioSettingRow
+                            path={path.pen.pressureCurve}
+                            kind={penPressureKind}
+                            span={studioCurveSpan}
+                            look="curve"
+                            tall
+                            onBoard={onBoard(penPressureKind)}
+                            onLift={(event) => boardControls()?.lift(event, penPressureKind, pressureCurveSpan)}
+                            onToggle={() => togglePart(penPressureKind, pressureCurveSpan)}
+                          />
+                        }
                         category={{
                           get: () => studioCategory,
                           set: (id) => {
@@ -934,90 +913,13 @@ export function LegoStudio(
                           }
                         }}
                         onPage={(page) => send({ type: 'toggleBrushPanel', page })}
-                        onLook={options.setBrushPanel}
-                        onPen={() => send({ type: 'openPen', measure: false })}
+                        onKeep={(kept) => send({ type: 'keepBrushPanel', kept })}
+                        onMeasuring={(measuring) => send({ type: 'setMeasuring', measuring })}
                         onClose={() => send({ type: 'closeBrushPanel' })}
                       />
                     )}
                   </Show>
                 </RegionBoundary>
-                <Show when={studio()}>
-                  {(open) => {
-                    if (paintDebugEnabled) {
-                      registerSemanticNode({
-                        id: semanticOverlayId('brushStudio'),
-                        nodeKind: 'overlay',
-                        role: 'dialog',
-                        name: () => 'Brush studio',
-                        element: () => queryStudioDialog(uiElement, 'Brush studio'),
-                        fallbackRect: () => studioViewportFallback(session.host.size(), boardControls()?.debug?.view()),
-                        zTier: () => modalZTier(latestUi(), 'brushStudio'),
-                        meta: () => {
-                          const current = openLegoModal(latestUi(), 'brushStudio') ?? open();
-                          return {
-                            overlay: 'brushStudio',
-                            kind: 'modal',
-                            startOnPen: current.startOnPen,
-                            measuring: current.measuring,
-                            away: boardControls()?.carrying() === true
-                          };
-                        },
-                        ready: () => {
-                          const dialog = queryStudioDialog(uiElement, 'Brush studio');
-                          return Boolean(dialog && dialog.open);
-                        },
-                        actions: {
-                          close: () => send({ type: 'closeBrushStudio' })
-                        }
-                      });
-                    }
-
-                    return (
-                      <RegionBoundary name="The brush studio" onClose={() => send({ type: 'closeBrushStudio' })}>
-                        <BrushStudioDialog
-                          class={styles.brushStudio}
-                          session={{
-                            tools: session.tools.brushTools,
-                            brush: session.tools.current,
-                            library: session.tools.library,
-                            pressureCalibration: session.host.pressureCalibration,
-                            penPressure: session.host.penPressure
-                          }}
-                          editor={session.commands.brushStudio}
-                          away={boardControls()?.carrying() ?? false}
-                          hostRow={settingRow}
-                          paneHint={
-                            <Show when={!pinHinted()}>
-                              <p class={styles.studioPinHint} data-pin-hint>
-                                Tap or drag <SketchIcon name="pin" size={16} /> to keep a setting on the board
-                              </p>
-                            </Show>
-                          }
-                          penPane={
-                            <StudioSettingRow
-                              path={path.pen.pressureCurve}
-                              kind={penPressureKind}
-                              span={studioCurveSpan}
-                              look="curve"
-                              tall
-                              onBoard={onBoard(penPressureKind)}
-                              onLift={(event) => boardControls()?.lift(event, penPressureKind, pressureCurveSpan)}
-                              onToggle={() => togglePart(penPressureKind, pressureCurveSpan)}
-                            />
-                          }
-                          startOnPen={open().startOnPen}
-                          startCategory={studioCategory}
-                          onCategory={(id) => {
-                            studioCategory = id;
-                          }}
-                          measuring={open().measuring}
-                          onMeasuring={(measuring) => send({ type: 'setMeasuring', measuring })}
-                          onClose={() => send({ type: 'closeBrushStudio' })}
-                        />
-                      </RegionBoundary>
-                    );
-                  }}
-                </Show>
                 <RegionBoundary name="The notices">
                   <SessionNotices session={session} area={canvasArea()} ref={setNoticeStack}>
                     <Show when={note()}>
@@ -1151,16 +1053,6 @@ function modalZTier(state: LegoUi, kind: LegoModalName): number {
   return 1000 + Math.max(0, index);
 }
 
-/** Whether the studio's pin hint was learned on this device: a setting was put on the board from the studio once. */
-function readPinHinted() {
-  return settingsStore.read(pinHintSeen);
-}
-
-/** Retires the pin hint on this device; a refused write keeps it retired until the page closes. */
-function keepPinHinted() {
-  settingsStore.write(pinHintSeen, true);
-}
-
 /** `cell` when it is a positive number of pixels, else `undefined`. */
 function validCell(cell: number | undefined) {
   return cell !== undefined && Number.isFinite(cell) && cell > 0 ? cell : undefined;
@@ -1171,6 +1063,11 @@ function validCell(cell: number | undefined) {
  * high. A part lifted from the row takes the span its name and value need (`namedSliderSpan`).
  */
 const studioPartSpan: Span = { columns: 6, rows: 1 };
+
+/** The parts that open the brush panel's pages, which name them in recordings of what was open. */
+const brushPanelKinds = {
+  library: 'action:brushes', settings: 'action:brush-editor', pen: 'action:pressure'
+} as const;
 
 /** Semantic trees currently owned by a mounted `LegoStudio` instance; dev-only so production tree-shakes it. */
 const claimedSemanticTrees = paintDebugEnabled ? new WeakSet<SemanticTree>() : undefined;

@@ -376,7 +376,7 @@ it('maps every LEGO action/layer part kind and every Paint shortcut to registere
     const created = createOperatorRegistry(createPaintOperators());
     created.register(
       createLegoOperators({
-        openBrushStudio: () => {},
+        openBrushSettings: () => {},
         openPen: () => {},
         openAbr: () => {},
         openOptions: () => {},

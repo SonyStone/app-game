@@ -787,68 +787,6 @@
 }
 
 /*
- * The brush library in a popup, in LEGO's Quiet UI tokens: its title and file commands, then the sets as a Settings-style
- * sidebar beside the brushes, all on the popup's modal plate. Narrower than 400 px, the sets and a set's brushes are
- * two screens.
- */
-.brushesCard {
-  --brush-library-sets: transparent;
-  --brush-library-pane: transparent;
-  --brush-library-chosen: var(--lego-accent);
-  --brush-library-ink: var(--lego-ink);
-  --brush-library-quiet: var(--lego-quiet);
-  --brush-library-line: var(--lego-divider);
-  --brush-library-icon: var(--lego-well);
-  --brush-library-icon-ink: var(--lego-ink);
-  --brush-library-hover: var(--lego-hover);
-  --brush-library-pressed: var(--lego-pressed);
-  --brush-library-selected-ink: var(--lego-accent-on);
-  --brush-library-selected-quiet: color-mix(in srgb, var(--lego-accent-on) 78%, transparent);
-  --brush-library-disabled: color-mix(in srgb, var(--lego-ink) 35%, transparent);
-  --brush-library-card: var(--lego-brush-card);
-  --brush-library-height: min(480px, calc(75vh - 64px));
-  --brush-library-row-radius: var(--settings-list-radius);
-  --brush-library-icon-radius: var(--settings-list-icon-radius);
-  /* The sample lies about as far inside its row as an icon inside its own. */
-  --brush-library-sample-radius: var(--settings-list-icon-radius);
-  --settings-split-back: var(--lego-accent);
-
-  container: brush-library / inline-size;
-  display: flex;
-  flex-direction: column;
-  width: min(500px, calc(100vw - 32px));
-  color: var(--lego-ink);
-
-  /* Kept beside the drawing: one column, as tall as the view lets it. */
-  &[data-companion] {
-    --brush-library-height: calc(100vh - 150px);
-
-    width: min(300px, calc(100vw - 32px));
-  }
-
-  header {
-    min-height: var(--lego-pitch);
-    padding: 0 0 0 8px;
-  }
-}
-
-/* Narrow, the sets and a set's brushes are two screens, and the title goes over the file commands. */
-@container brush-library (width < 400px) {
-  .brushesCard > * {
-    --settings-split: narrow;
-  }
-
-  .brushesCard:not([data-companion]) header {
-    flex-wrap: wrap;
-    padding-top: 8px;
-
-    h2 {
-      flex-basis: 100%;
-    }
-  }
-}
-
-/*
  * The rows of LEGO's plain lists and menus, such as the file commands: theme-driven ink, quiet icon wells,
  * accent-filled chosen row, and tonal hover/pressed lift.
  */
@@ -2554,8 +2492,8 @@ a.editButton {
 }
 
 /*
- * The brush studio over the whole screen, driven by LEGO's Quiet UI luminance and accent tokens across Black, Dark,
- * Gray, and Light. The drawing pad keeps its own paper. See `BrushStudio` for the properties it reads.
+ * LEGO's Quiet UI luminance and accent tokens, across Black, Dark, Gray, and Light, for the brush editor's rows and pad
+ * in the brush panel. The drawing pad keeps its own paper. See `BrushStudio` for the properties it reads.
  */
 .brushStudio {
   --surface: var(--lego-tile);
@@ -2699,21 +2637,6 @@ a.editButton {
 
 .studioSetting:has(.valueState[data-inactive]) .studioGripPin {
   color: color-mix(in srgb, var(--lego-plate-ink) 50%, transparent);
-}
-
-/* The studio's one-time hint over a category's rows: how to keep a setting on the board, its pin drawn inline. */
-.studioPinHint {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  margin: 0 0 8px;
-  color: var(--studio-column-quiet, rgb(255 255 255 / 0.62));
-  font-size: 13px;
-
-  svg {
-    color: var(--lego-accent);
-  }
 }
 
 /*

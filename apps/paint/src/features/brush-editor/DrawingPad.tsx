@@ -7,7 +7,7 @@ import { createElementSize } from '@solid-primitives/resize-observer';
 import { createEffect, createSignal, createUniqueId, Show, untrack } from 'solid-js';
 import { SketchIcon } from '../../shared/ui/SketchIcon';
 import styles from './BrushEditor.module.css';
-import { brushErases } from './brushErases';
+import { brushErases } from '../brush-library';
 
 /**
  * A sheet of paper to try a brush on, for the brush studio's `pad` slot. It draws with the canvas's own stroke

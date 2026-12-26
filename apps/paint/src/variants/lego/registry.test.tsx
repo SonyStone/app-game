@@ -418,32 +418,6 @@ it('rejects a read-only property path instead of silently dropping writes', () =
   expect(() => definition.needs(services, frame)).toThrow('Value projection future requires a writable property path');
 });
 
-it('imports a brush file and offers export only for the selected native preset', () => {
-  const { services, spies } = owned(createTestServices);
-  const native = builtInPresets[0]!;
-  const abr = {...native, id:'abr', settings:{engine:{id:'abr', settings:{}}}};
-  const [selected, select] = createSignal(native.id);
-  services.tools.preset = selected;
-  services.presets.all = () => [native, abr];
-  services.presets.listed = services.presets.all;
-  mount(() => (
-    <LegoServicesContext value={services}>
-      <PartFrame kind="action:brushes" popup />
-    </LegoServicesContext>
-  ));
-  const button = () => [...document.querySelectorAll('button')].find(el => el.textContent === 'Export .paintbrush');
-  button()!.click();
-  expect(spies.exportBrushFile).toHaveBeenCalledWith(native.id);
-  const file = new File(['sample'], 'sample.paintbrush');
-  const input = document.querySelector<HTMLInputElement>('input[accept=".paintbrush,.abr"]')!;
-  Object.defineProperty(input,'files',{value:[file]});
-  input.dispatchEvent(new Event('change',{bubbles:true}));
-  expect(spies.importBrushFile).toHaveBeenCalledWith(file);
-  select(abr.id);
-  flush();
-  expect(button()).toBeUndefined();
-});
-
 it('gives FileMenu only the five file commands, Edit layout and Interface, and closes it after each selection', () => {
   const { services, spies } = owned(createTestServices);
   const done = vi.fn();
@@ -525,7 +499,8 @@ it('preserves the shared preview default background and saved-color precedence',
       expect.objectContaining({
         background: '#333333',
         brush: expect.objectContaining({ color: '#123456' })
-      })
+      }),
+      expect.any(Function)
     )
   );
 });
@@ -550,7 +525,8 @@ it('samples LEGO presets in the current brush color on their normal and active t
       expect.objectContaining({
         background: '#faf0e0',
         brush: expect.objectContaining({ color: '#ff0000' })
-      })
+      }),
+      expect.any(Function)
     )
   );
   setActive(preset.id);
@@ -561,7 +537,8 @@ it('samples LEGO presets in the current brush color on their normal and active t
       expect.objectContaining({
         background: '#aabbff',
         brush: expect.objectContaining({ color: '#00ff00' })
-      })
+      }),
+      expect.any(Function)
     )
   );
 });
@@ -578,28 +555,28 @@ it('chooses dab, short, and stroke preview variants by LEGO preset tile shape', 
   ));
   intersectAll(true);
   await vi.waitFor(() =>
-    expect(rendering.updates).toHaveBeenLastCalledWith(expect.objectContaining({ variant: 'dab' }))
+    expect(rendering.updates).toHaveBeenLastCalledWith(expect.objectContaining({ variant: 'dab' }), expect.any(Function))
   );
 
   // 2x1 nameless compact pill gets a single-arc short stroke.
   setSpan({ columns: 2, rows: 1 });
   flush();
   await vi.waitFor(() =>
-    expect(rendering.updates).toHaveBeenLastCalledWith(expect.objectContaining({ variant: 'short' }))
+    expect(rendering.updates).toHaveBeenLastCalledWith(expect.objectContaining({ variant: 'short' }), expect.any(Function))
   );
 
   // 4x1 named horizontal tile uses a 1-cell square sample beside the name -> dab.
   setSpan({ columns: 4, rows: 1 });
   flush();
   await vi.waitFor(() =>
-    expect(rendering.updates).toHaveBeenLastCalledWith(expect.objectContaining({ variant: 'dab' }))
+    expect(rendering.updates).toHaveBeenLastCalledWith(expect.objectContaining({ variant: 'dab' }), expect.any(Function))
   );
 
   // 3x2 default wide tile gets the full S-curve stroke.
   setSpan({ columns: 3, rows: 2 });
   flush();
   await vi.waitFor(() =>
-    expect(rendering.updates).toHaveBeenLastCalledWith(expect.objectContaining({ variant: 'stroke' }))
+    expect(rendering.updates).toHaveBeenLastCalledWith(expect.objectContaining({ variant: 'stroke' }), expect.any(Function))
   );
 });
 

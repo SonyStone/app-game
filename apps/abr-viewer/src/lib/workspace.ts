@@ -20,12 +20,13 @@ import {
 /** Owns the editable collection and bounded undo history. Binary brush data is shared, never mutated. */
 export function createWorkspace() {
   const importedSources: AbrFileWithMeta[] = [];
-  const [root, setRoot] = createSignal(createRootNode());
+  const empty = createRootNode();
+  const [root, setRoot] = createSignal(empty);
   const [selection, setSelection] = createSignal<string[]>([]);
   const [activeId, setActiveId] = createSignal<string>();
   const [past, setPast] = createSignal<GroupNode[]>([]);
   const [future, setFuture] = createSignal<GroupNode[]>([]);
-  const [savedRoot, setSavedRoot] = createSignal(root());
+  const [savedRoot, setSavedRoot] = createSignal(empty);
   const active = createMemo(() => allBrushNodes(root().children).find((node) => node.id === activeId()));
 
   /** Commits a tree operation without copying potentially large sample buffers. */

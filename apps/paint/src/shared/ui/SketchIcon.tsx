@@ -131,6 +131,11 @@ const paths = {
   tilt: 'M4 20h16M8 20l8-16M14 20a6 6 0 0 0-3.3-5.4',
   bristles: 'M9 21h6l-1-6h-4ZM10 15 6 4M11 15 10 3M13 15l1-12M14 15l4-11',
   pencil: 'M8 21V9l4-6 4 6v12M8 9h8M11 4.5h2',
+  /* The kinds of brushes that work on the paint that is there: a finger, a flat wet brush, an edge and a drop. */
+  smudge: 'M10 13V4.6a1.6 1.6 0 0 1 3.2 0v6l4.4 1a2 2 0 0 1 1.5 2.3L18.2 18H9.8l-4.3-4.6c-1-1.2.6-2.8 1.9-1.9ZM10 21.5h8.2',
+  mixer: 'M6 3h12v10H6ZM6 9.5h12M10 3v3M14 3v3M10.2 13v6.2a1.8 1.8 0 0 0 3.6 0V13',
+  sharpen: 'M12 4.5 20.5 19.5h-17Z',
+  blur: 'M12 3.5c4 4.6 6 7.8 6 10.7a6 6 0 0 1-12 0c0-2.9 2-6.1 6-10.7Z',
   /* Transparency (the checks of `solids`) under a padlock, shut or open: lock transparent pixels, not the layer. */
   alphaLock: 'M12 15h10v7H12ZM14 15v-2.5a3 3 0 0 1 6 0V15',
   alphaUnlock: 'M12 15h10v7H12ZM14 15v-4a3 3 0 0 1 6 0',

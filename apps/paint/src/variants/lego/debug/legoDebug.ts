@@ -160,7 +160,7 @@ export type LegoUiOverlayType =
   | 'popup'
   | 'catalog'
   | 'abrViewer'
-  | 'brushStudio';
+  | 'brushPanel';
 /** An open overlay with client bounds and kind-specific properties, listed in paint order. */
 export type LegoUiOverlay = {
   name: LegoUiOverlayType;
@@ -190,7 +190,8 @@ export type LegoUiAction =
       at?: Point;
       partId?: string;
       partKind?: string;
-      startOnPen?: boolean;
+      /** The page of the brush panel; its library by default. */
+      page?: 'library' | 'settings' | 'pen';
       measure?: boolean;
     }
   | { type: 'closeOverlay'; overlay?: LegoUiOverlayName }
@@ -492,20 +493,21 @@ async function executeAction(host: LegoDebugHost, action: LegoUiAction): Promise
   }
 
   async function open(request: Extract<LegoUiAction, { type: 'openOverlay' }>): Promise<Outcome> {
-    const { overlay: name, at, partId, partKind, measure, startOnPen } = request;
+    const { overlay: name, at, partId, partKind, measure, page = 'library' } = request;
     if (
       !named(name) ||
       (at !== undefined && !validPoint(at)) ||
       (partId !== undefined && !named(partId)) ||
       (partKind !== undefined && !named(partKind)) ||
       (measure !== undefined && typeof measure !== 'boolean') ||
-      (startOnPen !== undefined && typeof startOnPen !== 'boolean')
+      !['library', 'settings', 'pen'].includes(page)
     ) {
       return fail('invalid_action', 'Invalid overlay name, part, point or pen option.');
     }
 
     const ready = () => {
-      const node = overlay(name === 'popup' && partKind === 'action:file' ? 'fileMenu' : name);
+      const popups: Partial<Record<string, LegoUiOverlayType>> = { 'action:file': 'fileMenu', 'action:brushes': 'brushPanel' };
+      const node = overlay((name === 'popup' && popups[partKind ?? '']) || name);
       return !!node && (node.ready?.() ?? true);
     };
     switch (name) {
@@ -520,8 +522,12 @@ async function executeAction(host: LegoDebugHost, action: LegoUiAction): Promise
           ? dispatch('studio.openOptions', undefined, ready)
           : dispatch('studio.openCatalog', { target }, ready);
       }
-      case 'brushStudio':
-        return startOnPen || measure
+      case 'brushPanel':
+        if (page === 'library' && !measure) {
+          return open({ type: 'openOverlay', overlay: 'popup', partKind: 'action:brushes' });
+        }
+
+        return page === 'pen' || measure
           ? dispatch('studio.openPen', { measure: !!measure }, ready)
           : dispatch('studio.openBrushEditor', undefined, ready);
       case 'abrViewer':
@@ -627,7 +633,7 @@ async function executeAction(host: LegoDebugHost, action: LegoUiAction): Promise
       case 'swatchPanel':
         return invoke(tree.byId(semanticBoardId), 'openPanel', [undefined], () => host.ui().openPanel === undefined);
       case 'catalog':
-      case 'brushStudio':
+      case 'brushPanel':
       case 'abrViewer':
       case 'spawnMenu':
       case 'fileMenu':

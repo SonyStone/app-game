@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createStrokePreviewService } from './client';
-import type { PreviewConfiguration, PreviewJob, PreviewReply } from './protocol';
+import type { PreviewConfiguration, PreviewJob, PreviewPacket, PreviewReply } from './protocol';
+import * as cache from './thumbnailCache';
 
 class TestWorker {
   onmessage?: (event: { data: PreviewReply }) => void;
@@ -29,6 +30,7 @@ afterEach(() => {
   services.length = 0;
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 function setup() {
   const worker = new TestWorker();
@@ -171,18 +173,66 @@ test('replays the sample once after timeout and accepts fresh demand after retry
 });
 
 test('presents a cached bitmap without encoding it again', async () => {
-  const cache = await import('./thumbnailCache');
   vi.spyOn(cache, 'thumbnailKey').mockResolvedValue('key');
   vi.spyOn(cache, 'readThumbnail').mockResolvedValue(new Blob());
   const store = vi.spyOn(cache, 'storeThumbnail').mockImplementation(() => {});
   vi.stubGlobal('createImageBitmap', async () => bitmap());
-  try {
-    const { connection, present } = setup();
-    connection.update({ ...configuration, thumbnail: true });
-    await vi.advanceTimersByTimeAsync(16);
-    expect(present).toHaveBeenCalledOnce();
-    expect(store).not.toHaveBeenCalled();
-  } finally {
-    vi.restoreAllMocks();
-  }
+  const { connection, present } = setup();
+  connection.update({ ...configuration, thumbnail: true });
+  await vi.advanceTimersByTimeAsync(16);
+  expect(present).toHaveBeenCalledOnce();
+  expect(store).not.toHaveBeenCalled();
+});
+
+test('a sample drawn once shows again at once, without its images or the worker', async () => {
+  const store = vi.spyOn(cache, 'storeThumbnail').mockImplementation(() => {});
+  vi.spyOn(cache, 'readThumbnail').mockResolvedValue(undefined);
+  const { worker, service } = setup();
+  const attach = () => {
+    const draw = vi.fn();
+    const canvas = { width: 1, height: 1, dataset: {} as DOMStringMap, getContext: () => ({ drawImage: draw }) };
+    return { draw, canvas, connection: service.attach(canvas as unknown as HTMLCanvasElement) };
+  };
+  const sample: PreviewConfiguration = { ...configuration, brush: { size: 21 }, thumbnail: true };
+  const tip = { id: 'tip', width: 1, height: 1, format: 'r8unorm' as const, pixels: new Uint8Array([9]) };
+  const load = vi.fn(async () => [tip]);
+
+  const first = attach();
+  expect(first.connection.show(sample)).toBe(false);
+  first.connection.update(sample, load);
+  await vi.advanceTimersByTimeAsync(16);
+  expect(load).toHaveBeenCalledOnce();
+  const { settings, uploads } = worker.job() as PreviewPacket;
+  expect(JSON.parse(settings!).resources).toMatchObject([{ id: 'tip', pixels: { previewBuffer: uploads![0]![0] } }]);
+  const drawn = image(worker);
+  expect(first.draw).toHaveBeenCalledWith(drawn, 0, 0);
+  expect(first.canvas.dataset.previewState).toBe('ready');
+  expect(store).toHaveBeenCalledWith(expect.stringMatching(/^paint-v3-/), drawn, true);
+
+  const second = attach();
+  expect(second.connection.show(sample)).toBe(true);
+  expect(second.draw).toHaveBeenCalledWith(drawn, 0, 0);
+  second.connection.update(sample, load);
+  await vi.advanceTimersByTimeAsync(64);
+  expect(load).toHaveBeenCalledOnce();
+  expect(worker.postMessage).toHaveBeenCalledOnce();
+  expect(drawn.close).not.toHaveBeenCalled();
+});
+
+test('samples kept on the device are read side by side, not one a frame', async () => {
+  vi.spyOn(cache, 'readThumbnail').mockResolvedValue(new Blob());
+  vi.stubGlobal('createImageBitmap', vi.fn(async () => bitmap()));
+  const { worker, service } = setup();
+  const load = vi.fn(async () => []);
+  const canvases = Array.from({ length: 12 }, (_, index) => {
+    const canvas = { dataset: {} as DOMStringMap, getContext: () => ({ drawImage: vi.fn() }) };
+    service
+      .attach(canvas as unknown as HTMLCanvasElement)
+      .update({ ...configuration, brush: { size: 100 + index }, thumbnail: true }, load);
+    return canvas;
+  });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(canvases.map(({ dataset }) => dataset.previewState)).toEqual(canvases.map(() => 'ready'));
+  expect(load).not.toHaveBeenCalled();
+  expect(worker.postMessage).not.toHaveBeenCalled();
 });

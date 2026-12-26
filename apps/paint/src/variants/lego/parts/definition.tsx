@@ -122,6 +122,8 @@ export function definePart<N extends object, P extends object = N>(spec: {
   looks?: { looks: readonly LookSpec[]; auto: (room: Room) => string };
   needs: (services: LegoServices, frame: PartBinding) => N;
   View: Component<N>;
+  /** `onPopup` for this part opens a panel of the host's, as the brush library, in place of a `popup`. */
+  opensPanel?: boolean;
   popup?: {
     /** Its changes show on the drawing: called at the pen, it opens beside that place instead of over it. */
     aside?: boolean;
@@ -132,6 +134,8 @@ export function definePart<N extends object, P extends object = N>(spec: {
   return {
     ...spec,
     hasPopup: spec.popup !== undefined,
+    /** A press on it opens something over the board, where the same stroke can choose. */
+    opens: spec.popup !== undefined || spec.opensPanel === true,
     popupAside: spec.popup?.aside === true,
     render(services: LegoServices, frame: PartBinding, popup = false): JSX.Element {
       if (popup) {
@@ -170,6 +174,7 @@ export type PartDefinition = Pick<
   | 'lends'
   | 'takesPoint'
   | 'hasPopup'
+  | 'opens'
   | 'popupAside'
   | 'render'
 >;

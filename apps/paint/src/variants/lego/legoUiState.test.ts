@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  coversDrawing,
   initialLegoUi,
   openLegoModal,
   reduceLegoUi,
@@ -11,7 +12,6 @@ import {
 
 const popup: LegoPopup = { popup: { kind: 'note', text: 'Hi' }, rect: { left: 1, top: 2, width: 3, height: 4 } as DOMRect };
 const catalog = (target: 'parts' | 'interface' = 'parts'): LegoModal => ({ kind: 'catalog', target });
-const studio = (startOnPen = false, measuring = false): LegoModal => ({ kind: 'brushStudio', startOnPen, measuring });
 const abr: LegoModal = { kind: 'abrViewer' };
 
 function ui(patch: Partial<LegoUi> = {}): LegoUi {
@@ -27,15 +27,15 @@ describe('reduceLegoUi', () => {
     // Modal stack: a closed modal appends, an open one updates its payload in place.
     {
       rule: 'opening a closed modal appends it on top',
-      from: ui({ modals: [studio()] }),
+      from: ui({ modals: [abr], abrMounted: true }),
       events: [{ type: 'openCatalog', target: 'parts' }],
-      to: ui({ modals: [studio(), catalog('parts')] })
+      to: ui({ modals: [abr, catalog('parts')], abrMounted: true })
     },
     {
       rule: 'opening an open catalog changes its section without restacking',
-      from: ui({ modals: [catalog('parts'), studio()] }),
+      from: ui({ modals: [catalog('parts'), abr], abrMounted: true }),
       events: [{ type: 'openCatalog', target: 'interface' }],
-      to: ui({ modals: [catalog('interface'), studio()] })
+      to: ui({ modals: [catalog('interface'), abr], abrMounted: true })
     },
     {
       rule: 'opening an open ABR viewer keeps it where it is',
@@ -43,54 +43,36 @@ describe('reduceLegoUi', () => {
       events: [{ type: 'openAbrViewer' }],
       to: ui({ modals: [abr, catalog()], abrMounted: true })
     },
-    // Brush studio and its Pen page.
+    // The brush panel's Pen page.
     {
-      rule: 'closing the brush studio drops its measurement',
-      from: ui({ modals: [studio(true, true)] }),
-      events: [{ type: 'closeBrushStudio' }, { type: 'openPen', measure: false }],
-      to: ui({ modals: [studio(true, false)] })
-    },
-    {
-      rule: 'openPen on a closed studio opens it on the Pen page',
+      rule: 'openPen opens the brush panel on its Pen page',
       from: ui(),
       events: [{ type: 'openPen', measure: false }],
-      to: ui({ modals: [studio(true, false)] })
+      to: ui({ brushPanel: { page: 'pen' } })
     },
     {
-      rule: 'openPen with measure on a closed studio opens it measuring',
-      from: ui(),
+      rule: 'openPen on the open Pen page accepts a measurement',
+      from: ui({ brushPanel: { page: 'pen' } }),
       events: [{ type: 'openPen', measure: true }],
-      to: ui({ modals: [studio(true, true)] })
+      to: ui({ brushPanel: { page: 'pen', measuring: true } })
     },
     {
-      rule: 'openPen on an open studio keeps its page and accepts a measurement',
-      from: ui({ modals: [studio(false), catalog()] }),
-      events: [{ type: 'openPen', measure: true }],
-      to: ui({ modals: [studio(false, true), catalog()] })
-    },
-    {
-      rule: 'openPen without measure on an open studio changes nothing',
-      from: ui({ modals: [studio(false, true)] }),
+      rule: 'openPen without measure keeps a running measurement',
+      from: ui({ brushPanel: { page: 'pen', measuring: true } }),
       events: [{ type: 'openPen', measure: false }],
-      to: ui({ modals: [studio(false, true)] })
+      to: ui({ brushPanel: { page: 'pen', measuring: true } })
     },
     {
-      rule: 'openBrushStudio leaves the Pen page start and keeps a running measurement',
-      from: ui({ modals: [studio(true, true)] }),
-      events: [{ type: 'openBrushStudio' }],
-      to: ui({ modals: [studio(false, true)] })
+      rule: 'turning from the Pen page drops its measurement',
+      from: ui({ brushPanel: { page: 'pen', measuring: true } }),
+      events: [{ type: 'toggleBrushPanel', page: 'settings' }],
+      to: ui({ brushPanel: { page: 'settings' } })
     },
     {
-      rule: 'the studio reports measuring while open',
-      from: ui({ modals: [studio(true)] }),
+      rule: 'a measuring report beside another page is ignored',
+      from: ui({ brushPanel: { page: 'settings' } }),
       events: [{ type: 'setMeasuring', measuring: true }],
-      to: ui({ modals: [studio(true, true)] })
-    },
-    {
-      rule: 'a measuring report while the studio is closed is ignored',
-      from: ui(),
-      events: [{ type: 'setMeasuring', measuring: true }],
-      to: ui()
+      to: ui({ brushPanel: { page: 'settings' } })
     },
     // ABR viewer lifetime.
     {
@@ -136,12 +118,6 @@ describe('reduceLegoUi', () => {
       events: [{ type: 'closePopup' }],
       to: ui({ openPanel: 'swatch' })
     },
-    {
-      rule: 'a kept popup gives way to a swatch panel',
-      from: ui({ popup }),
-      events: [{ type: 'keepPopup' }, { type: 'setOpenPanel', owner: 'swatch' }],
-      to: ui({ openPanel: 'swatch' })
-    },
     // Workspace switch and edit transitions.
     {
       rule: 'a workspace switch clears popup and swatch panel and keeps edit mode and the catalog',
@@ -151,9 +127,9 @@ describe('reduceLegoUi', () => {
     },
     {
       rule: 'entering edit mode clears popup, swatch panel and catalog, keeping other modals',
-      from: ui({ popup, openPanel: 'swatch', modals: [studio(), catalog()] }),
+      from: ui({ popup, openPanel: 'swatch', modals: [abr, catalog()], abrMounted: true }),
       events: [{ type: 'enterEdit' }],
-      to: ui({ layout: 'editing', modals: [studio()] })
+      to: ui({ layout: 'editing', modals: [abr], abrMounted: true })
     },
     {
       rule: 'leaving edit mode clears popup, swatch panel and catalog',
@@ -164,15 +140,15 @@ describe('reduceLegoUi', () => {
     // Escape and Back.
     {
       rule: 'closeTopmost closes the last opened modal first',
-      from: ui({ modals: [catalog(), studio(true, true)], popup }),
+      from: ui({ modals: [abr, catalog()], abrMounted: true, popup }),
       events: [{ type: 'closeTopmost' }],
-      to: ui({ modals: [catalog()], popup })
+      to: ui({ modals: [abr], abrMounted: true, popup })
     },
     {
       rule: 'closeTopmost closes the ABR viewer and keeps it mounted',
-      from: ui({ modals: [studio(), abr], abrMounted: true }),
+      from: ui({ modals: [catalog(), abr], abrMounted: true }),
       events: [{ type: 'closeTopmost' }],
-      to: ui({ modals: [studio()], abrMounted: true })
+      to: ui({ modals: [catalog()], abrMounted: true })
     },
     {
       rule: 'closeTopmost then closes the popup',
@@ -205,7 +181,7 @@ describe('reduceLegoUi', () => {
   it.each<{ rule: string; from: LegoUi; event: LegoUiEvent }>([
     { rule: 'closeTopmost with nothing open', from: ui(), event: { type: 'closeTopmost' } },
     { rule: 'closing a closed catalog', from: ui(), event: { type: 'closeCatalog' } },
-    { rule: 'closing a closed studio', from: ui(), event: { type: 'closeBrushStudio' } },
+    { rule: 'closing a closed brush panel', from: ui(), event: { type: 'closeBrushPanel' } },
     { rule: 'reopening a catalog on its section', from: ui({ modals: [catalog()] }), event: { type: 'openCatalog', target: 'parts' } },
     { rule: 'exiting edit mode while live', from: ui(), event: { type: 'exitEdit' } },
     { rule: 'a workspace switch with nothing to clear', from: ui({ modals: [catalog()] }), event: { type: 'switchWorkspace' } },
@@ -241,9 +217,8 @@ describe('reduceLegoUi', () => {
   });
 
   it('finds an open modal with its payload', () => {
-    const state = ui({ modals: [catalog('interface'), studio(true, true)] });
+    const state = ui({ modals: [catalog('interface')] });
     expect(openLegoModal(state, 'catalog')).toEqual(catalog('interface'));
-    expect(openLegoModal(state, 'brushStudio')).toEqual(studio(true, true));
     expect(openLegoModal(state, 'abrViewer')).toBeUndefined();
   });
 });
@@ -264,7 +239,7 @@ it('calls the pen menu over a clear board and puts it away with edit mode, a mod
     { type: 'closeTopmost' },
     { type: 'enterEdit' },
     { type: 'switchWorkspace' },
-    { type: 'openBrushStudio' },
+    { type: 'toggleBrushPanel', page: 'settings' },
     { type: 'toggleZen' }
   ];
   for (const event of closing) {
@@ -292,6 +267,18 @@ describe('the brush panel', () => {
     const settings = run(opened, { type: 'toggleBrushPanel', page: 'settings' });
     expect(settings).toEqual(ui({ brushPanel: { page: 'settings', anchor } }));
     expect(run(settings, { type: 'toggleBrushPanel', page: 'settings' })).toEqual(ui());
+  });
+
+  it('lies over the drawing as a popup while it shows a library that is not kept', () => {
+    const library = ui({ brushPanel: { page: 'library', anchor } });
+    expect(coversDrawing(library)).toBe(true);
+    const kept = run(library, { type: 'keepBrushPanel', kept: true });
+    expect(coversDrawing(kept)).toBe(false);
+    expect(coversDrawing(run(kept, { type: 'keepBrushPanel', kept: false }))).toBe(true);
+    // The settings stay beside the drawing, and the library is still kept on the way back.
+    const settings = run(kept, { type: 'toggleBrushPanel', page: 'settings' });
+    expect(coversDrawing(settings)).toBe(false);
+    expect(coversDrawing(run(settings, { type: 'toggleBrushPanel', page: 'library' }))).toBe(false);
   });
 
   it('closes with Escape after a popup, and with Zen mode, edit mode and a workspace switch', () => {

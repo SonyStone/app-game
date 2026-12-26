@@ -272,11 +272,11 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
     results.push(t.finish());
   }
 
-  // 7. Open Brush Studio (tune active brush)
+  // 7. Open brush settings (tune active brush)
   {
     const t = new UxScenarioTracer(page, {
       id: 'brush-settings',
-      title: 'Open Brush Studio',
+      title: 'Open brush settings',
       category: 'core',
       workspace,
       par: 1,
@@ -290,9 +290,9 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
       await t.strokeOpener('Brush settings', part('brushes'), settings);
     }
 
-    await expect(page.getByRole('dialog', { name: 'Brush studio' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Brush settings' })).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('dialog', { name: 'Brush studio' })).toBeHidden();
+    await expect(page.getByRole('region', { name: 'Brush settings' })).toBeHidden();
     results.push(t.finish());
   }
 
@@ -442,9 +442,11 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
       par: 2,
       origin
     });
-    await t.strokeOpener('Pin to board', part('brushes'), page.getByRole('button', { name: 'Pin to board', exact: true }));
+    await t.strokeOpener('Pin to board', part('brushes'), page.getByRole('button', { name: 'On the board', exact: true }));
     await expect.poll(() => page.locator('[data-part]').count()).toBeGreaterThan(partsBefore);
     results.push(t.finish());
+    // The library stays for the next brush; the next scenario starts from a clear board.
+    await page.keyboard.press('Escape');
   }
 
   // 13. Workflow 1: First-time try 10 brushes (stroke -> next brush -> stroke x10) & mark favorites
@@ -512,23 +514,22 @@ async function runWorkspaceScenarios(page: PaintPage['page'], workspace: Workspa
       await t.strokeOpener('Brush settings', part('brushes'), settings);
     }
 
-    const studio = page.getByRole('dialog', { name: 'Brush studio' });
-    await expect(studio).toBeVisible();
-    const firstSlider = studio.locator('[role="slider"]').first();
+    const settings = page.getByRole('region', { name: 'Brush settings' });
+    await expect(settings).toBeVisible();
+    const firstSlider = settings.locator('[role="slider"]').first();
     await t.dragBy('Tweak parameter', 'drag', firstSlider, 45, 0);
-    const pad = studio.getByRole('region', { name: 'Drawing pad' });
-    const padBox = (await pad.boundingBox())!;
+    // The drawing is where a brush is tried: the settings stay beside it.
     await t.canvasGesture([
-      { x: padBox.x + 40, y: padBox.y + padBox.height / 2 },
-      { x: padBox.x + padBox.width - 40, y: padBox.y + padBox.height / 2 }
+      { x: origin.x - 50, y: origin.y + 40 },
+      { x: origin.x + 50, y: origin.y + 40 }
     ]);
     await t.click("Back to the preset's value", 'tap', firstSlider.locator('[data-saved-mark]'));
     await expect(firstSlider.locator('[data-saved-mark]')).toHaveCount(0);
-    const pinGrip = studio.locator('button[aria-label^="Put "][aria-pressed="false"]').first();
+    const pinGrip = settings.locator('button[aria-label^="Put "][aria-pressed="false"]').first();
     await t.click('Pin setting to board', 'tap', pinGrip);
     await expect.poll(() => page.locator('[data-part]').count()).toBeGreaterThan(partsBefore);
-    await t.click('Done studio', 'tap', studio.getByRole('button', { name: 'Done', exact: true }));
-    await expect(studio).toBeHidden();
+    await t.click('Done', 'tap', settings.getByRole('button', { name: 'Done', exact: true }));
+    await expect(settings).toBeHidden();
     results.push(t.finish());
   }
 

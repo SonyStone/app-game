@@ -30,7 +30,6 @@ const kitsStorageName = settingsStorageName(settingsKeys.workspace.kits);
 const optionsStorageName = settingsStorageName(settingsKeys.workspace.options);
 const tileLookTrialStorageName = settingsStorageName(settingsKeys.workspace.tileLookTrial);
 const procreateStorageName = settingsStorageName(workspaceBoardKey('procreate'));
-const pinHintStorageName = settingsStorageName(settingsKeys.workspace.pinHintSeen);
 
 const wiring = vi.hoisted(() => ({
   session: undefined as PaintSession | undefined,
@@ -45,7 +44,7 @@ const wiring = vi.hoisted(() => ({
   sampleUpdates: vi.fn(),
   failPutPreset: false,
   /** The region whose component throws as it mounts, for the boundary tests. */
-  failing: undefined as 'board' | 'studio' | 'catalog' | 'abr' | undefined
+  failing: undefined as 'board' | 'brushes' | 'catalog' | 'abr' | undefined
 }));
 
 /** Replaces `name` of `module` with a stand-in that throws while `wiring.failing` is `region`. */
@@ -105,8 +104,8 @@ vi.mock('../../features/abr', async (importOriginal) => ({
 vi.mock('./PartsTray', async (importOriginal) =>
   failingIn(await importOriginal<typeof import('./PartsTray')>(), 'PartsTray', 'catalog')
 );
-vi.mock('../../features/brush', async (importOriginal) =>
-  failingIn(await importOriginal<typeof import('../../features/brush')>(), 'BrushStudioDialog', 'studio')
+vi.mock('./BrushPanel', async (importOriginal) =>
+  failingIn(await importOriginal<typeof import('./BrushPanel')>(), 'BrushPanel', 'brushes')
 );
 
 // Keep the real session and its signal setters; only replace the GPU transport unavailable in jsdom.
@@ -1100,13 +1099,12 @@ it('records a value popup using its part kind', () => {
   expect(wiring.panel?.()).toBe('value:size');
 });
 
-it("shows the brush's stroke preview above the studio's categories", () => {
+it("shows the brush's stroke preview above its settings", () => {
   storeParts(['action:brush-editor']);
   mount();
-  const dialog = openStudio();
+  const dialog = openSettings();
 
-  // The preview is the caller's: the dialog once lost it while its other pages were rearranged.
-  expect(dialog.querySelector('[class*="studioPreview"]')!.childElementCount).toBeGreaterThan(0);
+  expect(dialog.querySelector('[class*="sample"] canvas')).not.toBeNull();
 });
 
 it('a studio row and the board part of one setting are the same control and show one value', () => {
@@ -1116,7 +1114,7 @@ it('a studio row and the board part of one setting are the same control and show
   saved.board.panels[0].parts[1].span = { columns: 6, rows: 1 };
   localStorage.setItem(boardStorageName, JSON.stringify(saved));
   mount();
-  const dialog = openStudio();
+  const dialog = openSettings();
   const board = document.querySelector('[data-panel="test-panel"]')!;
   const slider = (root: Element) =>
     root.querySelector<HTMLElement>('[data-part-kind="value:brush:flow"] [role="slider"]')!;
@@ -1152,7 +1150,7 @@ it("lifts a part of the setting by its studio row's grip onto the board, out of 
     return new DOMRect(0, 0, 1024, 768);
   });
   mount(28);
-  const dialog = openStudio();
+  const dialog = openSettings();
   const grip = dialog.querySelector<HTMLElement>('[aria-label="Put Flow on the board"]')!;
   expect(document.querySelector('[data-panel] [data-part-kind="value:brush:flow"]')).toBeNull();
 
@@ -1178,7 +1176,7 @@ it("lifts a part of the setting by its studio row's grip onto the board, out of 
 it("puts a studio row's grip inside its row, the setting's sliders fused into one group", () => {
   storeParts(['action:brush-editor']);
   mount();
-  const dialog = openStudio();
+  const dialog = openSettings();
   const rows = ['Size', 'Opacity', 'Flow'].map(
     (name) => dialog.querySelector<HTMLElement>(`[aria-label^="Put ${name} on the board"]`)!.parentElement!
   );
@@ -1219,7 +1217,7 @@ it("puts a studio row's grip inside its row, the setting's sliders fused into on
 it('the slider of a studio row moves the value but never lifts a part', () => {
   storeParts(['action:brush-editor']);
   mount();
-  const dialog = openStudio();
+  const dialog = openSettings();
   const slider = dialog.querySelector<HTMLElement>('[data-part-kind="value:brush:flow"] [role="slider"]')!;
   pointer(slider, 'pointerdown', 0.5, 0);
   pointer(slider, 'pointermove', 0.9, 300);
@@ -1271,11 +1269,10 @@ it("edits the pen's curve in the studio's Pen page and on the board as one, and 
   mount(28);
   const calibration = wiring.session!.host.pressureCalibration;
   expect(calibration.calibration()).toBeUndefined();
-  const dialog = openStudio();
-  const entry = penEntry(dialog);
+  const dialog = openSettings();
   // Uncalibrated, pressure reaches brushes unchanged: a straight line, not "Off".
-  expect(entry.textContent).toContain('Linear');
-  entry.click();
+  expect(penEntry(dialog).title).toContain('Linear');
+  penEntry(dialog).click();
   flush();
   const studio = () => dialog.querySelector('[data-pen-pane] svg[aria-label="Pressure curve"]')!;
   const board = () =>
@@ -1283,7 +1280,7 @@ it("edits the pen's curve in the studio's Pen page and on the board as one, and 
       (element) => !dialog.contains(element)
     )!;
   const points = (graph: Element) => graph.querySelectorAll('[data-point]').length;
-  expect(dialog.querySelector('[data-pen-pane] h2')!.textContent).toBe('Pen pressure');
+  expect(dialog.querySelector('h2')!.textContent).toBe('Pen pressure');
   expect([points(studio()), points(board())]).toEqual([2, 2]);
 
   // A key in the studio moves the pen's last point, and the board's graph shows it.
@@ -1293,13 +1290,11 @@ it("edits the pen's curve in the studio's Pen page and on the board as one, and 
   flush();
   expect(calibration.curve().points[1]).toEqual({ x: 0.9, y: 1 });
   expect(board().querySelector('[data-point="1"]')!.getAttribute('aria-label')).toContain('pen 90%');
-  expect(entry.textContent).toContain('2 points');
 
   // A press on the board's curve adds a point, which the studio's graph shows; strokes map through it at once.
   graphPointer(board(), 'pointerdown', 0.45, 0.5);
   graphPointer(board(), 'pointerup', 0.45, 0.5);
   expect([points(studio()), points(board())]).toEqual([3, 3]);
-  expect(entry.textContent).toContain('3 points');
   expect(calibration.mapPressure(0.45)).toBeCloseTo(calibration.curve().points[1]!.y, 3);
 
   // A point's value in the studio opens the keypad; what it commits moves the point on the board too.
@@ -1332,9 +1327,9 @@ it("edits the pen's curve in the studio's Pen page and on the board as one, and 
   enter();
   expect(points(board())).toBe(3);
 
-  // Cancel puts the pen back as it was when the studio opened: uncalibrated.
+  // Cancel puts the pen back as it was when its page opened: uncalibrated.
   click('Cancel');
-  expect(document.querySelector('dialog[aria-label="Brush studio"]')).toBeNull();
+  expect(brushPanel()).toBeNull();
   expect(calibration.calibration()).toBeUndefined();
   expect(points(board())).toBe(2);
 });
@@ -1367,8 +1362,8 @@ it("keeps the pen's curve on Done, and Cancel returns to the curve the studio op
   };
   calibration.save(opened);
   flush();
-  let dialog = openStudio();
-  expect(penEntry(dialog).textContent).toContain('3 points');
+  let dialog = openSettings();
+  expect(penEntry(dialog).title).toContain('3 points');
   penEntry(dialog).click();
   flush();
   const graph = () => dialog.querySelector('[data-pen-pane] svg[aria-label="Pressure curve"]')!;
@@ -1383,7 +1378,7 @@ it("keeps the pen's curve on Done, and Cancel returns to the curve the studio op
   click('Done');
   expect(calibration.curve().points[1]!.y).toBe(0.7);
 
-  dialog = openStudio();
+  dialog = openSettings();
   penEntry(dialog).click();
   flush();
   nudge();
@@ -1396,7 +1391,7 @@ it("keeps the pen's curve on Done, and Cancel returns to the curve the studio op
   expect(calibration.curve().points[1]!.y).toBe(0.7);
 });
 
-it('saves the edited brush as a new one from the studio header, goes on with it, and Cancel returns to it as saved', async () => {
+it('saves the edited brush as a new one from its settings, goes on with it, and Cancel returns to it as saved', async () => {
   storeParts(['action:brush-editor']);
   mount();
   const { brushTools: tools, library, choosePreset } = wiring.session!.tools;
@@ -1407,9 +1402,9 @@ it('saves the edited brush as a new one from the studio header, goes on with it,
   operators.dispatch('brush.update', { size: 40 });
   flush();
   const before = tools.rememberedChanges('builtin:soft-round');
-  const dialog = openStudio();
-  const title = () => dialog.querySelector('h1')!.textContent;
-  await studioSize(48);
+  const dialog = openSettings();
+  const title = () => dialog.querySelector('h2')!.textContent;
+  await brushSize(48);
   expect(title()).toBe('Soft round');
 
   // Naming asks in place, offering the next free name, selected so typing replaces it; Escape ends only the naming.
@@ -1417,13 +1412,12 @@ it('saves the edited brush as a new one from the studio header, goes on with it,
   let field = nameField(dialog)!;
   expect(field.value).toMatch(/^Soft round \d+$/);
   expect(library.presets().map(({ name }) => name)).not.toContain(field.value);
-  expect(document.activeElement).toBe(field);
+  await vi.waitFor(() => expect(document.activeElement).toBe(field));
   expect([field.selectionStart, field.selectionEnd]).toEqual([0, field.value.length]);
-  expect(button('Cancel')).toBeUndefined();
   const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
   field.dispatchEvent(escape);
   flush();
-  // Kept from the dialog, whose Escape would close the studio.
+  // Kept from the editor, whose Escape would close the settings.
   expect(escape.defaultPrevented).toBe(true);
   expect(nameField(dialog)).toBeNull();
   expect(dialog.isConnected).toBe(true);
@@ -1432,9 +1426,7 @@ it('saves the edited brush as a new one from the studio header, goes on with it,
   saveAsNew(dialog);
   field = nameField(dialog)!;
   field.value = 'Scattered round';
-  field.dispatchEvent(new InputEvent('input', { bubbles: true }));
-  flush();
-  field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  submit(field);
   await vi.waitFor(() => {
     flush();
     expect(title()).toBe('Scattered round');
@@ -1446,15 +1438,15 @@ it('saves the edited brush as a new one from the studio header, goes on with it,
   expect(tools.rememberedChanges('builtin:soft-round')).toEqual(before);
 
   // Cancel returns to the new brush as it was saved, not to the original.
-  await studioSize(60);
+  await brushSize(60);
   click('Cancel');
-  expect(document.querySelector('dialog[aria-label="Brush studio"]')).toBeNull();
+  expect(brushPanel()).toBeNull();
   expect(tools.preset()).toBe(copy.id);
   expect(tools.brush().size).toBe(48);
 
   // Done keeps later edits as ever.
-  openStudio();
-  await studioSize(70);
+  openSettings();
+  await brushSize(70);
   click('Done');
   expect(tools.preset()).toBe(copy.id);
   expect(tools.brush().size).toBe(70);
@@ -1468,26 +1460,24 @@ it('keeps the original brush and the naming when the new brush cannot be saved, 
   await choosePreset('builtin:soft-round', 'brush');
   flush();
   const opened = tools.brush().size;
-  const dialog = openStudio();
-  await studioSize(48);
+  const dialog = openSettings();
+  await brushSize(48);
   const count = library.presets().length;
   wiring.failPutPreset = true;
 
   saveAsNew(dialog);
   const offered = nameField(dialog)!.value;
-  nameField(dialog)!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  submit(nameField(dialog)!);
   await vi.waitFor(() => {
     flush();
     expect(dialog.querySelector('[role="alert"]')?.textContent).toBe(`“${offered}” could not be saved on this device.`);
   });
   expect(nameField(dialog)?.value).toBe(offered);
-  expect(dialog.querySelector('h1')!.textContent).toBe('Soft round');
+  expect(dialog.querySelector('h2')!.textContent).toBe('Soft round');
   expect(tools.preset()).toBe('builtin:soft-round');
   expect(library.presets()).toHaveLength(count);
 
-  // Cancel still returns to the brush as the studio opened it.
-  dialog.querySelector<HTMLButtonElement>('[aria-label="Cancel new brush"]')!.click();
-  flush();
+  // Cancel still returns to the brush as its settings opened.
   click('Cancel');
   expect(tools.brush().size).toBe(opened);
 });
@@ -1522,7 +1512,7 @@ it("shows the pen's raw pressure on the pad as a dot on every copy of the curve,
     })
   );
   mount();
-  const dialog = openStudio();
+  const dialog = openSettings();
   penEntry(dialog).click();
   flush();
   const markers = () => document.querySelectorAll('svg[aria-label="Pressure curve"] circle[class*="marker"]').length;
@@ -1530,7 +1520,7 @@ it("shows the pen's raw pressure on the pad as a dot on every copy of the curve,
   expect([markers(), bars()]).toEqual([0, 0]);
   // jsdom lays nothing out, so the pad draws no canvas of its own: a canvas stands in for its paper.
   const paper = document.createElement('canvas');
-  dialog.querySelector('[aria-label="Drawing pad"] > div')!.append(paper);
+  dialog.querySelector('[aria-label="Drawing pad"]')!.append(paper);
   const pen = (type: string, extra: Record<string, unknown>) => {
     const event = new MouseEvent(type, { bubbles: true });
     for (const [key, value] of Object.entries({ pointerId: 7, pointerType: 'pen', ...extra })) {
@@ -1550,7 +1540,7 @@ it("shows the pen's raw pressure on the pad as a dot on every copy of the curve,
 
   // A new visit starts with an empty histogram.
   click('Done');
-  const again = openStudio();
+  const again = openSettings();
   penEntry(again).click();
   flush();
   expect(histogramBars(again.querySelector('[data-pen-pane]')!)).toBe(0);
@@ -1559,15 +1549,15 @@ it("shows the pen's raw pressure on the pad as a dot on every copy of the curve,
 it('runs the calibration steps on the Pen page from its Measure button, and offers the curve in the box', () => {
   storeParts(['action:brush-editor']);
   mount();
-  const dialog = openStudio();
+  const dialog = openSettings();
   penEntry(dialog).click();
   flush();
   dialog.querySelector<HTMLButtonElement>('[aria-label="Measure pen pressure"]')!.click();
   flush();
   const pane = dialog.querySelector('[data-pen-pane]')!;
   expect(pane.querySelector('[aria-current="step"]')?.getAttribute('aria-label')).toBe('As usual');
-  // The graph stays above the steps, which draw on the pad and have no canvas of their own.
-  expect(pane.querySelector('svg[aria-label="Pressure curve"]')).not.toBeNull();
+  // The steps take the graph's place; they draw on the pad and have no canvas of their own.
+  expect(pane.querySelector('svg[aria-label="Pressure curve"]')).toBeNull();
   expect(pane.querySelector('[data-pen-measure] canvas')).toBeNull();
   expect(wiring.session!.host.windows.isOpen('pressure')).toBe(false);
   pane.querySelector<HTMLButtonElement>('[data-pen-measure] button[aria-label="Cancel"]')!.click();
@@ -1581,24 +1571,23 @@ it('runs the calibration steps on the Pen page from its Measure button, and offe
   expect(partDefinition('value:brush:pressure-curve')?.kind).toBe('value:pen-pressure-curve');
 });
 
-it('opens the studio on the Pen page from the Pressure calibration part, never the old window', () => {
+it('opens the Pen page from the Pressure calibration part, never the old window', () => {
   storeParts(['action:pressure']);
   mount();
   document.querySelector<HTMLButtonElement>('[data-part-kind="action:pressure"] button')!.click();
   flush();
-  const dialog = document.querySelector<HTMLDialogElement>('dialog[aria-label="Brush studio"]')!;
+  const dialog = brushPanel()!;
   expect(dialog).not.toBeNull();
   expect(dialog.querySelector('[data-pen-pane] svg[aria-label="Pressure curve"]')).not.toBeNull();
-  expect(penEntry(dialog).getAttribute('aria-current') ?? penEntry(dialog).getAttribute('aria-selected')).toBeTruthy();
   expect(dialog.querySelector('[aria-current="step"]')).toBeNull();
   expect(wiring.session!.host.windows.isOpen('pressure')).toBe(false);
   click('Done');
 
-  // The Brush settings part still opens the studio on its first category.
+  // The Brush settings part still opens the settings.
   storeParts(['action:brush-editor']);
   dispose?.();
   mount();
-  expect(openStudio().querySelector('[data-pen-pane]')).toBeNull();
+  expect(openSettings().querySelector('[data-pen-pane]')).toBeNull();
 });
 
 it("measures from the board's curve in the studio, on its pad, and Cancel brings back the curve it opened with", () => {
@@ -1620,12 +1609,11 @@ it("measures from the board's curve in the studio, on its pad, and Cancel brings
   flush();
   document.querySelector<HTMLButtonElement>('[data-panel] [aria-label="Measure pen pressure"]')!.click();
   flush();
-  const dialog = document.querySelector<HTMLDialogElement>('dialog[aria-label="Brush studio"]')!;
+  const dialog = brushPanel()!;
   const pane = dialog.querySelector('[data-pen-pane]')!;
   const steps = () =>
     [...pane.querySelectorAll('ol[aria-label="Steps"] > li')].map((step) => step.getAttribute('aria-current'));
   const meter = () => Number(pane.querySelector('[role="progressbar"]')!.getAttribute('aria-valuenow'));
-  const bars = () => histogramBars(pane);
   expect(steps()).toEqual(['step', null, null]);
   expect(wiring.session!.host.windows.isOpen('pressure')).toBe(false);
   // No sentence tells what to do: the steps' block has no text at all.
@@ -1633,7 +1621,7 @@ it("measures from the board's curve in the studio, on its pad, and Cancel brings
 
   // jsdom lays nothing out, so the pad draws no canvas of its own: a canvas stands in for its paper.
   const paper = document.createElement('canvas');
-  dialog.querySelector('[aria-label="Drawing pad"] > div')!.append(paper);
+  dialog.querySelector('[aria-label="Drawing pad"]')!.append(paper);
   const stroke = (pressure: (t: number) => number, pointerType = 'pen') => {
     const samples = Array.from({ length: 250 }, (_, index) => ({
       timeStamp: index * 4,
@@ -1654,11 +1642,10 @@ it("measures from the board's curve in the studio, on its pad, and Cancel brings
     send('pointerup', { timeStamp: 1000, pressure: 0 });
   };
   stroke(() => 1, 'touch');
-  expect([meter(), bars()]).toEqual([0, 0]);
+  expect(meter()).toBe(0);
   expect(pane.querySelector('[aria-label="Pen only"]')).not.toBeNull();
   stroke((t) => 0.4 + 0.3 * t);
   expect(meter()).toBeGreaterThan(200);
-  expect(bars()).toBeGreaterThan(0);
   expect(pane.querySelector('[aria-label="Pen only"]')).toBeNull();
   for (const [count, pressure] of [
     [4, (t: number) => 0.4 + 0.3 * t],
@@ -1684,8 +1671,8 @@ it("measures from the board's curve in the studio, on its pad, and Cancel brings
   // Done keeps a measured curve.
   document.querySelector<HTMLButtonElement>('[data-panel] [aria-label="Measure pen pressure"]')!.click();
   flush();
-  const again = document.querySelector<HTMLDialogElement>('dialog[aria-label="Brush studio"]')!;
-  again.querySelector('[aria-label="Drawing pad"] > div')!.append(paper);
+  const again = brushPanel()!;
+  again.querySelector('[aria-label="Drawing pad"]')!.append(paper);
   for (const [count, pressure] of [
     [5, (t: number) => 0.4 + 0.3 * t],
     [2, (t: number) => 0.75 + 0.1 * t],
@@ -1707,7 +1694,7 @@ it("measures from the board's curve in the studio, on its pad, and Cancel brings
 it("Escape in a studio row's keypad closes the keypad and keeps the studio open", () => {
   storeParts(['action:brush-editor']);
   mount();
-  const dialog = openStudio();
+  const dialog = openSettings();
   const chip = dialog.querySelector<HTMLElement>('[data-part-kind="value:brush:flow"] [data-value-chip]')!;
   pointer(chip, 'pointerdown', 0, 0);
   pointer(chip, 'pointerup', 0, 0);
@@ -1718,13 +1705,13 @@ it("Escape in a studio row's keypad closes the keypad and keeps the studio open"
   flush();
   expect(escape.defaultPrevented).toBe(true);
   expect(dialog.querySelector('[popover][role="dialog"]')).toBeNull();
-  expect(document.querySelector('dialog[aria-label="Brush studio"]')).toBe(dialog);
+  expect(brushPanel()).toBe(dialog);
 });
 
 it("Enter on a studio row's grip puts the part on the board without dragging", () => {
   storeParts(['action:brush-editor']);
   mount(28);
-  const dialog = openStudio();
+  const dialog = openSettings();
   const grip = dialog.querySelector<HTMLElement>('[aria-label="Put Flow on the board"]')!;
   grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
   flush();
@@ -1733,13 +1720,13 @@ it("Enter on a studio row's grip puts the part on the board without dragging", (
   expect(placed!.closest<HTMLElement>('[data-part]')!.style.width).toBe('156px');
   expect(placed!.closest('[data-panel]')!.getAttribute('data-panel')).not.toBe('test-panel');
   expect(dialog.querySelector('[aria-label="Put Flow on the board"][aria-pressed="true"]')).not.toBeNull();
-  expect(document.querySelector('dialog[aria-label="Brush studio"]')).toBe(dialog);
+  expect(brushPanel()).toBe(dialog);
 });
 
 it("takes a part off the board by its studio pin and puts it back where it was", () => {
   storeParts(['action:brush-editor', 'value:opacity']);
   mount(28);
-  const dialog = openStudio();
+  const dialog = openSettings();
   const part = () => document.querySelector<HTMLElement>('[data-panel="test-panel"] [data-part-kind="value:opacity"]');
   const place = part()!.closest<HTMLElement>('[data-part]')!.style.cssText;
   const grip = dialog.querySelector<HTMLElement>('[aria-label="Put Opacity on the board"]')!;
@@ -1755,21 +1742,6 @@ it("takes a part off the board by its studio pin and puts it back where it was",
   expect(grip.getAttribute('aria-pressed')).toBe('false');
   tap();
   expect(part()!.closest<HTMLElement>('[data-part]')!.style.cssText).toBe(place);
-});
-
-it("marks the chosen category on the sidebar's sliding pill, with no sidebar style to choose", () => {
-  storeParts(['action:brush-editor']);
-  localStorage.setItem('paint.brushStudio.sidebar', 'joined');
-  mount();
-  const dialog = openStudio();
-  expect(dialog.querySelector('[aria-label="Sidebar style (trial)"]')).toBeNull();
-  expect(dialog.querySelector('[data-sidebar]')).toBeNull();
-  category(dialog, 'Brush tip');
-  const chosen = [...dialog.querySelectorAll<HTMLElement>('nav button[aria-current="page"]')];
-  expect(chosen.map((row) => row.dataset.item)).toEqual(['brush-tip']);
-  // The pill lies in the list itself, ahead of its rows; no joined shape is drawn.
-  expect(dialog.querySelector('nav > span[aria-hidden="true"]:first-child')).not.toBeNull();
-  expect(dialog.querySelector('[data-join]')).toBeNull();
 });
 
 it('opens Options from its part and from the File menu, and closes it with Done, Escape and the back gesture', () => {
@@ -1823,22 +1795,18 @@ it('closes the ABR viewer with Back instead of opening the catalog over it', () 
   expect(optionsSheet()).toBeNull();
 });
 
-it('closes the topmost modal first on Escape: the studio opened over the catalog, then the catalog', () => {
+it('closes the topmost first on Escape: the Menu, then the brush panel under it', () => {
   storeParts(['action:options', 'action:brush-editor']);
   mount();
-  const catalog = openOptions();
-  expect(catalog.open).toBe(true);
-  wiring.services!.operators.dispatch('studio.openBrushEditor');
-  flush();
-  const studio = document.querySelector<HTMLDialogElement>('dialog[aria-label="Brush studio"]')!;
-  expect(studio.open).toBe(true);
-
-  pressShortcut('Escape');
-  expect(document.querySelector('dialog[aria-label="Brush studio"]')).toBeNull();
-  expect(optionsSheet()).toBe(catalog);
+  openSettings();
+  expect(openOptions().open).toBe(true);
 
   pressShortcut('Escape');
   expect(optionsSheet()).toBeNull();
+  expect(brushPanel()).not.toBeNull();
+
+  pressShortcut('Escape');
+  expect(brushPanel()).toBeNull();
 });
 
 it('builds a UI event on one sent earlier in the same task: an Escape right after an open closes it', () => {
@@ -1848,7 +1816,7 @@ it('builds a UI event on one sent earlier in the same task: an Escape right afte
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   flush();
 
-  expect(document.querySelector('dialog[aria-label="Brush studio"]')).toBeNull();
+  expect(brushPanel()).toBeNull();
   expect(optionsSheet()).toBeNull();
 });
 
@@ -2073,39 +2041,39 @@ function typeValue(part: HTMLElement, digits: string) {
   }
 }
 
-/** Chooses the category named `name` in the studio's sidebar. */
-function category(dialog: HTMLElement, name: string) {
-  [...dialog.querySelectorAll<HTMLElement>('nav button')]
-    .find((element) => element.textContent?.includes(name))!
-    .click();
+/** Chooses the settings category `name`. */
+function category(panel: HTMLElement, name: string) {
+  panel.querySelector<HTMLElement>(`nav button[aria-label="${name}"]`)!.click();
   flush();
 }
 
-/** Makes the brush `size` px through the open studio's document, as its Size row does, and waits for the edit. */
-async function studioSize(size: number) {
+/** Makes the brush `size` px through the open settings' document, as its Size row does, and waits for the edit. */
+async function brushSize(size: number) {
   const editor = wiring.session!.commands.brushStudio;
   expect(await editor.update(getBrushSetting('size')!.write(editor.view()!, size as never))).toBe(true);
   flush();
 }
 
-/** Presses the studio header's "Save as new". */
+/** Presses the settings' "Save as new brush". */
 function saveAsNew(dialog: HTMLElement) {
   dialog.querySelector<HTMLButtonElement>('[aria-label="Save as new brush"]')!.click();
   flush();
 }
 
-/** The field naming a new brush in the studio's header, while it asks. */
+/** Sends the form of `field`, as Enter in it does. */
+function submit(field: HTMLInputElement) {
+  field.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  flush();
+}
+
+/** The field naming a new brush, while the settings ask. */
 function nameField(dialog: HTMLElement) {
   return dialog.querySelector<HTMLInputElement>('input[aria-label="New brush name"]');
 }
 
-/** The sidebar entry of the pen's page in the studio's "Pen" group. */
-function penEntry(dialog: HTMLElement) {
-  const entry = [...dialog.querySelectorAll<HTMLElement>('nav button')].find(
-    (element) => element.querySelector('span span')?.textContent === 'Pressure'
-  );
-  expect(entry).toBeDefined();
-  return entry!;
+/** The entry of the Pen page beside the settings' categories. */
+function penEntry(panel: HTMLElement) {
+  return panel.querySelector<HTMLElement>('nav button[aria-label="Pen pressure"]')!;
 }
 
 /** How many bars the pressure curves in `scope` draw: their histogram paths' rectangles, one per non-empty bin. */
@@ -2129,13 +2097,16 @@ function graphPointer(graph: Element, type: string, raw: number, value: number) 
   flush();
 }
 
-/** Opens the brush studio through the "Brush settings" part on the board and returns its dialog. */
-function openStudio() {
+/** Opens the brush's settings through the "Brush settings" part on the board and returns their panel. */
+function openSettings() {
   document.querySelector<HTMLButtonElement>('[data-part-kind="action:brush-editor"] button')!.click();
   flush();
-  const dialog = document.querySelector<HTMLDialogElement>('dialog[aria-label="Brush studio"]');
-  expect(dialog).not.toBeNull();
-  return dialog!;
+  expect(brushPanel()?.getAttribute('aria-label')).toBe('Brush settings');
+  return brushPanel()!;
+}
+
+function brushPanel() {
+  return document.querySelector<HTMLElement>('[data-brush-panel]');
 }
 
 /** Writes a small, known board without using the live session or the app's stored drawing. */
@@ -2691,7 +2662,7 @@ it('redraws a brush tile with the brush as edited in the studio, marked modified
   expect(tile().getAttribute('aria-label')).toBe('Soft round');
   const painted = wiring.sampleUpdates.mock.calls.length;
 
-  const dialog = openStudio();
+  const dialog = openSettings();
   const editor = wiring.session!.commands.brushStudio;
   expect(await editor.update(getBrushSetting('flow')!.write(editor.view()!, 20 as never))).toBe(true);
   flush();
@@ -2749,40 +2720,17 @@ it('shows SelectionActions in Lasso and returns directly to brush when tapping B
   flush();
   expect(session.tools.tool()).toBe('brush');
   expect(document.querySelector('[role="toolbar"][aria-label="Selection actions"]')).toBeNull();
-  expect(document.querySelector('[aria-label="Brush sets"]')).toBeNull();
+  expect(brushPanel()).toBeNull();
   brushesButton().click();
   flush();
-  expect(document.querySelector('[aria-label="Brush sets"]')).not.toBeNull();
-});
-
-it('tells how to keep a setting on the board until one has been put there from the studio', () => {
-  storeParts(['action:brush-editor']);
-  mount();
-  let dialog = openStudio();
-  const hint = () => dialog.querySelector('[data-pin-hint]');
-  expect(hint()!.textContent).toBe('Tap or drag  to keep a setting on the board');
-  expect(hint()!.querySelector('svg')).not.toBeNull();
-  const grip = dialog.querySelector<HTMLElement>('[aria-label="Put Flow on the board"]')!;
-  expect(grip.querySelector('svg')).not.toBeNull();
-  expect(grip.title).toBe('Tap or drag to keep Flow on the board');
-  grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-  flush();
-  expect(hint()).toBeNull();
-  expect(localStorage.getItem(pinHintStorageName)).toBe('1');
-
-  click('Done');
-  dispose?.();
-  dispose = undefined;
-  mount();
-  dialog = openStudio();
-  expect(hint()).toBeNull();
+  expect(brushPanel()!.getAttribute('aria-label')).toBe('Brushes');
 });
 
 it("names a studio row by the setting's own label under its section, and its part on the board by its full name", () => {
   storeParts(['action:brush-editor']);
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1024, 768));
   mount();
-  const dialog = openStudio();
+  const dialog = openSettings();
   category(dialog, 'Shape dynamics');
   const row = dialog.querySelector<HTMLElement>('[data-part-kind="value:brush:abr-shapeDynamics-sizeJitter"]')!;
   expect(row.textContent).toContain('Jitter');
@@ -2803,18 +2751,18 @@ it('makes every studio row at least a finger high, and its grip as wide', () => 
   expect(rule).toMatch(/height: max\(var\(--lego-cell\), var\(--lego-hit-size\)\);/);
 });
 
-it('keeps the board working while the brush studio fails, and Close lets it open afresh', () => {
+it('keeps the board working while the brush panel fails, and Close lets it open afresh', () => {
   storeParts(['action:brush-editor', 'action:undo']);
   mount();
-  wiring.failing = 'studio';
+  wiring.failing = 'brushes';
   document.querySelector<HTMLButtonElement>('[data-part-kind="action:brush-editor"] button')!.click();
   flush();
-  expect(document.querySelector('[aria-label="The brush studio failed"]')).not.toBeNull();
+  expect(document.querySelector('[aria-label="The brush panel failed"]')).not.toBeNull();
   expect(document.querySelector('[data-part-kind="action:undo"]')).not.toBeNull();
   wiring.failing = undefined;
   click('Close');
-  expect(document.querySelector('[aria-label="The brush studio failed"]')).toBeNull();
-  openStudio();
+  expect(document.querySelector('[aria-label="The brush panel failed"]')).toBeNull();
+  openSettings();
 });
 
 it('keeps the editor when the board fails and brings the board back with Reset layout', () => {
@@ -2899,7 +2847,7 @@ it("cancels a part lifted from the studio's row on the top capsule, without Edit
     return new DOMRect(0, 0, 1024, 768);
   });
   mount(28);
-  const dialog = openStudio();
+  const dialog = openSettings();
   const grip = dialog.querySelector<HTMLElement>('[aria-label="Put Flow on the board"]')!;
   pointer(grip, 'pointerdown', 20, 200);
   pointer(grip, 'pointermove', 300, 400);
@@ -3039,11 +2987,11 @@ it('sees each UI transition at once: modals opened in one event close topmost fi
   mount();
   // No flush between the opens and the Escape: each reads the state the previous one left.
   wiring.services!.operators.dispatch('studio.openOptions');
-  wiring.services!.operators.dispatch('studio.openBrushEditor');
+  wiring.services!.operators.dispatch('studio.openAbrViewer');
   const escape = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
   window.dispatchEvent(escape);
   flush();
-  expect(document.querySelector('dialog[aria-label="Brush studio"]')).toBeNull();
+  expect(document.querySelector<HTMLDialogElement>('dialog[aria-label="ABR brush editor"]')?.open ?? false).toBe(false);
   expect(optionsSheet()?.open).toBe(true);
 
   // Entering edit mode and pressing Back in one event leaves edit mode again.
@@ -3085,10 +3033,10 @@ it('measures the GPU faces after each UI transition, never for a no-op, and neve
   const operators = wiring.services!.operators;
   const steps: [string, () => void][] = [
     ['open Options', () => operators.dispatch('studio.openOptions')],
-    ['open the studio over it', () => operators.dispatch('studio.openBrushEditor')],
-    ['measure in the open studio', () => operators.dispatch('studio.openPen', { measure: true })],
-    ['Escape the studio', () => pressShortcut('Escape')],
+    ['open the brush settings', () => operators.dispatch('studio.openBrushEditor')],
+    ['turn to the Pen page', () => operators.dispatch('studio.openPen', { measure: true })],
     ['Escape Options', () => pressShortcut('Escape')],
+    ['Escape the brush panel', () => pressShortcut('Escape')],
     ['open the ABR viewer', () => operators.dispatch('studio.openAbrViewer')],
     ['Escape the viewer', () => pressShortcut('Escape')]
   ];

@@ -1,6 +1,7 @@
 import { studioBrushRecipe } from '../composition/studioBrushRecipe';
 import { generatePreviewTip } from '@app-game/abr-brush/physical-tip';
 import { syntheticPath, type PreviewPoint } from '@app-game/abr-brush/stroke';
+import type { AbrBrushSettings } from '@app-game/abr-paint/engine';
 import { createBrushResources } from '@app-game/abr-paint/resources';
 import { initAbr } from '@app-game/abr-parser';
 import { TILE_SIZE, type Sample } from '../brush';
@@ -11,7 +12,7 @@ import type { Layer } from '../document';
 import { createPaintRenderer } from '../gpu/renderer';
 import { pressureMapping } from '../pressureCurve';
 import { polygonSelection } from '../selectionMask';
-import { retouchFixture } from './fixture';
+import { barsFixture, retouchFixture } from './fixture';
 import { preparePreview } from './prepare';
 import type { PreviewConfiguration, PreviewJob, PreviewReply } from './protocol';
 import { createPreviewResourceCache } from './resourceCache';
@@ -248,8 +249,9 @@ function previewLayers(
   id: number,
   brush: ReturnType<typeof preparePreview>['brush']
 ) {
-  const width = Math.ceil(configuration.width / configuration.dpr);
-  const height = Math.ceil(configuration.height / configuration.dpr);
+  // One pixel past the edge: a sample of a broken number of document pixels would show the ground through its last ones.
+  const width = Math.ceil(configuration.width / configuration.dpr) + 1;
+  const height = Math.ceil(configuration.height / configuration.dpr) + 1;
   const { background } = configuration;
   const prefix = `preview-${id}`;
   const layerFrom = (pixels: Uint8Array, name: string): Layer => {
@@ -276,7 +278,7 @@ function previewLayers(
     solid.set([...rgb, 255], i);
   }
   const paper = layerFrom(solid, 'background');
-  const tool = configuration.kind === 'abr' ? configuration.input.values.tool : undefined;
+  const tool = configuration.kind === 'abr' ? configuration.input.values.tool : abrTool(brush);
   if (previewErases(brush, tool)) {
     // A light checkerboard under a mid-tone wash: what the stroke erases shows as transparency on any paper.
     const checker = blank();
@@ -299,14 +301,25 @@ function previewLayers(
   let layer: Layer;
   const layers = [paper];
   if (tool && ['MixB', 'SmTl', 'ShTl', 'BlTl'].includes(tool.type)) {
-    const fixture = retouchFixture(width, height, 1);
-    layers.push(layerFrom(fixture.below, 'below'));
-    layer = layerFrom(fixture.layer, 'paint');
+    // These tools work on the paint that is there: over nothing most of them show nothing.
+    if (configuration.kind === 'abr') {
+      const fixture = retouchFixture(width, height, 1);
+      layers.push(layerFrom(fixture.below, 'below'));
+      layer = layerFrom(fixture.layer, 'paint');
+    } else {
+      layer = layerFrom(barsFixture(width, height, rgb), 'paint');
+    }
   } else {
     layer = { id: `${prefix}-paint`, name: 'Stroke', opacity: 1, visible: true, blend: 'normal', tiles: new Map() };
   }
   layers.push(layer);
   return { layers, layer, historySource: undefined };
+}
+
+/** The Photoshop tool a Paint brush was imported with, or `undefined` for Paint's own brushes. */
+function abrTool(brush: ReturnType<typeof preparePreview>['brush']) {
+  const settings = brush.engine?.settings as Partial<AbrBrushSettings> | undefined;
+  return settings?.values?.tool;
 }
 
 /** The mid-tone, as RGB, that an erasing preview's paint is mostly made of; see `previewLayers`. */

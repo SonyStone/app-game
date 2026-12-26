@@ -2,58 +2,22 @@
 .settings.settings {
   --studio-text: 13px;
 
-  display: block;
+  display: grid;
   flex: 1;
+  grid-template: minmax(0, 1fr) / var(--panel-control) minmax(0, 1fr);
+  grid-template-areas: none;
+  gap: 8px;
   height: auto;
   min-height: 0;
   padding: 0 8px 8px;
-  overflow: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
+  overflow: hidden;
   background: none;
   color: var(--column-ink);
-
-  &[data-look='tabs'] {
-    display: grid;
-    grid-template: minmax(0, 1fr) / var(--panel-control) minmax(0, 1fr);
-    grid-template-areas: none;
-    gap: 8px;
-    overflow: hidden;
-  }
 }
 
 .settings .rows.rows {
   padding: 0;
   overflow: visible;
-}
-
-.section > .rows.rows {
-  padding-bottom: 12px;
-}
-
-.settings .heading {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: var(--panel-control);
-  padding: 0 4px;
-  background: var(--panel-ground, var(--sheet-color));
-  font-weight: 600;
-
-  > small {
-    flex: 1;
-    overflow: hidden;
-    color: var(--column-quiet);
-    font-size: 11px;
-    font-weight: 400;
-    text-align: right;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
 }
 
 .tabs {

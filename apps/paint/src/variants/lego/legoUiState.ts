@@ -9,19 +9,18 @@ import type { CatalogTarget } from './PartsTray';
  *
  * Rules:
  * - Opening a closed modal appends it on top; opening an open one updates its payload in place, never restacking it.
- * - Closing the brush studio drops its measurement with it; `openPen` starts on the Pen page only on a new open, and
- *   a measurement request is accepted while the studio is already open.
  * - An ordinary ABR viewer close keeps its lazy content mounted for a fast reopen; `abrViewerFailed` (its region
  *   boundary's Close) unmounts it.
  * - Showing the popup that is open, with the same payload over the same rectangle, changes nothing, however the
  *   caller built the event's objects.
- * - A kept popup (`keepPopup`) stays while the canvas is drawn on, until Done, Escape, another popup or a swatch panel.
  * - Options and the ABR viewer close the popup as they open.
- * - The brush panel stays while the drawing and the board are used, until Done, Escape or its own control; Zen mode, a workspace
- *   switch and edit mode close it, as they close the popup.
+ * - The brush panel turns its pages in one place. Its settings and its Pen page stay while the drawing and the board are
+ *   used, until Done, Escape or their own control, and so does its library once it is kept (`keepBrushPanel`); else the
+ *   library goes with a press beside it. Zen mode, a workspace switch and edit mode close the panel, as they close the
+ *   popup. Leaving the Pen page drops its measurement.
  * - A workspace switch closes the popup and the swatch panel, keeping edit mode and Menu.
  * - Entering or leaving edit mode closes the popup, the swatch panel and Menu.
- * - The pen menu opens with nothing else over the board but a kept popup, and closes with a change of edit mode, a
+ * - The pen menu opens with nothing else over the board but the brush panel, and closes with a change of edit mode, a
  *   workspace switch and, while the board is used, any modal opening. Editing from Zen mode starts with its plate out.
  * - Zen mode hides the board, so it closes what is open over it, and leaves edit mode; edit mode shows the board and
  *   gives the drawing back to Zen mode when it ends.
@@ -38,28 +37,6 @@ export function reduceLegoUi(state: LegoUi, event: LegoUiEvent): LegoUi {
 
     case 'closeCatalog':
       return closeModal(state, 'catalog');
-
-    case 'openBrushStudio': {
-      const open = openLegoModal(state, 'brushStudio');
-      return openModal(state, { kind: 'brushStudio', startOnPen: false, measuring: open?.measuring ?? false });
-    }
-
-    case 'openPen': {
-      const open = openLegoModal(state, 'brushStudio');
-      if (open) {
-        return event.measure && !open.measuring ? openModal(state, { ...open, measuring: true }) : state;
-      }
-
-      return openModal(state, { kind: 'brushStudio', startOnPen: true, measuring: event.measure });
-    }
-
-    case 'setMeasuring': {
-      const open = openLegoModal(state, 'brushStudio');
-      return open && open.measuring !== event.measuring ? openModal(state, { ...open, measuring: event.measuring }) : state;
-    }
-
-    case 'closeBrushStudio':
-      return closeModal(state, 'brushStudio');
 
     case 'openAbrViewer': {
       const opened = openModal(withoutPopup(state), { kind: 'abrViewer' });
@@ -86,9 +63,6 @@ export function reduceLegoUi(state: LegoUi, event: LegoUiEvent): LegoUi {
     case 'showPopup':
       return samePopup(state.popup, event.popup) ? state : { ...state, popup: event.popup };
 
-    case 'keepPopup':
-      return state.popup && !state.popup.kept ? { ...state, popup: { ...state.popup, kept: true } } : state;
-
     case 'closePopup':
       return withoutPopup(state);
 
@@ -98,11 +72,28 @@ export function reduceLegoUi(state: LegoUi, event: LegoUiEvent): LegoUi {
         return withoutBrushPanel(state);
       }
 
-      return {
-        ...withoutPenMenu(withoutPanel(withoutPopup(state))),
-        brushPanel: { page, anchor: state.brushPanel?.anchor ?? anchor }
-      };
+      return turnBrushPanel(state, { page, anchor });
     }
+
+    case 'openPen': {
+      const { measure, anchor } = event;
+      const open = state.brushPanel;
+      return open?.page === 'pen' && (open.measuring || !measure)
+        ? state
+        : turnBrushPanel(state, { page: 'pen', anchor, ...(measure && { measuring: true }) });
+    }
+
+    case 'setMeasuring': {
+      const { brushPanel: open } = state;
+      return open?.page === 'pen' && !!open.measuring !== event.measuring
+        ? { ...state, brushPanel: { ...open, measuring: event.measuring } }
+        : state;
+    }
+
+    case 'keepBrushPanel':
+      return state.brushPanel && !!state.brushPanel.kept !== event.kept
+        ? { ...state, brushPanel: { ...state.brushPanel, kept: event.kept } }
+        : state;
 
     case 'closeBrushPanel':
       return withoutBrushPanel(state);
@@ -112,14 +103,14 @@ export function reduceLegoUi(state: LegoUi, event: LegoUiEvent): LegoUi {
         return state;
       }
 
-      return { ...(event.owner !== undefined && state.popup?.kept ? withoutPopup(state) : state), openPanel: event.owner };
+      return { ...state, openPanel: event.owner };
 
     case 'togglePenMenu':
       if (state.penMenu) {
         return state.openPanel === undefined ? withoutPenMenu(state) : withoutPanel(state);
       }
 
-      return { ...withoutPanel(state.popup?.kept ? state : withoutPopup(state)), penMenu: event.at };
+      return { ...withoutPanel(withoutPopup(state)), penMenu: event.at };
 
     case 'closePenMenu':
       return withoutPenMenu(state);
@@ -147,17 +138,26 @@ export type LegoUi = {
   /** The popup over the board and the rectangle of the part it opened from. */
   popup: LegoPopup | undefined;
   /** The brush panel's page while it is open, and what called it; see `BrushPanel`. */
-  brushPanel: { page: 'library' | 'settings'; anchor?: Rect } | undefined;
+  brushPanel: LegoBrushPanel | undefined;
   /** Whether the ABR viewer's lazy content is mounted, open or kept closed after its first open. */
   abrMounted: boolean;
+};
+
+/** The open brush panel; see `BrushPanel`. */
+export type LegoBrushPanel = {
+  page: 'library' | 'settings' | 'pen';
+  /** What called it, in board pixels: a control, or without a size the place of the pen. */
+  anchor?: Rect;
+  /** The Pen page runs the pressure calibration. */
+  measuring?: boolean;
+  /** The library stays open beside the drawing, to try its brushes. */
+  kept?: boolean;
 };
 
 /** A modal dialog with what it opened on. */
 export type LegoModal =
   /** Menu on `target`'s section. */
   | { kind: 'catalog'; target: CatalogTarget }
-  /** The brush studio, opened on its Pen page or not, running pen calibration or not. */
-  | { kind: 'brushStudio'; startOnPen: boolean; measuring: boolean }
   /** The ABR brush file viewer. */
   | { kind: 'abrViewer' };
 
@@ -176,8 +176,6 @@ export type LegoPopup = {
   opener?: Element;
   /** Lies over this point, in board pixels, instead of beside `rect`: the popup takes the place of the pen menu. */
   at?: Point;
-  /** Stays open while the user draws or uses the board, as a companion of the drawing. */
-  kept?: boolean;
 };
 
 /** What can happen to the LEGO studio's UI; see `reduceLegoUi`. */
@@ -186,13 +184,6 @@ export type LegoUiEvent =
   /** Menu on its Interface section, as the Options part and File → Options open it. */
   | { type: 'openOptions' }
   | { type: 'closeCatalog' }
-  /** The brush studio, on its first page. */
-  | { type: 'openBrushStudio' }
-  /** The brush studio on its Pen page, as the pressure parts open it; `measure` runs the calibration steps. */
-  | { type: 'openPen'; measure: boolean }
-  /** The studio's Pen page starting or ending calibration; ignored while the studio is closed. */
-  | { type: 'setMeasuring'; measuring: boolean }
-  | { type: 'closeBrushStudio' }
   | { type: 'openAbrViewer' }
   | { type: 'closeAbrViewer' }
   /** The viewer's region boundary closed after a failure: the viewer unmounts. */
@@ -202,12 +193,16 @@ export type LegoUiEvent =
   /** The active workspace is about to change. */
   | { type: 'switchWorkspace' }
   | { type: 'showPopup'; popup: LegoPopup }
-  /** Keeps the open popup beside the drawing: an outside press no longer closes it. */
-  | { type: 'keepPopup' }
   /** Closes the popup, as Done, an outside press or its region boundary does. */
   | { type: 'closePopup' }
   /** Opens the brush panel on `page` beside `anchor`, or closes it when it shows that page; a page change keeps its place. */
-  | { type: 'toggleBrushPanel'; page: 'library' | 'settings'; anchor?: Rect }
+  | { type: 'toggleBrushPanel'; page: LegoBrushPanel['page']; anchor?: Rect }
+  /** The brush panel on its Pen page, as the pressure parts open it; `measure` runs the calibration steps. */
+  | { type: 'openPen'; measure: boolean; anchor?: Rect }
+  /** The Pen page starting or ending calibration; ignored while it does not show. */
+  | { type: 'setMeasuring'; measuring: boolean }
+  /** Keeps the library beside the drawing, where a press beside it no longer closes it, or lets it go again. */
+  | { type: 'keepBrushPanel'; kept: boolean }
   | { type: 'closeBrushPanel' }
   | { type: 'setOpenPanel'; owner: string | undefined }
   /** Calls the pen menu to `at`, in board pixels, puts the open one away, or goes back to it from its folder. */
@@ -218,12 +213,13 @@ export type LegoUiEvent =
   | { type: 'closeTopmost' };
 
 /**
- * Whether a panel lies over the drawing that a press on the drawing puts away: a popup, a swatch's panel or the pen
- * menu. A popup kept beside the drawing stays, and a note only tells something.
+ * Whether a panel lies over the drawing that a press on the drawing puts away: a popup, a swatch's panel, the pen menu or
+ * the brush library. A library kept beside the drawing stays, and a note only tells something.
  */
 export function coversDrawing(state: LegoUi) {
-  const popup = state.popup && !state.popup.kept && state.popup.popup.kind !== 'note';
-  return state.layout === 'live' && (!!popup || state.openPanel !== undefined || state.penMenu !== undefined);
+  const popup = state.popup && state.popup.popup.kind !== 'note';
+  const library = state.brushPanel?.page === 'library' && !state.brushPanel.kept;
+  return state.layout === 'live' && (!!popup || library || state.openPanel !== undefined || state.penMenu !== undefined);
 }
 
 /** The UI as the studio opens: live, nothing open. */
@@ -311,6 +307,15 @@ function setLayout(state: LegoUi, layout: LegoUi['layout']): LegoUi {
   }
 
   return { ...cleared, layout, penMenu: layout === 'editing' && state.zen ? { x: 0, y: 0 } : undefined };
+}
+
+/** Shows the brush panel's page `next` where the panel stands, else beside what called it. */
+function turnBrushPanel(state: LegoUi, next: LegoBrushPanel): LegoUi {
+  const { anchor, kept } = state.brushPanel ?? {};
+  return {
+    ...withoutPenMenu(withoutPanel(withoutPopup(state))),
+    brushPanel: { ...next, anchor: anchor ?? next.anchor, ...(kept && { kept }) }
+  };
 }
 
 function withoutBrushPanel(state: LegoUi): LegoUi {

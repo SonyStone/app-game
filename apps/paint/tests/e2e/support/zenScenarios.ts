@@ -75,9 +75,9 @@ export async function runZenScenarios(
     await t.click('Choose preset', 'tap', page.locator('[role="listbox"] [role="option"][aria-selected="false"]').first());
     await expect.poll(async () => (await state()).brush.id).not.toBe(id);
   });
-  await scenario(['brush-settings', 'Open Brush Studio', 'core', 1], async (t) => {
+  await scenario(['brush-settings', 'Open brush settings', 'core', 1], async (t) => {
     await t.strokePenMenu('Brush settings', 'menu', button('brush-settings'));
-    await expect(page.getByRole('dialog', { name: 'Brush studio' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Brush settings' })).toBeVisible();
   });
   await scenario(['new-layer', 'Create a new layer', 'layers', 1], async (t) => {
     const before = (await state()).layers.length;
@@ -144,7 +144,7 @@ export async function runZenScenarios(
       expect(await page.evaluate(() => window.__paintDebug!.getLayerTileHashes())).not.toEqual(before);
     }
 
-    await page.getByRole('button', { name: 'Done', exact: true }).click();
+    await page.getByRole('region', { name: 'Brushes' }).getByRole('button', { name: 'Close', exact: true }).click();
     await page.evaluate(() => window.__paintDebug!.dispatch('brush.usePreset', { id: 'builtin:soft-round' }));
   });
   // On the tablet the screenshot comes from the share sheet and goes back to it.

@@ -1,6 +1,5 @@
 import type { PaintSymmetry } from '@app-game/paint-core/symmetry';
 import { For, merge, Show } from 'solid-js';
-import { BrushLibraryView } from '../../../features/brush-library';
 import { dispatchPropertyWrite } from '../../../features/operators';
 import { isPicture } from '../../../features/pictures';
 import { path, symmetryModeSchema } from '../../../features/properties';
@@ -90,6 +89,7 @@ export const actionParts = [
     section: 'Tools',
     label: 'Brushes',
     icon: 'brush',
+    opensPanel: true,
     endsMenu: true,
     defaultSpan: { columns: 3, rows: 1 },
     needs: (s, f) =>
@@ -105,91 +105,7 @@ export const actionParts = [
           f.onPopup(anchor, { kind: 'part', partKind: f.kind });
         })
       }),
-    View: PresetPart,
-    popup: {
-      needs: (s, f) => {
-        return {
-          /** The brushes as they draw now, so a sample follows the brush's unsaved edits. */
-          get presets() {
-            return s.presets.listed().map(s.presets.drawn);
-          },
-          resources: s.presets.resources,
-          modified: s.presets.modified,
-          own: {
-            get deleting() {
-              return s.presets.own.deleting();
-            },
-            rename: f.command(s.presets.own.rename),
-            remove: f.command(s.presets.own.remove),
-            undo: f.command(s.presets.own.undo)
-          },
-          get recent() {
-            return s.presets.recent();
-          },
-          favorites: {
-            get ids() {
-              return s.presets.favorites.ids();
-            },
-            toggle: f.command(s.presets.favorites.toggle)
-          },
-          companion: s.workspace.keepPopup && {
-            get on() {
-              return s.workspace.popupKept?.() ?? false;
-            },
-            keep: f.command(s.workspace.keepPopup),
-            done: f.onDone
-          },
-          get preset() {
-            return s.tools.preset();
-          },
-          get disabled() {
-            return !s.document.ready();
-          },
-          onEditBrush: f.command(() => {
-            f.onDone();
-            void s.operators.dispatch('studio.openBrushEditor', undefined, { source: 'part' });
-          }),
-          onImportFile: f.command((file: File) => s.operators.dispatch('brush.importFile', { file }, { source: 'part' })),
-          onExportFile: f.command((id: string) => s.operators.dispatch('brush.exportFile', { id }, { source: 'part' })),
-          onDeleteGroup: f.command((group: string) =>
-            s.operators.dispatch('brush.deleteGroup', { group }, { source: 'part' })
-          ),
-          onChoose: f.command((id: string) => {
-            // Over the place the pen works at, the library would take the strokes the brush was chosen for.
-            if (s.workspace.popupAtPen?.() && !s.workspace.popupKept?.()) {
-              f.onDone();
-            }
-
-            return s.operators.dispatch('brush.usePreset', { id }, { source: 'part' });
-          }),
-          pinToBoard: s.workspace.placePart
-            ? {
-                isPinned: (id: string) => s.workspace.onBoard?.(`preset:${id}`) ?? false,
-                pin: f.command((id: string, anchor: Element) => {
-                  const kind = `preset:${id}`;
-                  if (s.workspace.onBoard?.(kind)) {
-                    const name = s.presets.listed().find((preset) => preset.id === id)?.name ?? 'Brush';
-                    const existing = document.querySelector<HTMLElement>(`[data-part-kind="${CSS.escape(kind)}"] button`);
-                    existing?.focus({ preventScroll: true });
-                    f.onPopup(anchor, { kind: 'note', text: `${name} is already on the board.` });
-                    return;
-                  }
-
-                  s.workspace.placePart?.(kind);
-                  if (!s.workspace.popupKept?.()) {
-                    f.onDone();
-                  }
-                })
-              }
-            : undefined
-        };
-      },
-      View: (props) => (
-        <section class={styles.brushesCard} data-companion={props.companion?.on ? '' : undefined}>
-          <BrushLibraryView title="Brushes" sidebar {...props} />
-        </section>
-      )
-    }
+    View: PresetPart
   }),
   definePart({
     kind: 'action:symmetry',
@@ -309,7 +225,7 @@ export const actionParts = [
     },
     onPress: f.command(() => s.operators.dispatch('quickShape.toggle', undefined, { source: 'part' }))
   })),
-  // Opens the brush studio on its Pen page, the one place where pen pressure is measured and edited.
+  // Opens the brush panel on its Pen page, the one place where pen pressure is measured and edited.
   action('pressure', 'pen', 'Pressure calibration', 'pressure', (s, f) => ({
     onPress: f.command(() => s.operators.dispatch('studio.openPen', undefined, { source: 'part' }))
   })),

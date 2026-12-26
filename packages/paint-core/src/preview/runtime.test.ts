@@ -1,4 +1,5 @@
 import { syntheticPath } from '@app-game/abr-brush/stroke';
+import type { AbrBrushSettings } from '@app-game/abr-paint/engine';
 import { prepareAbrBrush } from '@app-game/abr-paint/preset';
 import { afterEach, expect, it, vi } from 'vitest';
 import { defaultBrush } from '../brush';
@@ -136,6 +137,51 @@ it.each(['eraser', 'clear'] as const)(
     }
   }
 );
+
+it.each(['SmTl', 'MixB', 'ShTl', 'BlTl'])('gives a %s brush of the library paint to work on', async (type) => {
+  vi.stubGlobal(
+    'OffscreenCanvas',
+    class {
+      transferToImageBitmap() {
+        return {};
+      }
+    }
+  );
+  const brush = defaultBrush();
+  const preset = prepareAbrBrush({
+    id: 'preview',
+    name: 'Preview',
+    preset: { kind: 'brush', sourceId: 'fixture', tip: { kind: 'computed' } },
+    resources: [],
+    source: { format: 'abr-codec/v1', bytes: new Uint8Array() }
+  });
+  const settings = preset.engine.settings as AbrBrushSettings;
+  brush.engine = {
+    ...preset.engine,
+    settings: { ...settings, values: { ...settings.values, tool: { ...settings.values.tool, type } } }
+  };
+  const render = vi.fn();
+  const renderer = new Proxy({ render } as unknown as PaintRenderer, {
+    get: (target, key) => (key === 'then' ? undefined : (Reflect.get(target, key) ?? (() => {})))
+  });
+  const preview = createPreviewRuntime(async () => renderer);
+  try {
+    // A width of 7.4 document pixels: the layers must reach past the last pixel, or the ground shows through it.
+    const reply = await preview.run({
+      action: 'begin', id: 1, revision: 1, target: 1, points: [],
+      configuration: { kind: 'brush', brush, resources: preset.resources, width: 13, height: 14, dpr: 1.75, background: '#333333' }
+    });
+    expect(reply.type === 'error' ? reply.message : reply.type).toBe('image');
+    const layers = render.mock.calls[0]![0] as { name: string; tiles: Map<string, Uint8Array> }[];
+    expect(layers.map(({ name }) => name)).toEqual(['background', 'paint']);
+    for (const { tiles } of layers) {
+      expect(tiles.get('0,0')![8 * 4 + 3]).toBe(255);
+    }
+
+  } finally {
+    preview.dispose();
+  }
+});
 
 it('maps the sample path through the pen pressure curve', () => {
   const curve = {

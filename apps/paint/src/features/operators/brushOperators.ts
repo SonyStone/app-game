@@ -12,6 +12,7 @@ import {
   presetErases,
   presetGroups,
   recentBrushes,
+  rootGroupOf,
   type createBrushLibrary,
   type createRecentPresets
 } from '../brush-library';
@@ -227,7 +228,7 @@ export function createBrushOperators(): readonly AnyOperator<BrushOperatorContex
       run: (s, { group }) => {
         const ids = s.library
           .presets()
-          .filter((preset) => !preset.builtIn && preset.groupPath?.[0] === group)
+          .filter((preset) => rootGroupOf(preset) === group)
           .map((preset) => preset.id);
         if (ids.length === 0) {
           return { status: 'noop' as const, reason: `No brushes found in group “${group}”.` };

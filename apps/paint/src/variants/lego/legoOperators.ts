@@ -21,7 +21,7 @@ export const legoCornersSchema = z.enum(['squircle', 'round']);
 
 /** Host callbacks supplied by `LegoStudio` (or a test/catalogue host) for LEGO-only operators. */
 export type LegoHostActions = {
-  openBrushStudio: () => void;
+  openBrushSettings: () => void;
   openPen: (measure: boolean) => void;
   openAbr?: () => void;
   openOptions: () => void;
@@ -59,8 +59,8 @@ function defineLegoOperators<Context>(actions: () => LegoHostActions): readonly 
       id: 'studio.openBrushEditor',
       label: 'Brush settings',
       category: 'studio',
-      description: 'Opens the brush studio dialog.',
-      run: () => actions().openBrushStudio()
+      description: 'Shows the settings of the brush in use beside the drawing, or puts them away.',
+      run: () => actions().openBrushSettings()
     }),
     defineOperator<Context>({
       id: 'studio.openOptions',
@@ -113,7 +113,7 @@ function defineLegoOperators<Context>(actions: () => LegoHostActions): readonly 
       id: 'studio.openPen',
       label: 'Pressure calibration',
       category: 'studio',
-      description: 'Opens the brush studio on its Pen page, optionally starting pressure measurement.',
+      description: 'Shows the pen pressure curve beside the drawing, optionally starting pressure measurement.',
       params: z.object({ measure: z.boolean().optional() }).optional(),
       run: (_ctx, params) => actions().openPen(params?.measure ?? false)
     }),

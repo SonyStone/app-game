@@ -1,8 +1,8 @@
 import type { BrushResource } from '@app-game/abr-paint/resources';
 import type { Brush } from '@app-game/paint-core/brush';
 import type { PressureCurve } from '@app-game/paint-core/pressureCurve';
-import type { PreviewVariant } from '@app-game/paint-core/preview/protocol';
-import { createEffect, createSignal, onSettled, Show, untrack, useContext } from 'solid-js';
+import type { PreviewConfiguration, PreviewVariant } from '@app-game/paint-core/preview/protocol';
+import { createEffect, createSignal, onSettled, runWithOwner, Show, untrack, useContext } from 'solid-js';
 import { PreviewAttachment } from './previewAttachment';
 
 /** Replays the shared tablet sample through Paint's real preset engine at its current size and saved color. */
@@ -22,7 +22,12 @@ export function StrokePreview(props: {
   class?: string;
   /** The sample's look is passing, as one in the current paint color: its image is not kept on the device. */
   passing?: boolean;
-  /** Loads all referenced tip, texture and dual resources, only while visible. */
+  /**
+   * The CSS width the sample is drawn for, stretched to the box's: the samples of a list then stay as they are while its
+   * room changes. The box's own width by default.
+   */
+  rasterWidth?: number;
+  /** Loads all referenced tip, texture and dual resources, only for a visible sample that was never drawn before. */
   resources?: () => Promise<readonly BrushResource[]>;
 }) {
   const attach = useContext(PreviewAttachment);
@@ -34,6 +39,7 @@ export function StrokePreview(props: {
     () => [
       JSON.stringify(props.settings),
       props.height,
+      props.rasterWidth,
       props.variant,
       props.color,
       props.colorOverride,
@@ -52,48 +58,35 @@ export function StrokePreview(props: {
     const status = new MutationObserver(() => setWarning(canvas.dataset.previewReason ?? ''));
     status.observe(canvas, { attributes: true, attributeFilter: ['data-preview-reason'] });
     let visible = false;
-    let revision = 0;
-    // Refresh is an imperative snapshot, also called by the effect's untracked callback and browser observers.
-    refresh = () =>
-      untrack(() => {
-        const current = ++revision;
-        if (!visible) {
-          return;
-        }
-
-        const brush: Partial<Brush> = JSON.parse(JSON.stringify(props.settings));
-        const dpr = Math.min(2, devicePixelRatio || 1, 2048 / Math.max(1, canvas.clientWidth), 512 / props.height);
-        const width = Math.max(1, Math.round(canvas.clientWidth * dpr));
-        const height = Math.max(1, Math.round(props.height * dpr));
-        void (props.resources?.() ?? Promise.resolve([]))
-          .then((resources) => {
-            if (current !== revision || !visible) {
-              return;
-            }
-            connection.update({
-              kind: 'brush',
-              brush: {
-                color: props.color ?? '#ffffff',
-                ...brush,
-                ...(props.colorOverride === undefined ? {} : { color: props.colorOverride })
-              },
-              resources,
-              width,
-              height,
-              dpr,
-              background: props.background ?? '#333333',
-              ...(props.variant && { variant: props.variant }),
-              ...(props.pressureCurve && { pressureCurve: props.pressureCurve }),
-              thumbnail: props.passing ? 'session' : true
-            });
-          })
-          .catch((error: unknown) => {
-            if (current === revision) {
-              canvas.dataset.previewState = 'error';
-              canvas.dataset.previewReason = messageOf(error);
-            }
-          });
-      });
+    // An imperative snapshot, called by browser observers and by effects: no owner is at hand for a conditional prop.
+    refresh = () => runWithOwner(null, () => untrack(draw));
+    const draw = () => {
+      const cssWidth = props.rasterWidth ?? Math.max(1, canvas.clientWidth);
+      const brush: Partial<Brush> = JSON.parse(JSON.stringify(props.settings));
+      const dpr = Math.min(2, devicePixelRatio || 1, 2048 / cssWidth, 512 / props.height);
+      const sample: PreviewConfiguration = {
+        kind: 'brush',
+        brush: {
+          color: props.color ?? '#ffffff',
+          ...brush,
+          ...(props.colorOverride === undefined ? {} : { color: props.colorOverride })
+        },
+        width: Math.max(1, Math.round(cssWidth * dpr)),
+        height: Math.max(1, Math.round(props.height * dpr)),
+        dpr,
+        background: props.background ?? '#333333',
+        ...(props.variant && { variant: props.variant }),
+        ...(props.pressureCurve && { pressureCurve: props.pressureCurve }),
+        thumbnail: props.passing ? 'session' : true
+      };
+      if (visible) {
+        const load = props.resources;
+        connection.update(sample, async () => (await load?.()) ?? []);
+      } else {
+        // Measured but not yet seen: one at hand is there in the first frame of its list.
+        connection.show?.(sample);
+      }
+    };
 
     const resize = new ResizeObserver(refresh);
     resize.observe(canvas);
@@ -102,13 +95,11 @@ export function StrokePreview(props: {
       if (visible) {
         refresh();
       } else {
-        revision++;
         connection.pause();
       }
     });
     intersection.observe(canvas);
     return () => {
-      revision++;
       status.disconnect();
       resize.disconnect();
       intersection.disconnect();
@@ -131,9 +122,4 @@ export function StrokePreview(props: {
       </Show>
     </div>
   );
-}
-
-/** What went wrong, from an `Error` or the plain error record of a library result. */
-function messageOf(error: unknown) {
-  return typeof error === 'object' && error !== null && 'message' in error ? String(error.message) : String(error);
 }

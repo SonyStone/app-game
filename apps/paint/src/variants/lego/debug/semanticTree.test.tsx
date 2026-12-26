@@ -623,26 +623,26 @@ describe('LEGO studio semantic nodes, ARIA semantics, and studio operators', () 
     flush();
     expect(tree.byId(semanticOverlayId('fileMenu'))).toBeUndefined();
 
-    // 5. Modal overlays: catalog, brushStudio, abrViewer (stacking zTier + ready + close).
+    // 5. The brush panel under the modal overlays: catalog, abrViewer (stacking zTier + ready + close).
     expect(session.commands.operators.dispatch('studio.openBrushEditor')).toMatchObject({ status: 'committed' });
     flush();
-    const studioNode = tree.byId(semanticOverlayId('brushStudio'))!;
-    expect(studioNode.ready?.()).toBe(true);
-    expect(studioNode.name()).toBe('Brush studio');
+    const panelNode = tree.byId(semanticOverlayId('brushPanel'))!;
+    expect(panelNode.ready?.()).toBe(true);
+    expect(panelNode.name()).toBe('Brush settings');
 
     expect(session.commands.operators.dispatch('studio.openCatalog')).toMatchObject({ status: 'committed' });
     flush();
     const catalogNode = tree.byId(semanticOverlayId('catalog'))!;
     expect(catalogNode.ready?.()).toBe(true);
     expect(catalogNode.meta()).toMatchObject({ overlay: 'catalog', target: 'parts' });
-    expect(catalogNode.zTier?.()).toBeGreaterThan(studioNode.zTier?.() ?? 0);
+    expect(catalogNode.zTier?.()).toBeGreaterThan(panelNode.zTier?.() ?? 0);
 
     catalogNode.actions.close!();
     flush();
     expect(tree.byId(semanticOverlayId('catalog'))).toBeUndefined();
-    studioNode.actions.close!();
+    panelNode.actions.close!();
     flush();
-    expect(tree.byId(semanticOverlayId('brushStudio'))).toBeUndefined();
+    expect(tree.byId(semanticOverlayId('brushPanel'))).toBeUndefined();
 
     expect(session.commands.operators.dispatch('studio.openAbrViewer')).toMatchObject({ status: 'committed' });
     flush();

@@ -158,7 +158,7 @@ export function BoardPanel(props: {
                   selected: isSelected(),
                   carried: isLifted(),
                   open: props.chain.has(current.id),
-                  hasPopup: definition?.hasPopup === true,
+                  hasPopup: definition?.opens === true,
                   invalid: Boolean(current[partData]?.invalid)
                 };
               },
@@ -181,7 +181,7 @@ export function BoardPanel(props: {
 
                 return {
                   ...(definition?.owned && { onOpen: togglePanel, togglePanel }),
-                  ...(definition?.hasPopup &&
+                  ...(definition?.opens &&
                     !props.editing && {
                       openPopup: (...args: unknown[]) => {
                         if (args.length || !partElement) {
@@ -222,7 +222,7 @@ export function BoardPanel(props: {
                 const definition = partDefinition(part().kind);
                 if (!props.editing && !called() && definition?.lends) {
                   hold(event);
-                } else if (!props.editing && (definition?.owned || definition?.hasPopup)) {
+                } else if (!props.editing && (definition?.owned || definition?.opens)) {
                   openerStroke(event);
                 }
               }}

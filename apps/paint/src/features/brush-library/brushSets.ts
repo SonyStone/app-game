@@ -24,6 +24,69 @@ export type BrushSet = {
   sections: BrushGroupSection[];
 };
 
+/**
+ * The root group a user's brush belongs to: that of its `groupPath`, or the file an earlier version imported it from
+ * without one, as "manga" for `abr:manga.abr#3`. Undefined for built-in brushes and those the user made in Paint.
+ */
+export function rootGroupOf(preset: Pick<BrushPreset, 'builtIn' | 'groupPath' | 'source'>): string | undefined {
+  return preset.builtIn ? undefined : preset.groupPath?.[0] ?? /^abr:(.+?)(?:\.abr)?#\d+$/i.exec(preset.source ?? '')?.[1];
+}
+
+/**
+ * Brushes imported more than once from one file and not changed since, each by the one shown for all of them: the first
+ * with a group, else the first. A brush without a copy, and the one shown, are not in it.
+ */
+export function brushCopies(presets: readonly BrushPreset[]): ReadonlyMap<string, string> {
+  const known = copiesOf.get(presets);
+  if (known) {
+    return known;
+  }
+
+  const bySource = new Map<string, BrushPreset[]>();
+  for (const preset of presets) {
+    if (preset.source && !preset.builtIn) {
+      const same = bySource.get(preset.source);
+      if (same) {
+        same.push(preset);
+      } else {
+        bySource.set(preset.source, [preset]);
+      }
+    }
+  }
+
+  const copies = new Map<string, string>();
+  for (const same of bySource.values()) {
+    const shown: BrushPreset[] = [];
+    for (const preset of same.length > 1 ? same.toSorted((a, b) => Number(!a.groupPath) - Number(!b.groupPath)) : []) {
+      const twin = shown.find(({ name, settings }) => name === preset.name && sameValue(settings, preset.settings));
+      if (twin) {
+        copies.set(preset.id, twin.id);
+      } else {
+        shown.push(preset);
+      }
+    }
+  }
+
+  copiesOf.set(presets, copies);
+  return copies;
+}
+
+/** The library answers with one array until a brush changes, and comparing hundreds of brushes takes a few milliseconds. */
+const copiesOf = new WeakMap<readonly BrushPreset[], ReadonlyMap<string, string>>();
+
+/** Whether two values of plain settings are the same, field by field. */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) {
+    return Object.is(a, b);
+  }
+
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((key) => sameValue((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]))
+  );
+}
+
 /** Stable set id for a root group named `name`. */
 export function rootGroupId(name: string) {
   return `group:${name}`;
@@ -31,8 +94,8 @@ export function rootGroupId(name: string) {
 
 /**
  * The Brush Library's root sets in left-column order: the brushes the user starred, recently used brushes, built-in brushes, each distinct root
- * group (`groupPath[0]`) in order of appearance with its nested subgroups as sections, and finally the user's own
- * ungrouped brushes (`My brushes`). Empty sets are omitted except `Basic`.
+ * group (`rootGroupOf`) in order of appearance with its nested subgroups as sections, and finally the user's own
+ * brushes (`My brushes`), those saved in Paint. Empty sets are omitted except `Basic`.
  */
 export function brushSets(
   presets: readonly BrushPreset[],
@@ -50,7 +113,7 @@ export function brushSets(
       continue;
     }
 
-    const root = preset.groupPath?.[0];
+    const root = rootGroupOf(preset);
     if (root) {
       const bucket = grouped.get(root);
       if (bucket) {
@@ -100,14 +163,16 @@ export function setOf(sets: readonly BrushSet[], preset: string): string {
 
 /** The preset `by` places after `preset` as its set lists them (see {@link setOf}), going round at its ends. */
 export function brushAfter(presets: readonly BrushPreset[], preset: string, by: number): string {
-  const sets = brushSets(presets, []);
-  const { sections } = sets.find(({ id }) => id === setOf(sets, preset))!;
+  const copies = brushCopies(presets);
+  const from = copies.get(preset) ?? preset;
+  const sets = brushSets(presets.filter(({ id }) => !copies.has(id)), []);
+  const { sections } = sets.find(({ id }) => id === setOf(sets, from))!;
   const ids = sections
     .flatMap((section) => section.presets)
-    .filter(({ id, unavailable }) => !unavailable || id === preset)
+    .filter(({ id, unavailable }) => !unavailable || id === from)
     .map(({ id }) => id);
   const length = ids.length || 1;
-  return ids[(((ids.indexOf(preset) + by) % length) + length) % length] ?? preset;
+  return ids[(((ids.indexOf(from) + by) % length) + length) % length] ?? preset;
 }
 
 function flatSet(id: string, kind: BrushSet['kind'], name: string, presets: BrushPreset[]): BrushSet {

@@ -284,7 +284,7 @@ export function SessionStrokePreview(props: {
  * is chosen; empty until they arrive. A late answer for a preset no longer chosen is dropped. `error` tells why the
  * latest load failed, or is empty.
  */
-function createPresetImages(session: Pick<BrushStudioSession, 'library'>, preset: () => string) {
+export function createPresetImages(session: Pick<BrushStudioSession, 'library'>, preset: () => string) {
   const [loaded, setLoaded] = createSignal<{ preset: string; resources: readonly BrushResource[] }>();
   const [error, setError] = createSignal('');
   createEffect(preset, (id) => {

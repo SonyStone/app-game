@@ -98,7 +98,7 @@ export function createTestServices() {
     quickShapeToggle: vi.fn(),
     pickLayer: vi.fn(),
     windowToggle: vi.fn(),
-    openBrushStudio: vi.fn(),
+    openBrushSettings: vi.fn(),
     openPen: vi.fn(),
     openOptions: vi.fn(),
     openCatalog: vi.fn(),
@@ -375,7 +375,7 @@ export function createTestServices() {
         properties: createPaintProperties(context, { state: layerState })
       }
     },
-    () => spies.openBrushStudio(),
+    () => spies.openBrushSettings(),
     (measure) => spies.openPen(measure),
     undefined,
     {

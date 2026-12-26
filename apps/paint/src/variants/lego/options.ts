@@ -8,12 +8,9 @@ export type LegoAccent = 'neutral' | 'blue' | 'teal' | 'orange' | 'violet';
 /** Corner geometry choices offered in Options → Interface. */
 export type LegoCorners = 'squircle' | 'round';
 
-/** The look of the brush panel (`BrushPanel`), two on trial: along the free hand's edge, or a card that can be moved. */
-export type BrushPanelLook = 'side' | 'card';
-
 /**
  * LEGO's options on this device, as the Options sheet sets them: grid cell edge in CSS pixels, continuous UI
- * brightness (`0..92`, true OLED `#000000` at `0`), accent color, and corner style. Each field stays absent until the
+ * brightness (`0..92`, true OLED `#000000` at `0`), accent color, corner style, and the size the brush panel was drawn to. Each field stays absent until the
  * user chooses one. Remembered separately from the board on this device.
  */
 export type LegoOptions = {
@@ -21,7 +18,7 @@ export type LegoOptions = {
   luminance?: number;
   accent?: LegoAccent;
   corners?: LegoCorners;
-  brushPanel?: BrushPanelLook;
+  brushPanel?: { width: number; height: number };
 };
 
 /** The settings key for LEGO's options. */
@@ -67,12 +64,11 @@ export const cornerOptions = [
   { id: 'round', label: 'Round' }
 ] as const satisfies readonly { id: LegoCorners; label: string }[];
 
-/** What the brushes and their settings open in: the popup and the full-screen studio, or the panel on trial. */
-export const brushPanelOptions = [
-  { id: undefined, label: 'Current' },
-  { id: 'side', label: 'A · Side' },
-  { id: 'card', label: 'B · Card' }
-] as const satisfies readonly { id: BrushPanelLook | undefined; label: string }[];
+/** The brush panel's size in CSS pixels until the user changes it: two columns of brushes, and the settings' rows. */
+export const defaultBrushPanel = { width: 380, height: 540 } as const;
+
+/** The least size of the brush panel that still holds its header, its footer and a brush or a setting between them. */
+export const leastBrushPanel = { width: 248, height: 280 } as const;
 
 /** Default corner style when none is stored. */
 export const defaultCorners: LegoCorners = 'squircle';
@@ -112,10 +108,10 @@ export function createLegoOptions() {
     corners: () => current().corners ?? defaultCorners,
     /** Chooses the corner style (`squircle` or `round`) and keeps it. */
     setCorners: (corners: LegoCorners) => update({ corners }),
-    /** The look of the brush panel, or `undefined` while the popup and the studio are used; see `BrushPanel`. */
-    brushPanel: () => current().brushPanel,
-    /** Chooses what the brushes open in and keeps it. */
-    setBrushPanel: (brushPanel: BrushPanelLook | undefined) => update({ brushPanel })
+    /** The size of the brush panel, defaulting to `defaultBrushPanel`. */
+    brushPanel: () => current().brushPanel ?? defaultBrushPanel,
+    /** Gives the brush panel a size, at least `leastBrushPanel`, and keeps it. */
+    setBrushPanel: (brushPanel: { width: number; height: number }) => update({ brushPanel })
   };
 }
 
@@ -177,8 +173,14 @@ function normalOptions(input: LegoOptions): LegoOptions {
     normalized.corners = input.corners as LegoCorners;
   }
 
-  if (input.brushPanel === 'side' || input.brushPanel === 'card') {
-    normalized.brushPanel = input.brushPanel;
+  // Until 2026-12-26 the field named one of two looks on trial.
+  const { width, height }: Partial<NonNullable<LegoOptions['brushPanel']>> =
+    (typeof input.brushPanel === 'object' && input.brushPanel) || {};
+  if (Number.isFinite(width) && Number.isFinite(height)) {
+    normalized.brushPanel = {
+      width: Math.max(leastBrushPanel.width, Math.round(width!)),
+      height: Math.max(leastBrushPanel.height, Math.round(height!))
+    };
   }
 
   return normalized;

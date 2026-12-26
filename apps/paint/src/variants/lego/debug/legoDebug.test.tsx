@@ -490,60 +490,40 @@ describe('hitTest stacking order, modal stack, and DOM elementsFromPoint (Findin
     mountStudio();
     const api = debugApi();
     const probe = { x: 640, y: 400 };
+    const modals = () => api.getUiState().overlays.filter((o) => o.kind === 'modal').map((o) => o.name);
 
-    // Open Brush Studio first, then Catalog on top -> Catalog must win hitTest and unnamed closeOverlay.
-    const openStudio = await api.act({ type: 'openOverlay', overlay: 'brushStudio' });
-    expect(openStudio.ok && openStudio.settled).toBe('ready');
-    const openCatalog = await api.act({ type: 'openOverlay', overlay: 'catalog', target: 'parts' });
-    expect(openCatalog.ok && openCatalog.settled).toBe('ready');
+    // The later opened one must win hitTest and the unnamed closeOverlay, whichever it is.
+    for (const [below, above] of [['abrViewer', 'catalog'], ['catalog', 'abrViewer']] as const) {
+      const first = await api.act({ type: 'openOverlay', overlay: below });
+      expect(first.ok && first.settled).toBe('ready');
+      const second = await api.act({ type: 'openOverlay', overlay: above });
+      expect(second.ok && second.settled).toBe('ready');
+      expect(modals()).toEqual([below, above]);
+      expect(api.hitTest(probe)).toMatchObject({ hit: true, target: 'overlay', overlay: { name: above } });
 
-    const overlaysOrder1 = api.getUiState().overlays.filter((o) => o.kind === 'modal').map((o) => o.name);
-    expect(overlaysOrder1).toEqual(['brushStudio', 'catalog']);
-    expect(api.hitTest(probe)).toMatchObject({ hit: true, target: 'overlay', overlay: { name: 'catalog' } });
-
-    const closeTop1 = await api.act({ type: 'closeOverlay' });
-    expect(closeTop1.ok && closeTop1.settled).toBe('ready');
-    expect(api.getUiState().overlays.map((o) => o.name)).toContain('brushStudio');
-    expect(api.getUiState().overlays.map((o) => o.name)).not.toContain('catalog');
-    expect(api.hitTest(probe)).toMatchObject({ hit: true, target: 'overlay', overlay: { name: 'brushStudio' } });
-
-    await api.act({ type: 'closeOverlay' });
-    expect(api.getUiState().overlays.filter((o) => o.kind === 'modal')).toEqual([]);
-
-    // Reverse order: open Catalog first, then Brush Studio on top -> Brush Studio must win.
-    await api.act({ type: 'openOverlay', overlay: 'catalog', target: 'interface' });
-    await api.act({ type: 'openOverlay', overlay: 'brushStudio' });
-    const overlaysOrder2 = api.getUiState().overlays.filter((o) => o.kind === 'modal').map((o) => o.name);
-    expect(overlaysOrder2).toEqual(['catalog', 'brushStudio']);
-    expect(api.hitTest(probe)).toMatchObject({ hit: true, target: 'overlay', overlay: { name: 'brushStudio' } });
-
-    await api.act({ type: 'closeOverlay' });
-    expect(api.getUiState().overlays.map((o) => o.name)).toContain('catalog');
-    expect(api.getUiState().overlays.map((o) => o.name)).not.toContain('brushStudio');
+      const closed = await api.act({ type: 'closeOverlay' });
+      expect(closed.ok && closed.settled).toBe('ready');
+      expect(modals()).toEqual([below]);
+      expect(api.hitTest(probe)).toMatchObject({ hit: true, target: 'overlay', overlay: { name: below } });
+      await api.act({ type: 'closeOverlay' });
+      expect(modals()).toEqual([]);
+    }
   });
 
-  it('updates an open modal in place: openPen measures in the open studio, a new open starts on the Pen page', async () => {
+  it('turns the brush panel’s pages in place and reports its page and measurement', async () => {
     mountStudio();
     const api = debugApi();
-    const modals = () =>
-      api
-        .getUiState()
-        .overlays.filter((o) => o.kind === 'modal')
-        .map((o) => (o.name === 'catalog' ? ['catalog', o.props.target] : o.name === 'brushStudio' ? ['brushStudio', o.props.startOnPen, o.props.measuring] : [o.name]));
+    const panel = () => api.getUiState().overlays.find((o) => o.name === 'brushPanel')?.props;
 
-    await api.act({ type: 'openOverlay', overlay: 'brushStudio' });
-    await api.act({ type: 'openOverlay', overlay: 'catalog', target: 'parts' });
-    expect(modals()).toEqual([['brushStudio', false, false], ['catalog', 'parts']]);
-
-    // A measurement request reaches the open studio, which stays on its page and in its place.
-    await api.act({ type: 'openOverlay', overlay: 'brushStudio', measure: true });
-    await api.act({ type: 'openOverlay', overlay: 'catalog', target: 'interface' });
-    expect(modals()).toEqual([['brushStudio', false, true], ['catalog', 'interface']]);
-
-    // Closing the studio drops its measurement; opening it anew from the pressure parts starts on the Pen page.
-    await api.act({ type: 'closeOverlay', overlay: 'brushStudio' });
-    await api.act({ type: 'openOverlay', overlay: 'brushStudio', startOnPen: true });
-    expect(modals()).toEqual([['catalog', 'interface'], ['brushStudio', true, false]]);
+    const opened = await api.act({ type: 'openOverlay', overlay: 'brushPanel', page: 'settings' });
+    expect(opened.ok && opened.settled).toBe('ready');
+    expect(panel()).toMatchObject({ page: 'settings' });
+    await api.act({ type: 'openOverlay', overlay: 'brushPanel', page: 'pen' });
+    expect(panel()).toMatchObject({ page: 'pen' });
+    await api.act({ type: 'openOverlay', overlay: 'brushPanel', measure: true });
+    expect(panel()).toMatchObject({ page: 'pen', measuring: true });
+    await api.act({ type: 'closeOverlay', overlay: 'brushPanel' });
+    expect(panel()).toBeUndefined();
   });
 
   it('measures the spawn menu from its ring buttons and the active card', async () => {

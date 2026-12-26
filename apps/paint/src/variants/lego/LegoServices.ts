@@ -12,7 +12,6 @@ import {
   defaultCorners,
   defaultLuminance,
   deviceCell,
-  type BrushPanelLook,
   type LegoAccent,
   type LegoCorners
 } from './options';
@@ -26,14 +25,14 @@ import type { WorkspaceControls } from './workspaces';
  * stops at them; the other groups hold what no property covers: picker intent, presets, document state, tool modes
  * and workspace controls. Parts run user actions via `services.operators`.
  *
- * `openBrushStudio` is what the "Brush settings" part runs. `openPen` opens the brush studio on its Pen page, where
+ * `openBrushSettings` is what the "Brush settings" part runs. `openPen` opens the brush panel on its Pen page, where
  * the pen's pressure lives, with the calibration steps started when `measure`. `options` are the editor's own options,
  * which the "Menu" part opens (see `PartsTray`): the grid's cell in use, choosing one, opening the sheet, and the
  * workspaces the Workspace part switches between, absent where the host keeps a single board.
  */
 export function createLegoServices(
   session: LegoSession,
-  openBrushStudio: () => void = () => {},
+  openBrushSettings: () => void = () => {},
   openPen: (measure: boolean) => void = () => {},
   openAbr?: () => void,
   options: {
@@ -62,14 +61,6 @@ export function createLegoServices(
     placePart?: (kind: string, span?: Span) => void;
     /** Puts a part of `kind` on the board, or takes it off again. */
     togglePart?: (kind: string) => void;
-    /** What the brushes open in while the brush panel is on trial; see `BrushPanel`. */
-    brushPanel?: { look: () => BrushPanelLook | undefined; choose: (look: BrushPanelLook | undefined) => void };
-    /** Whether the open popup stays beside the drawing; reactive. */
-    popupKept?: () => boolean;
-    /** Whether the open popup was called to the pen and lies over the place it works at; reactive. */
-    popupAtPen?: () => boolean;
-    /** Keeps the open popup beside the drawing until it is closed. */
-    keepPopup?: () => void;
   } = {
     cell: deviceCell,
     setCell: () => {},
@@ -89,7 +80,7 @@ export function createLegoServices(
   const { brushTools, library } = session.tools;
   operators.register(
     createLegoOperators({
-      openBrushStudio,
+      openBrushSettings,
       openPen,
       openAbr,
       openOptions: options.open,
@@ -230,11 +221,7 @@ export function createLegoServices(
       workspaces: options.workspaces,
       onBoard: options.onBoard,
       placePart: options.placePart,
-      togglePart: options.togglePart,
-      brushPanel: options.brushPanel,
-      popupKept: options.popupKept,
-      popupAtPen: options.popupAtPen,
-      keepPopup: options.keepPopup
+      togglePart: options.togglePart
     }
   };
 }

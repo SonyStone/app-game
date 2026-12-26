@@ -140,8 +140,8 @@ async function verifyControls(page, context, url, output) {
   await page.waitForFunction(() => window.__paintDebug.getTrace().commands.some((c) => c.type === 'replace-stroke'));
   await page.screenshot({ path: `${output}/quickshape-stroke.png` });
   await page.locator(`[data-part="${added.pressure.id}"] button`).click();
-  // Pressure calibration opens the brush studio on its Pen page, where the pen's curve lives; Escape closes it.
-  const studio = page.getByRole('dialog', { name: 'Brush studio' });
+  // Pressure calibration opens the brush panel on its Pen page, where the pen's curve lives; Escape closes it.
+  const studio = page.getByRole('region', { name: 'Pen pressure' });
   await studio.locator('[data-pen-pane]').waitFor();
   await page.screenshot({ path: `${output}/pressure-window.png` });
   await page.keyboard.press('Escape');

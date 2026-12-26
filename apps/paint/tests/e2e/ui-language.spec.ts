@@ -7,15 +7,12 @@ import { expect, test, type PaintPage } from './support/fixtures';
  */
 
 /** Every panel of the Photoshop-like board, by the control that opens it. */
-const panels: readonly { name: string; look?: 'side' | 'card'; open: (page: Page) => Promise<void>; stays?: true }[] = [
+const panels: readonly { name: string; open: (page: Page) => Promise<void>; stays?: true }[] = [
   { name: 'Menu', open: press('ps-menu') },
   { name: 'File', open: press('ps-file') },
   { name: 'Brushes', open: press('ps-brushes') },
-  { name: 'Brushes, card', look: 'card', open: press('ps-brushes') },
-  // The side panel is there to be drawn beside.
-  { name: 'Brushes, side', look: 'side', open: press('ps-brushes'), stays: true },
-  { name: 'Brush settings, side', look: 'side', open: press('ps-brush-settings'), stays: true },
-  { name: 'Brush settings, card', look: 'card', open: press('ps-brush-settings'), stays: true },
+  // The settings are there to be drawn beside.
+  { name: 'Brush settings', open: press('ps-brush-settings'), stays: true },
   { name: 'Blend mode', open: press('ps-blend') },
   { name: 'Adjust', open: press('ps-adjust') },
   {
@@ -24,10 +21,10 @@ const panels: readonly { name: string; look?: 'side' | 'card'; open: (page: Page
   }
 ];
 
-for (const { name, look, open, stays } of panels) {
+for (const { name, open, stays } of panels) {
   test(`${name}: ${stays ? 'stays beside the drawing' : 'goes with a tap beside it that paints nothing'}`, async ({ paint }) => {
     const { page } = paint;
-    await start(paint, { brushPanel: look });
+    await start(paint, {});
     const before = await hash(paint);
     await open(page);
     const panel = page.locator(surfaces).last();
