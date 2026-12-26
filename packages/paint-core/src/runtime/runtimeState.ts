@@ -1,7 +1,7 @@
 import type { ColorTable } from '../colorTable';
 import type { createStrokeFrameBudget } from './strokeFrameBudget';
 import type { Result } from '../asyncResult';
-import type { Sample } from '../brush';
+import type { Brush, Sample } from '../brush';
 import { defaultCamera, type Camera } from '../camera';
 import type { BrushSession, CanvasTargetValue, DocumentObserver, PaintDocument, PaintModules, PaintRenderer, PaintStorage } from '../composition/contracts';
 import type { PreviewTile } from '../composition/documentEdit';
@@ -18,7 +18,7 @@ import type { TileData } from '../tilePixels';
 import type { Command, RuntimeClock, RuntimeContext } from './context';
 import type { PaintRuntimeMiddleware } from './middleware';
 import type { FolderPoll } from './phaseWork';
-import type { compileStrokeContact } from './strokeExecutionPlan';
+import type { compileStrokeContact, StrokeExecutionPlan } from './strokeExecutionPlan';
 
 type Timer = ReturnType<RuntimeClock['setTimeout']>;
 
@@ -115,6 +115,26 @@ export type StrokeState = {
   progressSince: number;
   frameBudget?: ReturnType<typeof createStrokeFrameBudget>;
   processedInputTime?: number;
+  /** What the stroke in progress received so far, to draw it again; see `StrokeRecord`. */
+  received?: { original: Brush; input: StrokeInput[] };
+  /** The latest stroke, while nothing else changed the drawing since. */
+  latest?: StrokeRecord;
+};
+
+/** A packet of samples a stroke received, or the time it spent at rest between two of them, in milliseconds. */
+export type StrokeInput = { samples: readonly Sample[] } | { rest: number };
+
+/** A committed stroke as `stroke.redraw` draws it again. */
+export type StrokeRecord = {
+  plan: StrokeExecutionPlan;
+  /** The brush it was first drawn with, before any redrawing. */
+  original: Brush;
+  input: readonly StrokeInput[];
+  /** Whether a replacement gave it its samples, which bypass smoothing; see `replace-stroke`. */
+  replaced: boolean;
+  /** The undo step before it and its own; without its own, the stroke as last drawn left no paint. */
+  before: number | undefined;
+  step?: number;
 };
 
 /**

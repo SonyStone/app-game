@@ -168,6 +168,8 @@ export function createCaptureMiddleware(clock: RuntimeClock, runReplay: typeof r
           revisions: { document: document.revision, layer: document.layerRevision },
           deviceLimits: frame.renderer.deviceLimits
         });
+        // The tape cannot draw a stroke again that it does not hold.
+        stroke.latest = undefined;
         nextIdle = 0;
         stopped = undefined;
         capture = recording;

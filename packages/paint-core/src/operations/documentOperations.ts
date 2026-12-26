@@ -3,6 +3,8 @@ import { layerEffectSchema } from '../layerEffects';
 import { z } from 'zod';
 import { layerActionSchema, layerOpacitySchema } from './layerAction';
 import type { ModalOperation } from './modalPolicy';
+import type { Brush } from '../brush';
+import { validBrush } from '../protocol/validBrush';
 
 /** Resolves a layer target in the editor before crossing the transport. */
 const resolvedOpacityParams = z.object({ id: z.string().min(1), opacity: layerOpacitySchema });
@@ -150,6 +152,15 @@ export const documentOperations = {
   cancelStroke: {
     id: 'stroke.cancel', label: 'Cancel stroke', description: 'Discards the stroke in progress.',
     modal: 'safe', scope: 'document', params: noOperationParams
+  },
+  /**
+   * Draws the latest stroke again with `brush`, or without one as it was first drawn: the same pen movement, view,
+   * selection and random seed, in place of the stroke and its undo step. Refused once anything else changed the drawing
+   * since, or another layer or mask is the paint target.
+   */
+  redrawStroke: {
+    id: 'stroke.redraw', label: 'Redraw last stroke', description: 'Draws the latest stroke again with other brush settings.',
+    modal: 'edit', scope: 'document', params: z.object({ brush: z.custom<Brush>(validBrush).optional() })
   }
 } as const satisfies Record<string, ModalOperation & {
   id: string; label: string; description: string; scope: OperationScope; params: z.ZodType; recordable?: false
@@ -195,7 +206,8 @@ export const documentOperationSchema = z.discriminatedUnion('id', [
   wireOperation(documentOperations.historySource),
   wireOperation(documentOperations.feature),
   wireOperation(documentOperations.folder),
-  z.object({ id: z.literal(documentOperations.cancelStroke.id) })
+  z.object({ id: z.literal(documentOperations.cancelStroke.id) }),
+  wireOperation(documentOperations.redrawStroke)
 ]);
 
 function wireOperation<Id extends string, Schema extends z.ZodType>({ id, params }: { id: Id; params: Schema }) {

@@ -48,6 +48,13 @@ export function createSessionOperators(): readonly AnyOperator<SessionOperatorCo
       }
     }),
     documentOperator({
+      ...documentOperations.redrawStroke,
+      category: 'brush',
+      params: documentOperations.redrawStroke.params.optional(),
+      run: (s, params, requestId) =>
+        s.operate({ id: documentOperations.redrawStroke.id, params: params ?? {} }, requestId)
+    }),
+    documentOperator({
       id: 'session.cancel',
       label: 'Cancel active work',
       category: 'session',

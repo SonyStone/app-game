@@ -4,6 +4,12 @@ import { rendererToolState } from '@app-game/abr-paint/gpu/toolState';
 import type { Sample } from '../brush';
 import type { LegacyMutationCommand, ObserverCommand, PaintConnectionCommand, PaintRuntimeCommand } from '../protocol';
 import type { PaintConnectionEvent } from './event';
+import {
+  bool, counter, finite, id, list, nonnegative, oneOf, optional, positive, positiveInteger, record, string, uint32
+} from './predicates';
+import { validBrush } from './validBrush';
+
+export { positiveInteger, record } from './predicates';
 
 /** Checks the transport controls before any command can reach the scheduler. */
 export function validInput(
@@ -182,20 +188,6 @@ function validSample(sample: unknown) {
     optional(rotation, finite) && optional(tangentialPressure, finite);
 }
 
-function validBrush(value: unknown) {
-  if (!record(value) || !record(value.stroke)) {
-    return false;
-  }
-  const { stroke, engine } = value;
-  return string(value.color) && optional(value.backgroundColor, string) && positive(value.size) &&
-    finite(value.hardness) && finite(value.flow) && finite(value.opacity) && positive(value.spacing) &&
-    bool(value.pressureSize) && bool(value.pressureFlow) && (value.tool === 'brush' || value.tool === 'eraser') &&
-    (value.mixing === 'classic' || value.mixing === 'linear') &&
-    oneOf(stroke.mode, ['none', 'studio', 'normal', 'smooth', 'stabilizer']) &&
-    finite(stroke.normal) && finite(stroke.smooth) && finite(stroke.stabilizer) && bool(stroke.catchUp) &&
-    (engine === undefined || (record(engine) && id(engine.id)));
-}
-
 function brushResource(value: unknown) {
   return record(value) && id(value.id) && positiveInteger(value.width) && positiveInteger(value.height) &&
     value.format === 'r8unorm' && value.pixels instanceof Uint8Array;
@@ -293,40 +285,4 @@ function milestone(value: unknown) {
 
 function result(value: unknown) {
   return record(value) && (value.ok === true ? 'value' in value : value.ok === false && string(value.error));
-}
-
-/** Checks for the data objects used in control payloads. */
-export function record(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-/** Sequence numbers and generations start at one. */
-export function positiveInteger(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
-}
-
-function counter(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-}
-
-function uint32(value: unknown) { return counter(value) && value <= 0xffff_ffff; }
-
-function finite(value: unknown): value is number { return typeof value === 'number' && Number.isFinite(value); }
-function nonnegative(value: unknown) { return finite(value) && value >= 0; }
-function positive(value: unknown) { return finite(value) && value > 0; }
-function string(value: unknown): value is string { return typeof value === 'string'; }
-function bool(value: unknown): value is boolean { return typeof value === 'boolean'; }
-function id(value: unknown): value is string { return typeof value === 'string' && value.length > 0; }
-function oneOf(value: unknown, choices: readonly string[]) { return string(value) && choices.includes(value); }
-function optional(value: unknown, check: (value: unknown) => boolean) { return value === undefined || check(value); }
-function list(value: unknown, check: (value: unknown) => boolean) {
-  if (!Array.isArray(value)) {
-    return false;
-  }
-  for (const entry of value) {
-    if (!check(entry)) {
-      return false;
-    }
-  }
-  return true;
 }

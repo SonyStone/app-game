@@ -115,7 +115,7 @@ const commandModalIntents = {
 
 /** Worker events that reach a preview boundary, including commands with no document mutation of their own. */
 export type EditInterrupt =
-  | 'begin' | 'end' | 'cancel' | 'replace-stroke' | 'stroke-failed' | 'brush-command'
+  | 'begin' | 'end' | 'cancel' | 'replace-stroke' | 'redraw-stroke' | 'stroke-failed' | 'brush-command'
   | 'undo' | 'redo' | 'layer' | 'layer-changed' | 'edit' | 'selection' | 'selection-outline' | 'live-apply' | 'stale-preview'
   | 'checkpoint' | 'save' | 'download' | 'png' | 'psd' | 'pick-color' | 'feature' | 'history-source' | 'blending'
   | 'replace-drawing' | 'gpu-loss' | 'recover' | 'dispose' | 'terminate';
@@ -183,6 +183,7 @@ const interruptions = {
   end: read,
   cancel: abortStroke,
   'replace-stroke': abortStroke,
+  'redraw-stroke': ordinary,
   'stroke-failed': abortStroke,
   'brush-command': { stroke: 'block', preview: undefined },
   undo: history,

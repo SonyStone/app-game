@@ -40,7 +40,7 @@ export type MiddlewareHost = Pick<RuntimeState, 'post' | 'clock' | 'failure' | '
   frame: Readonly<Pick<RuntimeState['frame'], 'renderer' | 'lost' | 'redraw' | 'previousFrame'>>;
   view: Readonly<Pick<ViewState, 'canvas' | 'camera' | 'size' | 'dpr' | 'primaryAttached' | 'pixelView' | 'maskOverlay' | 'maskPaint'>>;
   save: Readonly<Pick<RuntimeState['save'], 'tileStore' | 'pendingSaves' | 'viewTimer' | 'saved'>>;
-  stroke: Readonly<Pick<StrokeState, 'strokeSession' | 'liveTail' | 'adaptiveQuality'>>;
+  stroke: Readonly<Pick<StrokeState, 'strokeSession' | 'liveTail' | 'adaptiveQuality'>> & Pick<StrokeState, 'latest'>;
   selection: Readonly<Pick<SelectionState, 'selection' | 'clipboard' | 'selectionPreview' | 'selectionAnimate' | 'editingSelection'>>;
   transactions: Readonly<Pick<ReturnType<typeof createEditTransactions>, 'active' | 'lastOpId' | 'whenReceiptsReady'>>;
   /** Waits for observer work triggered by earlier commands. */

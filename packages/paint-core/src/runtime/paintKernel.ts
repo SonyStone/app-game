@@ -527,6 +527,8 @@ export function assemblePaintKernel(
             ? { status: 'rolled-back', reason: 'Stroke canceled.', canceledModal: true }
             : { status: 'noop', reason: 'There is no stroke to cancel.' };
         }
+        case documentOperations.redrawStroke.id:
+          return stroke.redraw(runtime, operation.params, requestId);
       }
     }
   }

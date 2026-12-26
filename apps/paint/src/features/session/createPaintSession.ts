@@ -21,6 +21,7 @@ import { createPerformanceMonitor } from '../performance';
 import { createPictures } from '../pictures';
 import { createPenPressureProbe, createPressureCalibration } from '../pressure-calibration';
 import { radialLayout } from '../radial-menu';
+import { createStrokeRedraw } from '../stroke-redraw';
 import { createAutoRestore } from './createAutoRestore';
 import { createCanvasInput, createTouchHistory } from './createCanvasInput';
 import { createDeviceGuards } from './createDeviceGuards';
@@ -170,9 +171,14 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
   });
   const { operators, properties } = commands;
   const { touchHistory, canTouchHistory } = createTouchHistory(engine, editGate, operators);
+  const strokeRedraw = createStrokeRedraw({
+    brush: tools.brush,
+    preset: tools.preset,
+    redraw: (brush) => Promise.resolve(operators.dispatch('stroke.redraw', { brush }, { source: 'session' }))
+  });
   const canvasInput = createCanvasInput({
     camera, size, stage, tools, engine, selection, selectionGuard, transform, localUndo, toolset, guards, developer,
-    pressureCalibration, editGate, touchHistory, setCursor, painted: recentColors.paint
+    pressureCalibration, editGate, touchHistory, setCursor, painted: recentColors.paint, begun: strokeRedraw.begun
   });
 
   if (trace) {
@@ -291,7 +297,14 @@ export function createPaintSession(options: PaintSessionOptions = {}) {
       boundsCorners
     },
     /** Dispatcher, property registry and shortcuts shared by all command sources. */
-    commands: { ...commands, brushStudio: brushStudioControls(brushSettings, brushCheckpoints, operators) }
+    commands: {
+      ...commands,
+      brushStudio: {
+        ...brushStudioControls(brushSettings, brushCheckpoints, operators),
+        /** The latest stroke on the drawing, following the edits of its brush; see `createStrokeRedraw`. */
+        stroke: strokeRedraw
+      }
+    }
   };
 
   /**

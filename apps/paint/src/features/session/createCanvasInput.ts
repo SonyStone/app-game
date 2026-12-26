@@ -1,3 +1,4 @@
+import type { Brush } from '@app-game/paint-core/brush';
 import type { ViewSize, Point } from '@app-game/paint-core/camera';
 import { documentOperations } from '@app-game/paint-core/operations/document';
 import { modalEditPolicy, type ActiveModal, type ModalOperation } from '@app-game/paint-core/operations/modal';
@@ -142,6 +143,8 @@ export function createCanvasInput(options: {
   setCursor: (point: Point | undefined) => void;
   /** Receives the color of every stroke that lays one down, at its first contact. */
   painted?: (color: string) => void;
+  /** Receives the brush of every stroke, at its first contact. */
+  begun?: (brush: Brush) => void;
 }) {
   const {
     camera,
@@ -185,6 +188,10 @@ export function createCanvasInput(options: {
           case 'end':
             if (command.type === 'begin' && command.brush.tool === 'brush') {
               options.painted?.(command.brush.color);
+            }
+
+            if (command.type === 'begin') {
+              options.begun?.(command.brush);
             }
 
             selectionGuard?.observe(command);
