@@ -516,3 +516,30 @@ export function safeArea(pitch: number, board: Board, view: View, stretch: Stret
 
   return { left, top: 0, width: Math.max(0, right - left), height: view.height };
 }
+
+/**
+ * The part of `area` between `left` and `left + width` that no plate at the view's top or bottom edge reaches into: the
+ * room for a panel that stands there as tall as it can without covering the board's strips.
+ */
+export function clearColumn(
+  pitch: number, board: Board, view: View, stretch: StretchResolver, area: Rect, left: number, width: number
+): Rect {
+  let top = area.top;
+  let bottom = area.top + area.height;
+  for (const { frame } of boardTiles(board, pitch, view, stretch)) {
+    for (const region of frame.regions) {
+      const beside = region.left + region.width <= left + 1 || region.left >= left + width - 1;
+      if (beside || region.height > view.height / 3) {
+        continue;
+      }
+
+      if (region.top < 1) {
+        top = Math.max(top, region.height);
+      } else if (region.top + region.height > view.height - 1) {
+        bottom = Math.min(bottom, region.top);
+      }
+    }
+  }
+
+  return { left, top, width, height: Math.max(0, bottom - top) };
+}

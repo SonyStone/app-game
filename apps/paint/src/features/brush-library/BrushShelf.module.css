@@ -1,0 +1,326 @@
+/*
+ * The brush shelf (BrushShelf), in the tokens of the panel it lies in: `--panel-ink`, `--panel-quiet`, `--panel-tile`,
+ * `--panel-well`, `--panel-hover`, `--panel-chosen`, `--panel-chosen-ink`, `--panel-accent`, `--panel-radius` for a tile
+ * `--panel-line`, and `--panel-control` and `--panel-small-control` for the height of what is pressed.
+ */
+.shelf {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  color: var(--panel-ink);
+
+  button {
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+
+    &:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--panel-accent);
+      outline-offset: -2px;
+    }
+  }
+
+  small {
+    color: var(--panel-quiet);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.search {
+  flex: none;
+  height: var(--panel-small-control);
+  margin: 0 8px 8px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--panel-radius);
+  background: var(--panel-well);
+  color: inherit;
+  font: inherit;
+  outline: none;
+
+  &:focus {
+    box-shadow: inset 0 0 0 2px var(--panel-accent);
+  }
+}
+
+.commands {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  margin: 0 8px 8px;
+
+  button {
+    flex: 1;
+    min-height: var(--panel-small-control);
+    padding: 0 8px;
+    border-radius: var(--panel-radius);
+    background: var(--panel-tile);
+    font-weight: 600;
+
+    &[data-danger] {
+      background: var(--panel-danger);
+      color: #fff;
+    }
+  }
+}
+
+.chips {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  margin-bottom: 8px;
+  padding: 0 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+
+  button {
+    flex: none;
+    min-height: 32px;
+    padding: 0 12px;
+    border-radius: var(--panel-radius);
+    background: var(--panel-tile);
+    font-weight: 600;
+    white-space: nowrap;
+
+    &[aria-selected='true'] {
+      background: var(--panel-accent);
+      color: var(--panel-accent-on);
+    }
+  }
+}
+
+.setMenu {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--panel-small-control);
+  margin: 0 8px 8px;
+  padding: 0 10px;
+  border-radius: var(--panel-radius);
+
+  .shelf & {
+    background: var(--panel-tile);
+    font-weight: 600;
+  }
+
+  > small {
+    flex: 1;
+    text-align: left;
+  }
+}
+
+.setList {
+  display: grid;
+  flex: 1;
+  align-content: start;
+  min-height: 0;
+  padding: 0 8px 8px;
+  overflow: auto;
+
+  button {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: var(--panel-control);
+    padding: 0 10px;
+    border-radius: var(--panel-radius);
+    font-weight: 600;
+
+    > span {
+      flex: 1;
+      overflow: hidden;
+      text-align: left;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    &:hover {
+      background: var(--panel-hover);
+    }
+
+    &[aria-selected='true'] {
+      background: var(--panel-chosen);
+      color: var(--panel-chosen-ink);
+    }
+  }
+}
+
+.list {
+  flex: 1;
+  min-height: 0;
+  padding: 0 8px 8px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+/* A pack's section stays in sight over its brushes, so that a long one can be folded from anywhere in it. */
+.section {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 4px;
+
+  .shelf & {
+    background: var(--panel-ground);
+    font-weight: 600;
+  }
+
+  > span {
+    flex: 1;
+    text-align: left;
+  }
+}
+
+.brushes {
+  display: grid;
+  gap: 4px;
+  padding-bottom: 4px;
+
+  [data-look='tiles'] & {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* The name over its stroke, never on it. */
+.brush {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  padding: 4px 0 0;
+  border-radius: var(--panel-radius);
+  content-visibility: auto;
+  contain-intrinsic-block-size: 66px;
+
+  .shelf & {
+    background: var(--panel-sample);
+    color: #fff;
+  }
+
+  &[aria-selected='true'] {
+    box-shadow: 0 0 0 2px var(--panel-accent);
+  }
+
+  canvas {
+    pointer-events: none;
+  }
+}
+
+.name {
+  display: block;
+  padding: 0 10px;
+  overflow: hidden;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.modified {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 6px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--panel-accent);
+}
+
+.empty {
+  margin: 24px 8px;
+  color: var(--panel-quiet);
+  text-align: center;
+}
+
+.undo {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--panel-control);
+  padding: 0 8px 0 18px;
+
+  button {
+    min-height: 32px;
+    padding: 0 12px;
+    border-radius: var(--panel-radius);
+
+    .shelf & {
+      background: var(--panel-tile);
+      font-weight: 600;
+    }
+  }
+}
+
+.current {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  padding: 8px;
+  border-top: 1px solid var(--panel-line);
+
+  button {
+    display: grid;
+    place-items: center;
+    min-width: var(--panel-control);
+    min-height: var(--panel-control);
+    border-radius: var(--panel-radius);
+
+    .shelf & {
+      background: var(--panel-tile);
+    }
+
+    &[aria-pressed='true'] {
+      color: var(--panel-chosen-ink);
+      background: var(--panel-chosen);
+    }
+  }
+
+  .settings {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    font-weight: 600;
+  }
+}
+
+.renaming {
+  display: flex;
+  flex: 1;
+  gap: 4px;
+
+  input {
+    flex: 1;
+    min-width: 0;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--panel-radius);
+    background: var(--panel-well);
+    color: inherit;
+    font: inherit;
+    outline: none;
+
+    &:focus {
+      box-shadow: inset 0 0 0 2px var(--panel-accent);
+    }
+  }
+}

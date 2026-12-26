@@ -162,7 +162,7 @@ function CategoryButton(props: { category: BrushCategory; brush: BrushView; chos
  * Icons of the categories by ID; others show a brush. Each has a different outline, since the medium layout shows the
  * icons alone.
  */
-const categoryIcons: Record<string, SketchIconName> = {
+export const categoryIcons: Record<string, SketchIconName> = {
   painting: 'sliders',
   'brush-tip': 'selectEllipse',
   shapeDynamics: 'sizes',
@@ -199,19 +199,27 @@ export function CategoryPane(props: {
   class?: string;
   /** A line of the host's under the title, such as how to use its rows; none by default. */
   hint?: JSX.Element;
+  /** Leaves out the way back, the heading and the status, for a presentation that shows the category's name itself. */
+  plain?: boolean;
 }) {
   const titleId = createUniqueId();
 
   return (
-    <section class={[styles.pane, props.class]} aria-labelledby={titleId}>
-      <button type="button" class={styles.back} onClick={() => props.onBack()}>
-        <SketchIcon name="left" size={18} />
-        All categories
-      </button>
-      <h2 id={titleId} class={styles.title}>
-        {props.category.label}
-      </h2>
-      <p class={styles.paneStatus}>{props.category.status(props.brush)}</p>
+    <section
+      class={[styles.pane, props.class]}
+      aria-label={props.plain ? props.category.label : undefined}
+      aria-labelledby={props.plain ? undefined : titleId}
+    >
+      <Show when={!props.plain}>
+        <button type="button" class={styles.back} onClick={() => props.onBack()}>
+          <SketchIcon name="left" size={18} />
+          All categories
+        </button>
+        <h2 id={titleId} class={styles.title}>
+          {props.category.label}
+        </h2>
+        <p class={styles.paneStatus}>{props.category.status(props.brush)}</p>
+      </Show>
       {props.hint}
       <Show when={props.category.note?.(props.brush)}>
         {(note) => (

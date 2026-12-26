@@ -29,6 +29,7 @@ import { menuPopoverOpen } from '../../shared/ui/menuPopoverOpen';
 import { SketchIcon } from '../../shared/ui/SketchIcon';
 import { besideRect, clamp, findPart, type Board, type Rect, type Span } from './board';
 import { BoardView, type BoardControls } from './BoardView';
+import { BrushPanel } from './BrushPanel';
 import { BrushStepper, brushStepperWidth } from './BrushStepper';
 import type { InitialGrid } from './createBoard';
 import { installLegoDebugSurface } from './debug/legoDebug';
@@ -44,7 +45,7 @@ import { legoKeymap } from './legoKeymap';
 import { createFaceBoard, FaceBoardContext } from './GpuFace';
 import { cellGap, createGrid, GridContext, plateRadius, referenceCell } from './grid';
 import { createKits } from './kits';
-import { safeArea } from './layout';
+import { clearColumn, safeArea } from './layout';
 import { coversDrawing, initialLegoUi, openLegoModal, reduceLegoUi, type LegoModalName, type LegoUi, type LegoUiEvent } from './legoUiState';
 import { createLegoServices, LegoServicesContext } from './LegoServices';
 import styles from './LegoStudio.module.css';
@@ -278,7 +279,13 @@ export function LegoStudio(
   };
   const services = createLegoServices(
     session,
-    () => send({ type: 'openBrushStudio' }),
+    () => {
+      if (options.brushPanel()) {
+        send({ type: 'toggleBrushPanel', page: 'settings', anchor: controlRect('action:brush-editor') });
+      } else {
+        send({ type: 'openBrushStudio' });
+      }
+    },
     (measure) => send({ type: 'openPen', measure }),
     () => send({ type: 'openAbrViewer' }),
     {
@@ -301,6 +308,8 @@ export function LegoStudio(
       workspaces: workspaceControls,
       onBoard,
       placePart: (kind, span) => boardControls()?.place(kind, span ?? partDefaultSpan(kind)),
+      togglePart: (kind) => togglePart(kind, partDefaultSpan(kind)),
+      brushPanel: { look: options.brushPanel, choose: options.setBrushPanel },
       popupKept: () => popup()?.kept === true,
       popupAtPen: () => popup()?.at !== undefined,
       keepPopup: () => send({ type: 'keepPopup' })
@@ -399,7 +408,10 @@ export function LegoStudio(
       const element = popupElement();
       const inside = (container: Node | undefined) =>
         event.target instanceof Node && !!container?.contains(event.target);
-      pressCloses = coversDrawing(uiStore.peek((s) => s.ui)) || menuPopoverOpen();
+      pressCloses =
+        coversDrawing(uiStore.peek((s) => s.ui)) || menuPopoverOpen() ||
+        // The panel's card closes its library, as a popup.
+        (uiStore.peek((s) => s.ui.brushPanel?.page) === 'library' && untrack(options.brushPanel) === 'card');
       const open = uiStore.peek((s) => s.ui.popup);
       if (open && !open.kept && !inside(element) && !inside(open.opener)) {
         send({ type: 'closePopup' });
@@ -481,6 +493,38 @@ export function LegoStudio(
       closeTopmost: closePanel,
       tree: semanticTree
     });
+  }
+
+  /** A number setting's row: its own part as on the board, under a grip that puts it there. */
+  const settingRow: NonNullable<Parameters<typeof BrushPanel>[0]['hostRow']> = (setting) => {
+    const kind = brushSettingKind(setting.id);
+    if (!partDefinition(kind)) {
+      return undefined;
+    }
+
+    return (
+      <StudioSettingRow
+        path={brushSettingPath(setting)}
+        kind={kind}
+        span={studioPartSpan}
+        look="slider"
+        name={setting.label}
+        onBoard={onBoard(kind)}
+        onLift={(event) => {
+          learnPin();
+          boardControls()?.lift(event, kind, liftedSpan(kind));
+        }}
+        onToggle={() => {
+          learnPin();
+          togglePart(kind, liftedSpan(kind));
+        }}
+      />
+    );
+  };
+  /** Where the board shows a control of `kind`, in client pixels. */
+  function controlRect(kind: string) {
+    const rect = uiElement?.querySelector(`[data-part-kind="${kind}"]`)?.getBoundingClientRect();
+    return rect && { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
   }
 
   const renderStudio = () => (
@@ -661,6 +705,16 @@ export function LegoStudio(
                         // else, and a looks popup's anchor is the whole part, which a press starts dragging.
                         const opener = next.kind === 'part' ? control ?? undefined : undefined;
                         const at = anchor.closest('[data-pen-menu]') ? latestUi().penMenu : undefined;
+                        if (options.brushPanel() && next.kind === 'part' && next.partKind === 'action:brushes') {
+                          const { x, y, width, height } = anchor.getBoundingClientRect();
+                          send({
+                            type: 'toggleBrushPanel',
+                            page: 'library',
+                            anchor: at ? { left: at.x, top: at.y, width: 0, height: 0 } : { left: x, top: y, width, height }
+                          });
+                          return;
+                        }
+
                         send({
                           type: 'showPopup',
                           popup: { popup: next, rect: anchor.getBoundingClientRect(), opener, ...(at && { at }) }
@@ -857,6 +911,35 @@ export function LegoStudio(
                     }}
                   </Show>
                 )}
+                <RegionBoundary name="The brush panel" onClose={() => send({ type: 'closeBrushPanel' })}>
+                  <Show when={!editing() && ui().brushPanel}>
+                    {(open) => (
+                      <BrushPanel
+                        look={options.brushPanel() ?? 'side'}
+                        page={open().page}
+                        session={session}
+                        services={services}
+                        area={canvasArea()}
+                        column={(left, width) =>
+                          clearColumn(grid.pitch(), zen() ? { panels: [] } : board.board(), session.host.size(), partStretch, canvasArea(), left, width)
+                        }
+                        side={freeSide()}
+                        anchor={open().anchor}
+                        hostRow={settingRow}
+                        category={{
+                          get: () => studioCategory,
+                          set: (id) => {
+                            studioCategory = id;
+                          }
+                        }}
+                        onPage={(page) => send({ type: 'toggleBrushPanel', page })}
+                        onLook={options.setBrushPanel}
+                        onPen={() => send({ type: 'openPen', measure: false })}
+                        onClose={() => send({ type: 'closeBrushPanel' })}
+                      />
+                    )}
+                  </Show>
+                </RegionBoundary>
                 <Show when={studio()}>
                   {(open) => {
                     if (paintDebugEnabled) {
@@ -901,31 +984,7 @@ export function LegoStudio(
                           }}
                           editor={session.commands.brushStudio}
                           away={boardControls()?.carrying() ?? false}
-                          hostRow={(setting) => {
-                            const kind = brushSettingKind(setting.id);
-                            if (!partDefinition(kind)) {
-                              return undefined;
-                            }
-
-                            return (
-                              <StudioSettingRow
-                                path={brushSettingPath(setting)}
-                                kind={kind}
-                                span={studioPartSpan}
-                                look="slider"
-                                name={setting.label}
-                                onBoard={onBoard(kind)}
-                                onLift={(event) => {
-                                  learnPin();
-                                  boardControls()?.lift(event, kind, liftedSpan(kind));
-                                }}
-                                onToggle={() => {
-                                  learnPin();
-                                  togglePart(kind, liftedSpan(kind));
-                                }}
-                              />
-                            );
-                          }}
+                          hostRow={settingRow}
                           paneHint={
                             <Show when={!pinHinted()}>
                               <p class={styles.studioPinHint} data-pin-hint>

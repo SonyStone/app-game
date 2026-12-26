@@ -12,6 +12,7 @@ import {
   defaultCorners,
   defaultLuminance,
   deviceCell,
+  type BrushPanelLook,
   type LegoAccent,
   type LegoCorners
 } from './options';
@@ -59,6 +60,10 @@ export function createLegoServices(
     onBoard?: (kind: string) => boolean;
     /** Places a new part of `kind` (and optional `span`, defaulting to its catalog span) on a free spot on the board. */
     placePart?: (kind: string, span?: Span) => void;
+    /** Puts a part of `kind` on the board, or takes it off again. */
+    togglePart?: (kind: string) => void;
+    /** What the brushes open in while the brush panel is on trial; see `BrushPanel`. */
+    brushPanel?: { look: () => BrushPanelLook | undefined; choose: (look: BrushPanelLook | undefined) => void };
     /** Whether the open popup stays beside the drawing; reactive. */
     popupKept?: () => boolean;
     /** Whether the open popup was called to the pen and lies over the place it works at; reactive. */
@@ -225,6 +230,8 @@ export function createLegoServices(
       workspaces: options.workspaces,
       onBoard: options.onBoard,
       placePart: options.placePart,
+      togglePart: options.togglePart,
+      brushPanel: options.brushPanel,
       popupKept: options.popupKept,
       popupAtPen: options.popupAtPen,
       keepPopup: options.keepPopup

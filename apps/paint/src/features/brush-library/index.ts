@@ -28,6 +28,8 @@ export { resolveDocument } from './resolveDocument';
 
 // The library's views: the preset browser, preset strokes and their preview connection.
 export { BrushLibrary as BrushLibraryView } from './BrushLibrary';
+export { brushOwnName } from './brushOwnName';
+export { BrushShelf } from './BrushShelf';
 export { DabPresetStroke, sampleStrokeThickness } from './DabPresetStroke';
 export { drawnResources } from './drawnResources';
 export { PresetStroke } from './PresetStroke';

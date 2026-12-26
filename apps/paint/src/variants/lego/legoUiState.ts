@@ -1,4 +1,4 @@
-import type { Point } from './board';
+import type { Point, Rect } from './board';
 import type { Popup } from './parts/definition';
 import type { CatalogTarget } from './PartsTray';
 
@@ -17,6 +17,8 @@ import type { CatalogTarget } from './PartsTray';
  *   caller built the event's objects.
  * - A kept popup (`keepPopup`) stays while the canvas is drawn on, until Done, Escape, another popup or a swatch panel.
  * - Options and the ABR viewer close the popup as they open.
+ * - The brush panel stays while the drawing and the board are used, until Done, Escape or its own control; Zen mode, a workspace
+ *   switch and edit mode close it, as they close the popup.
  * - A workspace switch closes the popup and the swatch panel, keeping edit mode and Menu.
  * - Entering or leaving edit mode closes the popup, the swatch panel and Menu.
  * - The pen menu opens with nothing else over the board but a kept popup, and closes with a change of edit mode, a
@@ -79,7 +81,7 @@ export function reduceLegoUi(state: LegoUi, event: LegoUiEvent): LegoUi {
       return setLayout(state, 'live');
 
     case 'switchWorkspace':
-      return withoutPenMenu(withoutPanel(withoutPopup(state)));
+      return withoutBrushPanel(withoutPenMenu(withoutPanel(withoutPopup(state))));
 
     case 'showPopup':
       return samePopup(state.popup, event.popup) ? state : { ...state, popup: event.popup };
@@ -89,6 +91,21 @@ export function reduceLegoUi(state: LegoUi, event: LegoUiEvent): LegoUi {
 
     case 'closePopup':
       return withoutPopup(state);
+
+    case 'toggleBrushPanel': {
+      const { page, anchor } = event;
+      if (state.brushPanel?.page === page) {
+        return withoutBrushPanel(state);
+      }
+
+      return {
+        ...withoutPenMenu(withoutPanel(withoutPopup(state))),
+        brushPanel: { page, anchor: state.brushPanel?.anchor ?? anchor }
+      };
+    }
+
+    case 'closeBrushPanel':
+      return withoutBrushPanel(state);
 
     case 'setOpenPanel':
       if (state.openPanel === event.owner) {
@@ -129,6 +146,8 @@ export type LegoUi = {
   zen: boolean;
   /** The popup over the board and the rectangle of the part it opened from. */
   popup: LegoPopup | undefined;
+  /** The brush panel's page while it is open, and what called it; see `BrushPanel`. */
+  brushPanel: { page: 'library' | 'settings'; anchor?: Rect } | undefined;
   /** Whether the ABR viewer's lazy content is mounted, open or kept closed after its first open. */
   abrMounted: boolean;
 };
@@ -187,6 +206,9 @@ export type LegoUiEvent =
   | { type: 'keepPopup' }
   /** Closes the popup, as Done, an outside press or its region boundary does. */
   | { type: 'closePopup' }
+  /** Opens the brush panel on `page` beside `anchor`, or closes it when it shows that page; a page change keeps its place. */
+  | { type: 'toggleBrushPanel'; page: 'library' | 'settings'; anchor?: Rect }
+  | { type: 'closeBrushPanel' }
   | { type: 'setOpenPanel'; owner: string | undefined }
   /** Calls the pen menu to `at`, in board pixels, puts the open one away, or goes back to it from its folder. */
   | { type: 'togglePenMenu'; at: Point }
@@ -212,6 +234,7 @@ export const initialLegoUi: LegoUi = {
   penMenu: undefined,
   zen: false,
   popup: undefined,
+  brushPanel: undefined,
   abrMounted: false
 };
 
@@ -282,12 +305,16 @@ function withoutPenMenu(state: LegoUi): LegoUi {
 
 /** Edit transitions close the popup, the swatch panel and Menu, and the pen menu unless Zen mode shows it. */
 function setLayout(state: LegoUi, layout: LegoUi['layout']): LegoUi {
-  const cleared = closeModal(withoutPanel(withoutPopup(state)), 'catalog');
+  const cleared = closeModal(withoutBrushPanel(withoutPanel(withoutPopup(state))), 'catalog');
   if (cleared.layout === layout) {
     return cleared;
   }
 
   return { ...cleared, layout, penMenu: layout === 'editing' && state.zen ? { x: 0, y: 0 } : undefined };
+}
+
+function withoutBrushPanel(state: LegoUi): LegoUi {
+  return state.brushPanel === undefined ? state : { ...state, brushPanel: undefined };
 }
 
 function closeTopmost(state: LegoUi): LegoUi {
@@ -302,6 +329,10 @@ function closeTopmost(state: LegoUi): LegoUi {
 
   if (state.openPanel !== undefined) {
     return withoutPanel(state);
+  }
+
+  if (state.brushPanel) {
+    return withoutBrushPanel(state);
   }
 
   if (state.penMenu) {

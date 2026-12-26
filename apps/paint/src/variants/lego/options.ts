@@ -8,6 +8,9 @@ export type LegoAccent = 'neutral' | 'blue' | 'teal' | 'orange' | 'violet';
 /** Corner geometry choices offered in Options → Interface. */
 export type LegoCorners = 'squircle' | 'round';
 
+/** The look of the brush panel (`BrushPanel`), two on trial: along the free hand's edge, or a card that can be moved. */
+export type BrushPanelLook = 'side' | 'card';
+
 /**
  * LEGO's options on this device, as the Options sheet sets them: grid cell edge in CSS pixels, continuous UI
  * brightness (`0..92`, true OLED `#000000` at `0`), accent color, and corner style. Each field stays absent until the
@@ -18,6 +21,7 @@ export type LegoOptions = {
   luminance?: number;
   accent?: LegoAccent;
   corners?: LegoCorners;
+  brushPanel?: BrushPanelLook;
 };
 
 /** The settings key for LEGO's options. */
@@ -63,6 +67,13 @@ export const cornerOptions = [
   { id: 'round', label: 'Round' }
 ] as const satisfies readonly { id: LegoCorners; label: string }[];
 
+/** What the brushes and their settings open in: the popup and the full-screen studio, or the panel on trial. */
+export const brushPanelOptions = [
+  { id: undefined, label: 'Current' },
+  { id: 'side', label: 'A · Side' },
+  { id: 'card', label: 'B · Card' }
+] as const satisfies readonly { id: BrushPanelLook | undefined; label: string }[];
+
 /** Default corner style when none is stored. */
 export const defaultCorners: LegoCorners = 'squircle';
 
@@ -100,7 +111,11 @@ export function createLegoOptions() {
     /** The active corner style, defaulting to `defaultCorners`. */
     corners: () => current().corners ?? defaultCorners,
     /** Chooses the corner style (`squircle` or `round`) and keeps it. */
-    setCorners: (corners: LegoCorners) => update({ corners })
+    setCorners: (corners: LegoCorners) => update({ corners }),
+    /** The look of the brush panel, or `undefined` while the popup and the studio are used; see `BrushPanel`. */
+    brushPanel: () => current().brushPanel,
+    /** Chooses what the brushes open in and keeps it. */
+    setBrushPanel: (brushPanel: BrushPanelLook | undefined) => update({ brushPanel })
   };
 }
 
@@ -160,6 +175,10 @@ function normalOptions(input: LegoOptions): LegoOptions {
 
   if (typeof input.corners === 'string' && validCorners.has(input.corners)) {
     normalized.corners = input.corners as LegoCorners;
+  }
+
+  if (input.brushPanel === 'side' || input.brushPanel === 'card') {
+    normalized.brushPanel = input.brushPanel;
   }
 
   return normalized;

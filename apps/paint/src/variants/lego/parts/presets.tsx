@@ -1,6 +1,6 @@
 import type { PreviewVariant } from '@app-game/paint-core/preview/protocol';
 import { createEffect, createSignal, onSettled, Show } from 'solid-js';
-import { PresetStroke } from '../../../features/brush-library';
+import { brushOwnName, PresetStroke } from '../../../features/brush-library';
 import { path } from '../../../features/properties';
 import { SketchIcon } from '../../../shared/ui/SketchIcon';
 import { useGrid } from '../grid';
@@ -168,12 +168,10 @@ function PresetPart(props: ReturnType<typeof presetNeeds>) {
  * that is longer. Undefined only where the room would hold no more than a few letters.
  */
 export function presetCaption(name: string, room: number, style: TextStyle) {
-  const own = name.split(packSeparator).at(-1)!.trim() || name;
+  const own = brushOwnName(name);
   return fitText(room, style, name, own) ?? (room >= shortestCaption ? own : undefined);
 }
 
-/** Photoshop's brush packs put their name before a brush's own, between spaced dashes. */
-const packSeparator = ' - ';
 /** The least room, in CSS pixels, in which the start of a name still tells a brush from its neighbours. */
 const shortestCaption = 40;
 

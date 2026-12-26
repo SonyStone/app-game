@@ -282,3 +282,25 @@ it('keeps Zen mode through Escape and edit mode, and leaves edit mode for it', (
   expect(reduceLegoUi({ ...editing, zen: false }, { type: 'toggleZen' })).toMatchObject({ layout: 'live', zen: true });
   expect(reduceLegoUi(zen, { type: 'toggleZen' })).toEqual(initialLegoUi);
 });
+
+describe('the brush panel', () => {
+  const anchor = { left: 10, top: 20, width: 30, height: 30 };
+
+  it('opens on a page over nothing else, changes pages in place and closes on the page it shows', () => {
+    const opened = run(ui({ popup, openPanel: 'swatch' }), { type: 'toggleBrushPanel', page: 'library', anchor });
+    expect(opened).toEqual(ui({ brushPanel: { page: 'library', anchor } }));
+    const settings = run(opened, { type: 'toggleBrushPanel', page: 'settings' });
+    expect(settings).toEqual(ui({ brushPanel: { page: 'settings', anchor } }));
+    expect(run(settings, { type: 'toggleBrushPanel', page: 'settings' })).toEqual(ui());
+  });
+
+  it('closes with Escape after a popup, and with Zen mode, edit mode and a workspace switch', () => {
+    const opened = ui({ brushPanel: { page: 'settings', anchor } });
+    expect(run(opened, { type: 'toggleZen' }).brushPanel).toBeUndefined();
+    const covered = { ...opened, popup };
+    expect(run(covered, { type: 'closeTopmost' })).toEqual(opened);
+    expect(run(covered, { type: 'closeTopmost' }, { type: 'closeTopmost' })).toEqual(ui());
+    expect(run(opened, { type: 'enterEdit' }).brushPanel).toBeUndefined();
+    expect(run(opened, { type: 'switchWorkspace' }).brushPanel).toBeUndefined();
+  });
+});
