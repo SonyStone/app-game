@@ -295,7 +295,7 @@ describe('controls the prototype plugs into the layers strip', () => {
   };
   const back = (popover: HTMLElement) => {
     [...popover.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent?.includes('Back'))!
+      .find((button) => button.getAttribute('aria-label') === 'Layer properties')!
       .click();
     flush();
   };
@@ -533,7 +533,7 @@ describe('controls the prototype plugs into the layers strip', () => {
     expect(range[0]).not.toBe(range[1]);
     expect(popover.querySelector('[aria-label="This Layer black low"]')).not.toBeNull();
     [...popover.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent?.trim() === 'Reset')!
+      .find((button) => button.getAttribute('aria-label') === 'Reset')!
       .click();
     flush();
     expect(glow().blendIf!.thisLayer).toEqual([0, 0, 255, 255]);
