@@ -9,8 +9,8 @@ import styles from './LayerControls.module.css';
 
 /**
  * The layer blend mode as a dropdown, as in Photoshop's Layers panel: the button shows the current mode and opens a
- * list of the common modes, and of all of them on demand, each with what it does to a small landscape
- * (`blendPreview`), rendered with the same composite as the canvas, so that a mode can be chosen by its look rather
+ * list of the common modes, and of all of them on demand, each with what it does to a stroke over a lit
+ * ball (`blendPreview`), rendered with the same composite as the canvas, so that a mode can be chosen by its look rather
  * than its name. The list is a plain Settings list (`SettingsRows`): one row per mode, its picture at the row's edge,
  * the current mode on a pill; a host colors it through the list's `--settings-list-*` properties on `blendList`. For a
  * folder it offers Pass Through first. It closes on a choice, Escape or a press outside, window resize or ancestor

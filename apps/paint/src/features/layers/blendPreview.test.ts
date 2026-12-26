@@ -5,43 +5,56 @@ import { blendPreview, blendPreviewSize } from './blendPreview';
 
 const { width, height } = blendPreviewSize;
 
-/** Mean difference per channel, 0–255, of two previews over the columns from `left` up to `right`. */
-function difference(a: Uint8ClampedArray, b: Uint8ClampedArray, left: number, right: number) {
+/** Where the stroke lies, in rows and, for its faint end, in columns. */
+const strokeRows = [40, 132] as const;
+const strokeEnd = [184, 232] as const;
+
+/** Mean difference per channel, 0–255, of two previews over the `rows` and `columns` from the first up to the last. */
+function difference(
+  a: Uint8ClampedArray,
+  b: Uint8ClampedArray,
+  [top, bottom]: readonly [number, number],
+  [left, right]: readonly [number, number] = [0, width]
+) {
   let sum = 0;
-  for (let y = 0; y < height; y++) {
+  for (let y = top; y < bottom; y++) {
     for (let index = (y * width + left) * 4; index < (y * width + right) * 4; index++) {
       sum += Math.abs(a[index]! - b[index]!);
     }
   }
 
-  return sum / ((right - left) * height * 3);
+  return sum / ((right - left) * (bottom - top) * 3);
 }
 
-/** Mean lightness of a preview's blended half. */
+/** Mean lightness of a preview where the stroke lies. */
 function lightness(mode: BlendMode, linear = false) {
-  return difference(blendPreview(mode, linear), new Uint8ClampedArray(width * height * 4), width / 2, width) - 85;
+  return difference(blendPreview(mode, linear), new Uint8ClampedArray(width * height * 4), strokeRows) - 85;
 }
 
-it('keeps the picture as it was in the left half, and shows every mode apart from every other in the right one', () => {
-  const previews = blendModeCatalog.map(({ id }) => ({ id, image: blendPreview(id) }));
+it.each([
+  ['encoded colors', false],
+  ['linear light', true]
+])('keeps the ball as it was around the stroke, and shows every mode apart from every other in %s', (_, linear) => {
+  const previews = blendModeCatalog.map(({ id }) => ({ id, image: blendPreview(id, linear) }));
   const [normal] = previews;
   for (const { id, image } of previews) {
     expect(image).toHaveLength(width * height * 4);
-    expect(difference(image, normal!.image, 0, width / 2 - 12), id).toBe(0);
+    expect(difference(image, normal!.image, [0, 36]), id).toBe(0);
+    expect(difference(image, normal!.image, [140, height]), id).toBe(0);
   }
 
   for (const [index, a] of previews.entries()) {
     for (const b of previews.slice(index + 1)) {
-      // Dissolve is Normal but for the grain of its soft edge.
-      const [least, left, right] =
-        a.id === 'normal' && b.id === 'dissolve' ? [20, width / 2 - 12, width / 2 + 12] : [6, width / 2, width];
-      expect(difference(a.image, b.image, left, right), `${a.id} and ${b.id}`).toBeGreaterThan(least);
+      // Dissolve is Normal but for the grain of the stroke's faint end.
+      const grain = a.id === 'normal' && b.id === 'dissolve';
+      const apart = difference(a.image, b.image, strokeRows, grain ? strokeEnd : undefined);
+      expect(apart, `${a.id} and ${b.id}`).toBeGreaterThan(4);
     }
   }
 });
 
 it('blends as the canvas does, in encoded colors and in linear light', () => {
-  expect(lightness('multiply')).toBeLessThan(lightness('normal') - 40);
-  expect(lightness('screen')).toBeGreaterThan(lightness('normal') + 40);
+  expect(lightness('multiply')).toBeLessThan(lightness('normal') - 15);
+  expect(lightness('screen')).toBeGreaterThan(lightness('normal') + 15);
   expect(lightness('overlay', true)).not.toBeCloseTo(lightness('overlay'), 0);
 });
