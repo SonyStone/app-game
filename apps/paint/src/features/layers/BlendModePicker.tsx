@@ -1,21 +1,20 @@
-import { TILE_SIZE } from '@app-game/paint-core/brush';
 import type { GroupBlendMode } from '@app-game/paint-core/document';
 import { createEventListener } from '@solid-primitives/event-listener';
 import type { JSX } from '@solidjs/web';
 import { createEffect, createSignal, For, Show } from 'solid-js';
 import { SettingsRow, SettingsRows } from '../../shared/ui/SettingsList';
 import { blendModeCatalog, passThroughMode } from './blendModeCatalog';
-import { blendPreview } from './blendPreview';
+import { blendPreview, blendPreviewSize } from './blendPreview';
 import styles from './LayerControls.module.css';
 
 /**
  * The layer blend mode as a dropdown, as in Photoshop's Layers panel: the button shows the current mode and opens a
- * list of the common modes, and of all of them on demand, each with what it does to two overlapping circles, rendered with the same composite as the
- * canvas, so that a mode can be chosen by its look rather than its name. The list is a plain Settings list
- * (`SettingsRows`): one row per mode with its circles on the row's tile, the current mode on a pill with its tile
- * ringed in the pill's ink; a host colors it through the list's `--settings-list-*` properties on `blendList`. It
- * For a folder it offers Pass Through first. It closes on a choice, Escape or a press outside, window resize or ancestor scroll; the arrow keys, Home and End move
- * through it.
+ * list of the common modes, and of all of them on demand, each with what it does to a small landscape
+ * (`blendPreview`), rendered with the same composite as the canvas, so that a mode can be chosen by its look rather
+ * than its name. The list is a plain Settings list (`SettingsRows`): one row per mode, its picture at the row's edge,
+ * the current mode on a pill; a host colors it through the list's `--settings-list-*` properties on `blendList`. For a
+ * folder it offers Pass Through first. It closes on a choice, Escape or a press outside, window resize or ancestor
+ * scroll; the arrow keys, Home and End move through it.
  */
 export function BlendModePicker(props: {
   /** Host classes theme the trigger and top-layer menu without copying their behavior. */
@@ -162,14 +161,14 @@ export function BlendPreview(props: { mode: GroupBlendMode; linear: boolean }) {
       const context = canvas.getContext('2d');
 
       if (context) {
-        const image = context.createImageData(TILE_SIZE, TILE_SIZE);
+        const image = context.createImageData(blendPreviewSize.width, blendPreviewSize.height);
         image.data.set(pixels);
         context.putImageData(image, 0, 0);
       }
     }
   );
 
-  return <canvas ref={canvas} width={TILE_SIZE} height={TILE_SIZE} aria-hidden="true" />;
+  return <canvas ref={canvas} width={blendPreviewSize.width} height={blendPreviewSize.height} aria-hidden="true" />;
 }
 
 /** The name the picker's button shows for `mode`. */

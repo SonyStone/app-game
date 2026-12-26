@@ -44,7 +44,7 @@ it('lists the modes as Settings rows, the current one selected, and chooses one 
     ['Soft Light', 'false'],
     ['Color', 'false']
   ]);
-  // Each mode's circles fill its row's tile; what the mode does is its tooltip.
+  // Each mode's picture leads its row; what the mode does is its tooltip.
   expect(options.every((option) => option.querySelector('[data-picture] > canvas'))).toBe(true);
   expect(options[2]!.title).toBe('Screen: lightens, like projected light');
 

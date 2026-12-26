@@ -176,7 +176,7 @@ export function LayerPropertiesPopover(props: {
     }
   };
 
-  const modeLabel = () => blendModeInfo(capabilities().blendModes, fields().blend.read()).label;
+  const mode = () => blendModeInfo(capabilities().blendModes, fields().blend.read());
   /** A folder that blends but has no locks, clipping, mask or merging of its own; see `groups.blendOnly`. */
   const blendOnly = () => layer().type === 'group' && !!model().groups?.blendOnly;
   const isActiveMask = () => model().activeId() === layer().id && model().masks?.target() === 'mask';
@@ -292,11 +292,17 @@ export function LayerPropertiesPopover(props: {
             }}
           >
             <span class={styles.tileRowLead}>
-              <SketchIcon name="gradient" size={16} />
+              <Show
+                when={props.extension?.blendPicture && mode()}
+                fallback={<SketchIcon name="gradient" size={16} />}
+                keyed
+              >
+                {(shown) => <span class={styles.blendPicture}>{props.extension!.blendPicture!(shown)}</span>}
+              </Show>
               <span>Blend mode</span>
             </span>
             <span class={styles.tileRowValue}>
-              {modeLabel()} <span aria-hidden="true">›</span>
+              {mode().label} <span aria-hidden="true">›</span>
             </span>
           </button>
 

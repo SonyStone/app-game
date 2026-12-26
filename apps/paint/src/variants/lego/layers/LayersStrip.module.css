@@ -215,11 +215,10 @@
 .scroll {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 1px;
   min-width: 0;
   max-width: 100%;
   min-height: 0;
-  padding: 4px;
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
@@ -231,15 +230,46 @@
   }
 }
 
-/* Strip tile (narrow 2-3 cell mode) */
+/* What is chosen, or where a drag lands, is drawn over the picture, which leaves no room around it. */
+.tile,
+.wideRow {
+  &::after {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    content: '';
+  }
+
+  &[data-pinch]::after {
+    box-shadow: inset 0 0 0 3px #3ba56c;
+  }
+
+  &[data-drop='before']::after {
+    box-shadow: inset 0 3px 0 0 var(--lego-accent);
+  }
+
+  &[data-drop='after']::after {
+    box-shadow: inset 0 -3px 0 0 var(--lego-accent);
+  }
+
+  &[data-drop='into']::after {
+    background: color-mix(in srgb, var(--lego-accent) 30%, transparent);
+  }
+
+  &[data-drop='clip']::after {
+    box-shadow: inset -3px 0 0 0 #d99b00;
+  }
+}
+
+/* Strip tile (narrow 2-3 cell mode): the layer's picture from edge to edge, ringed when it is the active one. */
 .tile {
   position: relative;
   display: grid;
+  flex: none;
   width: 100%;
   min-width: 0;
   max-width: 100%;
-  padding: 3px;
-  border-radius: var(--lego-r-tile);
   background: transparent;
   cursor: pointer;
   touch-action: pan-y;
@@ -248,26 +278,16 @@
     transform 120ms,
     box-shadow 120ms;
 
-  &:hover {
-    background: var(--lego-hover);
+  &:is([data-active], [data-selected], [data-open]):not([data-drop], [data-pinch])::after {
+    box-shadow: var(--lego-picture-ring);
   }
 
-  &[data-active] {
-    background: var(--lego-accent-soft);
-    color: var(--lego-accent-ink);
-  }
-
-  &[data-mask-active] {
-    background: color-mix(in srgb, #e04444 18%, transparent);
-  }
-
-  &[data-selected] {
-    background: var(--lego-accent-soft);
+  &[data-mask-active]:not([data-drop], [data-pinch])::after {
+    box-shadow: inset 0 0 0 3px #e04444;
   }
 
   &[data-pinch] {
     transform: scale(0.95);
-    box-shadow: inset 0 0 0 2px #3ba56c;
   }
 
   &[data-hidden] {
@@ -279,14 +299,9 @@
     margin-left: 8px;
   }
 
-  &[data-open] {
-    background: var(--lego-accent-soft);
-  }
-
   &[data-armed] {
     z-index: 5;
     transform: scale(1.03);
-    background: var(--lego-accent-soft);
     box-shadow: 0 3px 10px rgb(0 0 0 / 0.16);
   }
 
@@ -298,28 +313,12 @@
     opacity: 0.96;
     touch-action: none;
   }
-
-  &[data-drop='before'] {
-    box-shadow: inset 0 3px 0 0 var(--lego-accent);
-  }
-
-  &[data-drop='after'] {
-    box-shadow: inset 0 -3px 0 0 var(--lego-accent);
-  }
-
-  &[data-drop='into'] {
-    background: var(--lego-accent-soft);
-  }
-
-  &[data-drop='clip'] {
-    box-shadow: inset -3px 0 0 0 #d99b00;
-  }
 }
 
 .propsBtn {
   position: absolute;
-  top: 2px;
-  left: 2px;
+  top: 5px;
+  left: 5px;
   z-index: 3;
   display: grid;
   place-items: center;
@@ -354,7 +353,6 @@
   width: 100%;
   min-width: 0;
   aspect-ratio: 1 / 1;
-  border-radius: var(--lego-r-inner);
   overflow: hidden;
   background: repeating-conic-gradient(var(--lego-checker-a) 0 25%, var(--lego-checker-b) 0 50%) 0 / 8px 8px;
 }
@@ -402,8 +400,8 @@
 
 .enterGroupBtn {
   position: absolute;
-  right: 2px;
-  bottom: 2px;
+  right: 5px;
+  bottom: 5px;
   display: grid;
   place-items: center;
   width: 20px;
@@ -424,8 +422,8 @@
 
 .eyeBtn {
   position: absolute;
-  top: 2px;
-  right: 2px;
+  top: 5px;
+  right: 5px;
   display: grid;
   place-items: center;
   width: 20px;
@@ -445,8 +443,8 @@
 
 .badgeRow {
   position: absolute;
-  bottom: 2px;
-  left: 2px;
+  bottom: 5px;
+  left: 5px;
   display: flex;
   flex-wrap: wrap;
   gap: 2px;
@@ -488,8 +486,8 @@
 
 .maskCorner {
   position: absolute;
-  right: 2px;
-  bottom: 2px;
+  right: 5px;
+  bottom: 5px;
   width: 18px;
   height: 18px;
   padding: 0;
@@ -538,12 +536,12 @@
   position: relative;
   display: flex;
   align-items: center;
+  flex: none;
   gap: 4px;
   width: 100%;
   min-width: 0;
-  min-height: var(--lego-hit-size, 42px);
-  padding: 4px 4px 4px 6px;
-  border-radius: var(--lego-r-tile);
+  min-height: calc(var(--lego-hit-size, 42px) + 8px);
+  padding: 0 4px 0 0;
   background: transparent;
   cursor: pointer;
   touch-action: pan-y;
@@ -578,7 +576,6 @@
 
   &[data-pinch] {
     transform: scale(0.98);
-    box-shadow: inset 0 0 0 2px #3ba56c;
   }
 
   &[data-hidden] {
@@ -603,22 +600,6 @@
     box-shadow: var(--lego-shadow);
     opacity: 0.96;
     touch-action: none;
-  }
-
-  &[data-drop='before'] {
-    box-shadow: inset 0 3px 0 0 var(--lego-accent);
-  }
-
-  &[data-drop='after'] {
-    box-shadow: inset 0 -3px 0 0 var(--lego-accent);
-  }
-
-  &[data-drop='into'] {
-    background: var(--lego-accent-soft);
-  }
-
-  &[data-drop='clip'] {
-    box-shadow: inset -3px 0 0 0 #d99b00;
   }
 }
 
@@ -654,25 +635,35 @@
   }
 }
 
+/* The layer's picture, and its mask's beside it: as high as the row, from the row's very edge. */
 .wideThumbBtn {
   position: relative;
+  display: grid;
   flex: none;
-  width: 32px;
-  height: 32px;
+  align-self: stretch;
+  place-items: center;
+  width: calc(var(--lego-hit-size, 42px) + 8px);
   padding: 0;
-  border: 1.5px solid transparent;
-  border-radius: var(--lego-r-inner);
+  border: 0;
   overflow: hidden;
   background: repeating-conic-gradient(var(--lego-checker-a) 0 25%, var(--lego-checker-b) 0 50%) 0 / 8px 8px;
   color: var(--lego-ink);
   cursor: pointer;
 
-  &[data-target] {
-    border-color: var(--lego-accent);
+  /* Which of a masked layer's two pictures the brush paints on. */
+  &:is([data-target], [data-mask-target])::after {
+    position: absolute;
+    inset: 0;
+    box-shadow: var(--lego-picture-ring);
+    content: '';
   }
 
-  &[data-mask-target] {
-    border-color: #e04444;
+  &[data-mask-target]::after {
+    box-shadow: inset 0 0 0 3px #e04444;
+  }
+
+  & + & {
+    margin-left: -3px;
   }
 
   &[data-disabled] {
@@ -680,7 +671,8 @@
   }
 
   img {
-    display: block;
+    position: absolute;
+    inset: 0;
     width: 100%;
     height: 100%;
     object-fit: cover;
@@ -691,6 +683,7 @@
 .wideInfo {
   flex: 1;
   min-width: 0;
+  padding-left: 4px;
   display: grid;
   gap: 1px;
 }
@@ -756,6 +749,14 @@
 }
 
 @container (max-width: 185px) {
+  .wideRow {
+    min-height: var(--lego-hit-size, 42px);
+  }
+
+  .wideThumbBtn {
+    width: var(--lego-hit-size, 42px);
+  }
+
   .widePropsBtn,
   .wideEyeBtn {
     width: 32px;
@@ -796,18 +797,9 @@
     font-size: 10px;
   }
 
-  .scroll {
-    padding: 2px;
-    gap: 3px;
-  }
-
-  .tile {
-    padding: 2px;
-
-    &[data-clipping] {
-      width: calc(100% - 6px);
-      margin-left: 6px;
-    }
+  .tile[data-clipping] {
+    width: calc(100% - 6px);
+    margin-left: 6px;
   }
 
   .clipArrow {
@@ -971,6 +963,18 @@
 
   &:hover {
     background: color-mix(in srgb, var(--lego-ink) 6%, var(--lego-tile));
+  }
+}
+
+/* The blend mode's picture is as high as the row, from its very edge. */
+.tileRowBtn:has(.blendPicture) {
+  min-height: var(--panel-picture);
+  overflow: hidden;
+  padding-left: 0;
+
+  .tileRowLead {
+    align-self: stretch;
+    gap: 12px;
   }
 }
 
@@ -1280,14 +1284,17 @@
 .blendingSplit {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 6px;
+  gap: 8px;
   align-items: stretch;
 }
 
 .blendList {
   display: grid;
-  gap: 2px;
-  max-height: 320px;
+  align-content: start;
+  gap: 1px;
+  max-height: min(464px, calc(100dvh - 96px));
+  /* The pictures start at the panel's very edge. */
+  margin: 0 0 calc(-1 * var(--panel-pad)) calc(-1 * var(--panel-pad));
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -1438,7 +1445,7 @@
 .verticalSliders {
   display: flex;
   gap: var(--lego-gap);
-  height: 320px;
+  min-height: 320px;
 }
 
 .blendItem {
@@ -1448,15 +1455,17 @@
 }
 
 .blendPicture {
+  position: relative;
   flex: none;
-  width: 26px;
-  height: 26px;
+  align-self: stretch;
+  width: calc(1.5 * var(--panel-picture));
 
   canvas {
-    display: block;
+    position: absolute;
+    inset: 0;
     width: 100%;
     height: 100%;
-    border-radius: var(--lego-r-badge);
+    object-fit: cover;
   }
 }
 
@@ -1473,11 +1482,11 @@
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: var(--panel-small-control);
-  padding: 0 8px 0 5px;
+  gap: 12px;
+  min-height: var(--panel-picture);
+  padding: 0 8px 0 0;
   border: 0;
-  border-radius: var(--lego-r-popup-tile);
+  border-radius: 0 var(--panel-radius) var(--panel-radius) 0;
   background: transparent;
   color: var(--lego-ink);
   font-size: var(--panel-text);
@@ -1503,7 +1512,7 @@
   place-items: center;
   width: 100%;
   height: 100%;
-  padding: 4px;
+  padding: 0;
   border: 0;
   background: transparent;
   color: var(--lego-ink);
@@ -1513,8 +1522,12 @@
     background: var(--lego-hover);
   }
 
-  &[data-mask] {
+  &[data-mask]::after {
+    position: absolute;
+    inset: 0;
+    border-radius: var(--lego-r-tile);
     box-shadow: inset 0 0 0 2px #e04444;
+    content: '';
   }
 }
 
@@ -1522,7 +1535,6 @@
   position: relative;
   width: 100%;
   height: 100%;
-  border-radius: var(--lego-r-inner);
   overflow: hidden;
   background: repeating-conic-gradient(var(--lego-checker-a) 0 25%, var(--lego-checker-b) 0 50%) 0 / 8px 8px;
 

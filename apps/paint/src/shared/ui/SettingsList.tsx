@@ -25,7 +25,8 @@ import { SketchIcon, type SketchIconName } from './SketchIcon';
  * The host styles it through custom properties, each with a fallback: `--settings-list-ink` and
  * `--settings-list-quiet` for the text; `--settings-list-icon` and `--settings-list-icon-ink` for the icon tiles,
  * `--settings-list-icon-size` (26 px; 0 drops the tiles), `--settings-list-icon-gap` (10 px after them) and
- * `--settings-list-icon-radius` (7 px);
+ * `--settings-list-icon-radius` (7 px); `--settings-list-picture`, the width of a row's picture, which is as high as
+ * the row and touches its start edge (60 px), and `--settings-list-gap` between rows (2 px);
  * `--settings-list-selected` (the selected row's pill, an accent blue), `--settings-list-selected-ink` (its label,
  * white) and `--settings-list-selected-quiet` (its trailing text); `--settings-list-hover`, `--settings-list-pressed`
  * and `--settings-list-focus`; `--settings-list-row` (row height, 40 px), `--settings-list-radius` (the rows' and the
@@ -147,7 +148,7 @@ export function SettingsRow(props: {
   label: string;
   /** Drawn on the tile; the row keeps the tile's room without it, so labels line up. */
   icon?: SketchIconName;
-  /** A picture filling the tile in place of `icon`, such as a live preview. */
+  /** A picture in place of `icon`, such as a live preview: as high as the row, from the row's very edge. */
   tile?: JSX.Element;
   /** See `SettingsListItem.trailing`. */
   trailing?: string;

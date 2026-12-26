@@ -10,7 +10,7 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--settings-list-gap, 2px);
   min-width: 0;
   padding-inline: var(--settings-list-inset, 8px);
   color: var(--settings-list-ink, #24262c);
@@ -176,22 +176,28 @@
     height: var(--settings-list-icon-glyph, 16px);
   }
 
-  /* A picture fills its tile; when its row is chosen, a ring in the pill's ink sets it off the pill. */
+  /* A picture takes the whole start of its row, from edge to edge, clipped by the row's own corners. */
   &[data-picture] {
-    overflow: visible;
+    position: relative;
+    align-self: stretch;
+    width: var(--settings-list-picture, 60px);
+    height: auto;
+    border-radius: 0;
 
     > * {
+      position: absolute;
+      inset: 0;
       display: block;
       width: 100%;
       height: 100%;
-      border-radius: inherit;
-    }
-
-    [data-selected] > & {
-      background: none;
-      box-shadow: 0 0 0 2px var(--settings-list-selected-ink, #ffffff);
+      object-fit: cover;
     }
   }
+}
+
+.list .row:has(> [data-picture]) {
+  overflow: hidden;
+  padding-left: 0;
 }
 
 /* The label, then the trailing text, which gives way first. */

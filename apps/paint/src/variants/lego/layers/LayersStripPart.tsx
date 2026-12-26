@@ -1009,7 +1009,7 @@ export function LayersStripPart(props: {
                   data-dragging={draggingId() === node().id ? '' : undefined}
                   data-drop={dropZone()}
                   aria-label={node().name}
-                  style={{ 'padding-left': `${6 + depth() * 14 + (node().clipping ? 12 : 0)}px` }}
+                  style={{ 'padding-left': `${depth() * 14 + (node().clipping ? 12 : 0)}px` }}
                   onContextMenu={(event) => {
                     event.preventDefault();
                     if (props.interactive && !draggingId()) {
@@ -1049,7 +1049,7 @@ export function LayersStripPart(props: {
                   <button
                     type="button"
                     class={styles.wideThumbBtn}
-                    data-target={isActive() && !isMaskTarget() ? '' : undefined}
+                    data-target={isActive() && node().mask && !isMaskTarget() ? '' : undefined}
                     aria-label={`Select layer ${node().name}`}
                     onPointerDown={(event) => event.stopPropagation()}
                     onClick={(event) => {
