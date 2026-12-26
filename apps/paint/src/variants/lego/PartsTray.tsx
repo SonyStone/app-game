@@ -29,34 +29,41 @@ import { resolveLegoTheme } from './theme';
 import { WorkspacePreview } from './WorkspacePreview';
 import { isSaved, type SavedWorkspaceId, type WorkspaceControls } from './workspaces';
 
-/** Which group of sections the unified Options & Parts dialog opens on. */
+/** Which of the two dialogs opens: the Menu, or the box of parts. */
 export type CatalogTarget = 'interface' | 'parts';
 
+/** The dialog's name, as its title and for assistive technology. */
+export function catalogName(target: CatalogTarget | undefined) {
+  return target === 'interface' ? 'Menu' : 'Add parts';
+}
+
 /**
- * The Menu, a modal dialog with a sidebar: one plate, a `SettingsSplit` whose sidebar holds the title with
- * `Done`, the search field, and under them two groups (`Settings` with `File`, `Workspaces` and `Interface`, and
- * `Parts` with `Kits` and every part family with counts); on narrow screens, sections and their content become two
- * screens with `SettingsBack`.
+ * Two modal dialogs of one build, a sidebar beside its pages: the Menu (`initial="interface"`) with the drawing's
+ * files, the workspaces and the interface's settings, and Add parts (`initial="parts"`), the box of kits and parts to
+ * drag onto the board, with its search. They are apart because they serve different moments: the Menu while drawing, the
+ * box while arranging the board; the Menu's last row leads to the box. On narrow screens, sections and their content
+ * become two screens with `SettingsBack`.
  *
  * `Workspaces`, offered when the editor has `workspaces`, lists them with a miniature of each board, the active one
- * marked: a tap switches at once and leaves the dialog open. Under the list are `Edit layout` and `Reset workspace`,
- * which restores the active workspace's original board (for Custom, the board a first visit had).
+ * marked: a tap switches at once and leaves the dialog open; see `WorkspacesSection`.
  *
  * `File` lists the File menu's commands (`FileCommands`), so they are at hand with nothing on the board; a command
  * closes the dialog once it ran or a file was picked, and waits for the engine as in the menu.
  *
- * Opening via `Options` (`initial="interface"`) lands on `Interface` (grid size slider, live `GridSample`, `Edit
- * layout`, and `Reset board` where there are no workspaces to reset instead); opening via `＋ Parts` (`initial="parts"`) lands on the last selected `Parts` category
- * (default `Tools`). From any section, typing in search filters every part and kit, and dragging a part or kit out
- * slides the dialog away (`data-away`) onto the live 1:1 board—whether in edit mode or live mode. Nothing mounts while
- * `open` is false.
+ * The Menu lands on `Interface` (grid size slider, live `GridSample`, `Edit layout`, and `Reset board` where there are
+ * no workspaces to reset instead). The box lands on the category used last (`Tools` at first) and shows its parts by
+ * size (`PartsBySize`). Its search finds kits, parts and the user's brushes, which have no category of their own: the
+ * brush library groups them and pins them to the board. Dragging a part or kit out slides the dialog away (`data-away`)
+ * onto the live 1:1 board, whether in edit mode or live mode. Nothing mounts while `open` is false.
  */
 export function PartsTray(props: {
   open: boolean;
   /** Session-wide input indicator, also available when the board is being edited. */
   pointerSettings?: Pick<DeveloperSettings, 'pointerDebug' | 'setPointerDebug'>;
-  /** Which section opens when `open` turns true: `interface` (from Options) or last `parts` category (from ＋ Parts). */
+  /** The dialog to show: `interface` for the Menu, `parts` (the default) for the box of parts. */
   initial?: CatalogTarget;
+  /** Turns the Menu into the box of parts; without it the Menu offers no way there. */
+  onAddParts?: () => void;
   /** Whether the dialog moves out of the way while a lifted part or kit is carried over the 1:1 board. */
   away?: boolean;
   presets: LegoServices['presets']['all'];
@@ -98,30 +105,31 @@ export function PartsTray(props: {
     return '';
   });
 
+  const isMenu = () => props.initial === 'interface';
   const families = () => partFamilies(props.presets);
-  const sidebarItems = createMemo<readonly SettingsListItem[]>(() => [
-    { id: fileCategoryId, label: 'File', icon: 'paper', group: 'settings' },
-    ...(props.workspaces
-      ? [{ id: workspacesCategoryId, label: 'Workspaces', icon: 'workspace' as const, group: 'settings' }]
-      : []),
-    { id: interfaceCategoryId, label: 'Interface', icon: 'options', group: 'settings' },
+  const menuItems = createMemo<readonly SettingsListItem[]>(() => [
+    { id: fileCategoryId, label: 'File', icon: 'paper' },
+    ...(props.workspaces ? [{ id: workspacesCategoryId, label: 'Workspaces', icon: 'workspace' as const }] : []),
+    { id: interfaceCategoryId, label: 'Interface', icon: 'options' },
+    ...(props.onAddParts ? [{ id: addPartsId, label: 'Add parts', icon: 'plus' as const }] : [])
+  ]);
+  const boxItems = createMemo<readonly SettingsListItem[]>(() => [
     {
       id: kitsCategoryId,
       label: kitsCategoryId,
       icon: familyIcons[kitsCategoryId],
-      trailing: String(props.kits.kits().length),
-      group: 'parts'
+      trailing: String(props.kits.kits().length)
     },
-    ...families().map((entry) => ({
+    ...boxFamilies.map((entry) => ({
       id: entry.id,
       label: entry.title,
       icon: familyIcons[entry.id] ?? 'tools',
-      trailing: String(entry.kinds.length),
-      group: 'parts'
+      trailing: String(entry.kinds.length)
     }))
   ]);
+  const sidebarItems = () => (isMenu() ? menuItems() : boxItems());
   const selectedItem = () => sidebarItems().find((candidate) => candidate.id === categoryId()) ?? sidebarItems()[0]!;
-  const selectedFamily = () => families().find((candidate) => candidate.id === categoryId());
+  const selectedFamily = () => boxFamilies.find((candidate) => candidate.id === categoryId());
 
   const needle = createMemo(() => query().trim().toLowerCase());
   createEffect(
@@ -142,7 +150,7 @@ export function PartsTray(props: {
         kinds: entry.kinds.filter((kind) => {
           const label = kind === 'floating' ? 'Floating panel' : kindLabel(kind, presets);
           return label.toLowerCase().includes(search) || entry.title.toLowerCase().includes(search);
-        })
+        }).slice(0, foundLimit)
       }))
       .filter((entry) => entry.kinds.length > 0);
   });
@@ -207,18 +215,12 @@ export function PartsTray(props: {
             {(group) => (
               <div class={dialogStyles.group}>
                 <h4 class={dialogStyles.groupHeading}>{group().title}</h4>
-                <div class={dialogStyles.grid}>
-                  <For each={group().kinds}>
-                    {(kind) => (
-                      <PartTile
-                        kind={kind}
-                        presets={props.presets}
-                        onBoard={props.onBoard?.has(kind)}
-                        onLift={(event) => props.onLift(event, kind)}
-                      />
-                    )}
-                  </For>
-                </div>
+                <PartsBySize
+                  kinds={group().kinds}
+                  presets={props.presets}
+                  onBoard={props.onBoard}
+                  onLift={props.onLift}
+                />
               </div>
             )}
           </For>
@@ -231,7 +233,7 @@ export function PartsTray(props: {
         ref={setDialog}
         class={dialogStyles.dialog}
         data-away={props.away ? '' : undefined}
-        aria-label="Menu"
+        aria-label={catalogName(props.initial)}
         onCancel={(event) => {
           event.preventDefault();
           if (query()) {
@@ -276,52 +278,58 @@ export function PartsTray(props: {
             list={
               <div class={dialogStyles.side}>
                 <div class={dialogStyles.sideHead}>
-                  <h1 class={dialogStyles.name}>Menu</h1>
+                  <h1 class={dialogStyles.name}>{catalogName(props.initial)}</h1>
                   <button type="button" class={dialogStyles.done} onClick={() => props.onClose()}>
                     Done
                   </button>
                 </div>
-                <label class={dialogStyles.search}>
-                  <SketchIcon name="zoom" size={16} />
-                  <input
-                    type="search"
-                    class={dialogStyles.searchInput}
-                    aria-label="Search parts"
-                    placeholder="Search parts and kits…"
-                    value={query()}
-                    onInput={(event) => setQuery(event.currentTarget.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Escape' && query()) {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        setQuery('');
-                      }
-                    }}
-                  />
-                  <Show when={query().length > 0}>
-                    <button
-                      type="button"
-                      class={dialogStyles.searchClear}
-                      aria-label="Clear search"
-                      onClick={() => setQuery('')}
-                    >
-                      <SketchIcon name="close" size={14} />
-                    </button>
-                  </Show>
-                </label>
+                <Show when={!isMenu()}>
+                  <label class={dialogStyles.search}>
+                    <SketchIcon name="zoom" size={16} />
+                    <input
+                      type="search"
+                      class={dialogStyles.searchInput}
+                      aria-label="Search parts"
+                      placeholder="Search parts and kits…"
+                      value={query()}
+                      onInput={(event) => setQuery(event.currentTarget.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Escape' && query()) {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          setQuery('');
+                        }
+                      }}
+                    />
+                    <Show when={query().length > 0}>
+                      <button
+                        type="button"
+                        class={dialogStyles.searchClear}
+                        aria-label="Clear search"
+                        onClick={() => setQuery('')}
+                      >
+                        <SketchIcon name="close" size={14} />
+                      </button>
+                    </Show>
+                  </label>
+                </Show>
                 <Show when={!(needle() && narrow())} fallback={<Results />}>
                   <SettingsList
                     class={dialogStyles.list}
                     label="Sections"
-                    groups={sidebarGroups}
                     items={sidebarItems()}
                     selected={selectedItem().id}
                     onSelect={(id) => {
+                      if (id === addPartsId) {
+                        props.onAddParts?.();
+                        return;
+                      }
+
                       if (query()) {
                         setQuery('');
                       }
 
-                      if (id !== interfaceCategoryId && id !== fileCategoryId && id !== workspacesCategoryId) {
+                      if (!isMenu()) {
                         setLastPartCategory(id);
                       }
 
@@ -338,7 +346,7 @@ export function PartsTray(props: {
                 <SettingsBack label="Sections" title={selectedItem().label} onBack={() => setView('list')} />
                 <h2 class={dialogStyles.title}>{selectedItem().label}</h2>
                 <Show
-                  when={selectedItem().group !== 'settings'}
+                  when={!isMenu()}
                   fallback={
                     <Show
                       when={selectedItem().id !== workspacesCategoryId || !props.workspaces}
@@ -465,18 +473,12 @@ export function PartsTray(props: {
                       </Show>
                     }
                   >
-                    <div class={dialogStyles.grid}>
-                      <For each={selectedFamily()?.kinds ?? []}>
-                        {(kind) => (
-                          <PartTile
-                            kind={kind}
-                            presets={props.presets}
-                            onBoard={props.onBoard?.has(kind)}
-                            onLift={(event) => props.onLift(event, kind)}
-                          />
-                        )}
-                      </For>
-                    </div>
+                    <PartsBySize
+                      kinds={selectedFamily()?.kinds ?? []}
+                      presets={props.presets}
+                      onBoard={props.onBoard}
+                      onLift={props.onLift}
+                    />
                   </Show>
                 </Show>
               </section>
@@ -495,11 +497,10 @@ const fileCategoryId = 'file';
 const workspacesCategoryId = 'workspaces';
 const interfaceCategoryId = 'interface';
 const kitsCategoryId = 'Kits';
+const addPartsId = 'add-parts';
 
-const sidebarGroups = [
-  { id: 'settings', label: 'Settings' },
-  { id: 'parts', label: 'Parts' }
-] as const;
+/** Finding more parts of a family than this takes another word, not scrolling: a brush library holds hundreds. */
+const foundLimit = 40;
 
 /**
  * The Appearance controls in Interface: simple brightness presets (`Black`, `Dark`, `Gray`, `Light`), the continuous
@@ -854,7 +855,54 @@ const familyIcons: Record<string, SketchIconName> = {
   Brushes: 'brush'
 };
 
-/** The families of parts the catalog and the spawn menu offer: Plates, the box's sections, then the user's brushes. */
+/** The box's categories: its sections, an empty plate leading the tools, as it is where new parts go. */
+const boxFamilies = boxSections.map((section) =>
+  section.id === 'Tools' ? { ...section, kinds: ['floating', ...section.kinds] } : section
+);
+
+/**
+ * Parts by how much of the board they take, each at the size it lands with as far as there is room: panels of several
+ * rows as cards, wide parts of one row in full, and one-cell buttons close together with their names under them, so that
+ * a button never takes the room of a panel.
+ */
+function PartsBySize(props: {
+  kinds: readonly string[];
+  presets: LegoServices['presets']['all'];
+  onBoard?: ReadonlySet<string>;
+  onLift: (event: PointerEvent, kind: string) => void;
+}) {
+  const sizes = createMemo(() =>
+    (['button', 'strip', 'panel'] as const)
+      .map((size) => ({ size, kinds: props.kinds.filter((kind) => catalogSize(partDefaultSpan(kind)) === size) }))
+      .filter(({ kinds }) => kinds.length > 0)
+  );
+
+  return (
+    <For each={sizes()} keyed={({ size }) => size}>
+      {(group) => (
+        <div class={dialogStyles.parts} data-size={group().size}>
+          <For each={group().kinds}>
+            {(kind) => (
+              <PartTile
+                kind={kind}
+                size={catalogSize(partDefaultSpan(kind))}
+                presets={props.presets}
+                onBoard={props.onBoard?.has(kind)}
+                onLift={(event) => props.onLift(event, kind)}
+              />
+            )}
+          </For>
+        </div>
+      )}
+    </For>
+  );
+}
+
+function catalogSize({ columns, rows }: Span) {
+  return rows > 1 ? 'panel' : columns > 1 ? 'strip' : 'button';
+}
+
+/** The families of parts the search and the spawn menu offer: Plates, the box's sections, then the user's brushes. */
 export function partFamilies(presets: LegoServices['presets']['all']) {
   const brushes = presets().map((preset) => `preset:${preset.id}`);
   return [
@@ -875,23 +923,25 @@ export function PartTile(props: {
   onBoard?: boolean;
   /** Compact preview slot for the radial spawn menu. */
   compact?: boolean;
+  /** How the catalog shows it; see `PartsBySize`. */
+  size?: ReturnType<typeof catalogSize>;
   onLift: (event: PointerEvent) => void;
 }) {
   const grid = useGrid();
   const label = () => (props.kind === 'floating' ? 'Floating panel' : kindLabel(props.kind, props.presets()));
   const span = () => partDefaultSpan(props.kind);
   const size = () => ({ width: grid.length(span().columns), height: grid.length(span().rows) });
-  const slot = () => (props.compact ? compactPreviewBox : catalogPreviewBox);
+  const slot = () => (props.compact ? compactPreviewBox : catalogPreviewBoxes[props.size ?? 'panel']);
   const scale = () => Math.min(1, slot().width / size().width, slot().height / size().height);
   const look = () =>
     props.kind === 'floating' ? undefined : lookOf({ kind: props.kind, span: span() }, grid.room(span()));
-  const multiCell = () => span().columns > 1 || span().rows > 1;
 
   return (
     <div
       class={styles.trayItem}
       data-on-board={props.onBoard ? '' : undefined}
       data-compact={props.compact ? '' : undefined}
+      data-size={props.size}
     >
       <div class={styles.trayPreviewSlot} data-compact={props.compact ? '' : undefined}>
         <div
@@ -933,24 +983,21 @@ export function PartTile(props: {
         </div>
       </div>
       <span class={styles.trayCaption}>{label()}</span>
-      <Show when={(!props.compact && multiCell()) || props.onBoard}>
-        <div class={styles.trayMeta}>
-          <Show when={!props.compact && multiCell()}>
-            <span class={styles.traySpan}>
-              {span().columns}×{span().rows}
-            </span>
-          </Show>
-          <Show when={props.onBoard}>
-            <span class={styles.trayOnBoard}>On board</span>
-          </Show>
-        </div>
+      <Show when={props.onBoard}>
+        <span class={styles.trayOnBoard} role="img" aria-label="On the board" title="On the board">
+          <SketchIcon name="check" size={12} />
+        </span>
       </Show>
     </div>
   );
 }
 
-/** Maximum CSS-pixel preview slot inside a catalog card vs a compact spawn-menu card. */
-const catalogPreviewBox = { width: 136, height: 80 };
+/** The most CSS pixels a preview takes in the catalog, by its size, and on a compact spawn-menu card. */
+const catalogPreviewBoxes = {
+  button: { width: 64, height: 64 },
+  strip: { width: 240, height: 64 },
+  panel: { width: 200, height: 176 }
+} as const;
 const compactPreviewBox = { width: 84, height: 52 };
 
 /**

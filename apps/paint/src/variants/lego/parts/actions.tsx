@@ -12,8 +12,9 @@ import { FolderButtonPart } from '../layers/LayerOpenerPart';
 import type { LegoServices } from '../LegoServices';
 import styles from '../LegoStudio.module.css';
 import { anyRoom, lookFits, type LookSpec } from '../looks';
-import { fitText, type TextStyle } from '../textFit';
+import { actionNameStyle, fitText } from '../textFit';
 import { definePart, type PartBinding, type PartGroup } from './definition';
+import { PresetPart, presetNeeds } from './presets';
 
 /**
  * Symmetry's looks: the toggle, and with room for a list of the modes under it, wide enough for "Horizontal" and two
@@ -80,26 +81,32 @@ export const actionParts = [
     },
     { columns: 2, rows: 1 }
   ),
-  action(
-    'brushes',
-    'brush',
-    'Brushes',
-    'brush',
-    (s, f) => ({
-      get active() {
-        return s.tools.current() === 'brush';
-      },
-      onPress: f.command((anchor: Element) => {
-        const current = s.tools.current();
-        if (current !== 'brush' && current !== 'eraser') {
-          void s.operators.dispatch('tool.choose', { tool: 'brush' }, { source: 'part' });
-          return;
-        }
+  // The brush in use, by its stroke and name: a press takes the brush up, and with it in hand opens the library. Its own
+  // tile rather than a named button, so that what it opens and what is drawn with are seen at once.
+  definePart({
+    kind: 'action:brushes',
+    family: 'action',
+    group: 'brush',
+    section: 'Tools',
+    label: 'Brushes',
+    icon: 'brush',
+    endsMenu: true,
+    defaultSpan: { columns: 3, rows: 1 },
+    needs: (s, f) =>
+      merge(presetNeeds(s, f, () => s.tools.preset()), {
+        label: 'Brushes',
+        onOpen: f.command((anchor: Element) => {
+          const current = s.tools.current();
+          if (current !== 'brush' && current !== 'eraser') {
+            void s.operators.dispatch('tool.choose', { tool: 'brush' }, { source: 'part' });
+            return;
+          }
 
-        f.onPopup(anchor, { kind: 'part', partKind: f.kind });
-      })
-    }),
-    {
+          f.onPopup(anchor, { kind: 'part', partKind: f.kind });
+        })
+      }),
+    View: PresetPart,
+    popup: {
       needs: (s, f) => {
         return {
           /** The brushes as they draw now, so a sample follows the brush's unsaved edits. */
@@ -182,9 +189,8 @@ export const actionParts = [
           <BrushLibraryView title="Brushes" sidebar {...props} />
         </section>
       )
-    },
-    { columns: 3, rows: 1 }
-  ),
+    }
+  }),
   definePart({
     kind: 'action:symmetry',
     family: 'action',
@@ -384,9 +390,6 @@ export function ActionPart(props: {
     </button>
   );
 }
-
-/** How `.action` sets a name. */
-export const actionNameStyle: TextStyle = { size: 11, weight: 600, letterSpacing: -0.25 };
 
 /**
  * The pixels `.action` keeps from its name at a grid cell of `cell` pixels: the icon's 20 px as a one-cell tile centers

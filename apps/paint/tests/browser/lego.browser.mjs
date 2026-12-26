@@ -181,7 +181,7 @@ try {
   await ghost.waitFor({ state: 'detached' });
   await box.waitFor({ state: 'detached' });
 
-  // A kit drop closes Menu; verify the Edit bar's Parts opens it again and its Done closes it.
+  // A kit drop closes Add parts; verify the Edit bar's Parts opens it again and its Done closes it.
   await openParts(page);
   await box.getByRole('button', { name: /^Kits/ }).click();
   await kit.waitFor();
@@ -190,7 +190,7 @@ try {
 
   await exitEdit(page);
   assert.deepEqual(errors, [], 'uncaught page errors');
-  console.log('PASS Menu open/close and kit drag-out ghost');
+  console.log('PASS Add parts open/close and kit drag-out ghost');
   const stored = await page.evaluate(() => ({ ...localStorage }));
   page = await context.newPage();
   const showcaseWorkers = [];
@@ -356,8 +356,9 @@ async function checkLayout(tab, parts, label) {
       part.chips.every((height) => height > 4),
       `${part.id} has collapsed chips`
     );
-    // A compact action shows its icon centred; a few (the view's rotation) show a number instead.
-    if (part.kind.startsWith('action:') && part.compact && part.iconOffset !== undefined) {
+    // A compact action shows its icon centred; a few (the view's rotation) show a number instead, and Brushes the
+    // stroke of the brush in use, with a brush's mark in its corner.
+    if (part.kind.startsWith('action:') && part.kind !== 'action:brushes' && part.compact && part.iconOffset !== undefined) {
       assert.ok(part.iconOffset < 1, `${part.id} icon must be centred: ${part.iconOffset}`);
     }
   }
@@ -420,7 +421,7 @@ async function checkShowcase(tab) {
 }
 
 /**
- * A part carried from Menu across the board, the dialog sliding out of its way, must reuse every
+ * A part carried from Add parts across the board, the dialog sliding out of its way, must reuse every
  * already-mounted board picker bitmap; the part is then dropped on the cancel capsule and the dialog comes back.
  */
 async function checkCatalogDrag(tab, box) {
@@ -505,7 +506,7 @@ async function checkCatalogDrag(tab, box) {
   await tab.mouse.move(capsule.x + capsule.width / 2, capsule.y + capsule.height / 2, { steps: 8 });
   await tab.mouse.up();
   await tab.waitForFunction(
-    () => !document.querySelector('dialog[aria-label="Menu"]')?.hasAttribute('data-away')
+    () => !document.querySelector('dialog[aria-label="Add parts"]')?.hasAttribute('data-away')
   );
   const after = await metrics();
   await cdp.detach();

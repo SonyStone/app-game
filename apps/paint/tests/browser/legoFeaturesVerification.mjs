@@ -49,7 +49,7 @@ async function verifyControls(page, context, url, output) {
   await waitForBoard(page);
   await page.waitForFunction(() => window.__paintDebug?.getState().ready);
   await enterEdit(page);
-  const box = page.getByRole('dialog', { name: 'Menu' });
+  const box = page.getByRole('dialog', { name: 'Add parts' });
   // Each placement closes the sheet. Drag the actual box tiles into free board space.
   for (const [i, title] of ['Symmetry', 'QuickShape', 'Pressure calibration'].entries()) {
     const placed = page.locator(
@@ -567,7 +567,7 @@ async function verifyLayers(page, context, url, output) {
   await page.screenshot({ path: `${output}/floating-layers-edit.png` });
   await expect(page.getByRole('button', { name: 'Make folder', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Make window', exact: true })).toHaveCount(0);
-  const box = page.getByRole('dialog', { name: 'Menu' });
+  const box = page.getByRole('dialog', { name: 'Add parts' });
   await openParts(page);
   const layersKit = await catalogTile(box, 'Kit: Layers');
   const kitRect = await layersKit.boundingBox();

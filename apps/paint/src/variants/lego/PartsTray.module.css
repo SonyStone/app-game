@@ -526,11 +526,29 @@
   font-weight: 600;
 }
 
-.grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
-  align-items: stretch;
-  gap: 10px;
+/* Parts by size (`PartsBySize`): buttons in a close grid, one-row parts side by side in full, panels as cards. */
+.parts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 8px;
+
+  & + & {
+    margin-top: 20px;
+  }
+
+  &[data-size='button'] {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+    gap: 4px;
+  }
+
+  &[data-size='panel'] {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(216px, 1fr));
+    align-items: stretch;
+    gap: 12px;
+  }
 }
 
 .kitsGrid {

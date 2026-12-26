@@ -53,6 +53,7 @@ import { LookChooser } from './LookChooser';
 import { chooseLook } from './looks';
 import { createLegoOptions, deviceCell } from './options';
 import { PartFrame } from './PartFrame';
+import { catalogName } from './PartsTray';
 import { PenMenuAnchor } from './PenMenuAnchor';
 import { withoutPenMenu } from './penMenu';
 import { currentKind, kindLabel, partDefaultSpan, partDefinition, partStretch } from './parts';
@@ -750,8 +751,8 @@ export function LegoStudio(
                         id: semanticOverlayId('catalog'),
                         nodeKind: 'overlay',
                         role: 'dialog',
-                        name: () => 'Menu',
-                        element: () => queryStudioDialog(uiElement, 'Menu'),
+                        name: () => catalogName(target()),
+                        element: () => queryStudioDialog(uiElement, catalogName(target())),
                         fallbackRect: () => studioViewportFallback(session.host.size(), boardControls()?.debug?.view()),
                         zTier: () => modalZTier(latestUi(), 'catalog'),
                         meta: () => ({
@@ -761,7 +762,7 @@ export function LegoStudio(
                           away: boardControls()?.carrying() === true
                         }),
                         ready: () => {
-                          const dialog = queryStudioDialog(uiElement, 'Menu');
+                          const dialog = queryStudioDialog(uiElement, catalogName(target()));
                           return Boolean(dialog && dialog.open);
                         },
                         actions: {

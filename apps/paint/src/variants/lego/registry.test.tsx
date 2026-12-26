@@ -338,7 +338,10 @@ it('keeps brush tile DOM identity when the library list gains a preset', () => {
       />
     </LegoServicesContext>
   ));
-  document.querySelector<HTMLButtonElement>('nav[aria-label="Sections"] [data-item="Brushes"]')!.click();
+  // Brushes have no category of their own; the search finds them.
+  const search = document.querySelector<HTMLInputElement>('input[aria-label="Search parts"]')!;
+  search.value = 'brush';
+  search.dispatchEvent(new Event('input', { bubbles: true }));
   flush();
   const tile = document.querySelector(`[title="${initial.name}"]`);
   expect(tile).not.toBeNull();

@@ -109,7 +109,7 @@ export async function verifyLegoDebug(browser, url) {
     assert.equal(modalCheck.studioSettled, 'ready', 'openOverlay(brushStudio) awaits DOM readiness');
     assert.equal(modalCheck.catalogOk, true, 'openOverlay(catalog) succeeds');
     assert.equal(modalCheck.catalogSettled, 'ready', 'openOverlay(catalog) awaits DOM readiness');
-    assert.equal(modalCheck.topDomBefore, 'Menu', 'Chrome puts later-opened catalog dialog on top');
+    assert.equal(modalCheck.topDomBefore, 'Add parts', 'Chrome puts later-opened catalog dialog on top');
     assert.equal(modalCheck.topApiBefore.target, 'overlay', 'hitTest hits overlay on stacked modals');
     assert.equal(modalCheck.topApiBefore.overlay.name, 'catalog', 'hitTest reports catalog over brushStudio');
     assert.equal(modalCheck.closeTopOk, true, 'unnamed closeOverlay closes topmost modal');

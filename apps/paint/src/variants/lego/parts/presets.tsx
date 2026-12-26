@@ -6,8 +6,7 @@ import { SketchIcon } from '../../../shared/ui/SketchIcon';
 import { useGrid } from '../grid';
 import type { LegoServices } from '../LegoServices';
 import styles from '../LegoStudio.module.css';
-import { fitText, type TextStyle } from '../textFit';
-import { actionNameStyle } from './actions';
+import { actionNameStyle, fitText, type TextStyle } from '../textFit';
 import { definePart, type PartBinding } from './definition';
 
 /** Presets share one static binding; only the stored suffix selects the library entry. */
@@ -71,7 +70,14 @@ export function presetSampleVariant(width: number, height: number): PreviewVaria
  * sample's corner instead. The sample draws the
  * brush as it draws now, edits not yet saved included; a dot in the top right corner marks a brush so changed.
  */
-function PresetPart(props: ReturnType<typeof presetNeeds>) {
+export function PresetPart(
+  props: ReturnType<typeof presetNeeds> & {
+    /** What the part is called instead of its brush, as the way into the library. */
+    label?: string;
+    /** Takes the press instead of choosing the brush; the tile then shows a mark that it opens something. */
+    onOpen?: (anchor: Element) => void;
+  }
+) {
   const { cell, length } = useGrid();
   let tile!: HTMLButtonElement;
   const [palette, setPalette] = createSignal<{ normal: string; active: string; ink: string }>();
@@ -82,7 +88,7 @@ function PresetPart(props: ReturnType<typeof presetNeeds>) {
       ? presetCaption(props.preset.name, length(props.span.columns) - 2 * largeNameInset, largeNameStyle)
       : presetCaption(
           props.preset.name,
-          length(props.span.columns) - length(1) - rowNameGap(cell()) - rowNameInset,
+          length(props.span.columns) - length(1) - rowNameGap(cell()) - rowNameInset - (props.onOpen ? opensMark : 0),
           actionNameStyle
         ));
   const height = () => length(props.span.rows) - (large() && caption() ? 22 : 0);
@@ -123,10 +129,10 @@ function PresetPart(props: ReturnType<typeof presetNeeds>) {
       class={[styles.preset, large() && styles.large]}
       data-active={props.active ? '' : undefined}
       aria-pressed={props.active ? 'true' : 'false'}
-      aria-label={`${props.preset?.name ?? 'Brush'}${props.modified ? ', modified' : ''}`}
-      title={props.modified ? `${props.preset?.name ?? 'Brush'}: changed, not saved` : props.preset?.name}
+      aria-label={props.label ?? `${props.preset?.name ?? 'Brush'}${props.modified ? ', modified' : ''}`}
+      title={props.label ? `${props.label}: ${props.preset?.name ?? ''}` : props.modified ? `${props.preset?.name ?? 'Brush'}: changed, not saved` : props.preset?.name}
       disabled={!props.preset && !props.pinned}
-      onClick={props.choose}
+      onClick={(event) => (props.onOpen ? props.onOpen(event.currentTarget) : props.choose())}
     >
       <Show
         when={props.preset}
@@ -151,6 +157,11 @@ function PresetPart(props: ReturnType<typeof presetNeeds>) {
             </span>
             <Show when={caption()} fallback={<BrushMark />}>
               {(shown) => <span class={styles.name}>{shown()}</span>}
+            </Show>
+            <Show when={props.onOpen && caption()}>
+              <span class={styles.presetOpens} aria-hidden="true">
+                <SketchIcon name="down" size={12} />
+              </span>
             </Show>
             <Show when={props.modified}>
               <span class={styles.presetModified} aria-hidden="true" />
@@ -229,6 +240,8 @@ const largePreset = 60;
 /** How `.preset.large` sets a name under its sample: its type and its inset from the tile's sides. */
 const largeNameStyle: TextStyle = { size: 13, weight: 600 };
 const largeNameInset = 8;
+/** The room the mark of a tile that opens something takes after its name. */
+const opensMark = 14;
 /** The space a lower tile, whose name is set as an action's, keeps after the name. */
 const rowNameInset = 4;
 
@@ -238,7 +251,7 @@ function rowNameGap(cell: number) {
 }
 
 /** The binding of a part that shows the preset `presetId` names, its kind's suffix by default, and paints with it. */
-function presetNeeds(
+export function presetNeeds(
   services: LegoServices,
   frame: PartBinding,
   presetId?: () => string | undefined

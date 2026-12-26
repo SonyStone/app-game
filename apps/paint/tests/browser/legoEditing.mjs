@@ -60,10 +60,10 @@ export async function exitEdit(tab) {
   await editBar(tab).waitFor({ state: 'detached' });
 }
 
-/** Opens Menu from the Edit bar while editing, and returns the dialog. */
+/** Opens Add parts from the Edit bar while editing, and returns the dialog. */
 export async function openParts(tab) {
   await editBar(tab).getByRole('button', { name: 'Parts', exact: true }).click();
-  const dialog = tab.getByRole('dialog', { name: 'Menu' });
+  const dialog = tab.getByRole('dialog', { name: 'Add parts' });
   await dialog.waitFor();
   return dialog;
 }
@@ -86,7 +86,7 @@ export async function storeBoard(tab, version, panels, kits) {
 }
 
 /**
- * Finds the catalog tile titled `title` in Menu (`dialog`) through its search, ready to drag; a kit's
+ * Finds the catalog tile titled `title` in Add parts (`dialog`) through its search, ready to drag; a kit's
  * title is "Kit: " and its name, which is what the search matches.
  */
 export async function catalogTile(dialog, title) {

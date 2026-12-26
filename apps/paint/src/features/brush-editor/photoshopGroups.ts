@@ -534,7 +534,7 @@ export const statuses: Record<Exclude<Group, 'smoothing'>, (v: BrushFormValues) 
   scattering: (v) => `Spread ${v.scattering.scatter}% · ×${v.scattering.count}`,
   texture: textureStatus,
   dualBrush: (v) =>
-    `${v.dualBrush.diameter} px · ${sentenceCase(settingGroups.dualBrush.mode.options?.find((o) => o.value === v.dualBrush.mode)?.label ?? '')}`,
+    `${Math.round(v.dualBrush.diameter)} px · ${sentenceCase(settingGroups.dualBrush.mode.options?.find((o) => o.value === v.dualBrush.mode)?.label ?? '')}`,
   colorDynamics: (v) => {
     const c = v.colorDynamics;
     const parts = [

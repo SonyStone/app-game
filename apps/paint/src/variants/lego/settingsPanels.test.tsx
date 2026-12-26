@@ -48,7 +48,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('combines Settings and Parts in one sidebar dialog, opens on Interface or last Parts category, and previews default spans', () => {
+it('opens the Menu on Interface and Add parts on its last category, and previews parts at their default spans', () => {
   const { services } = owned(createTestServices);
   const [open, setOpen] = createSignal(true);
   const [initial, setInitial] = createSignal<'interface' | 'parts'>('parts');
@@ -73,15 +73,15 @@ it('combines Settings and Parts in one sidebar dialog, opens on Interface or las
   const families = partFamilies(services.presets.all);
   const sidebar = () => document.querySelector<HTMLElement>('nav[aria-label="Sections"]')!;
   const rows = () => [...sidebar().querySelectorAll<HTMLButtonElement>('[data-item]')];
-  const pane = () => document.querySelector<HTMLElement>('dialog[aria-label="Menu"] section')!;
+  const pane = () => document.querySelector<HTMLElement>('dialog section')!;
   const shownParts = () => pane().querySelectorAll('[title]').length;
 
-  expect([...sidebar().querySelectorAll('h3')].map((heading) => heading.textContent)).toEqual(['Settings', 'Parts']);
+  const count = (id: string) => families.find((family) => family.id === id)!.kinds.length;
   expect(rows().map((row) => [row.dataset.item, row.textContent])).toEqual([
-    ['file', 'File'],
-    ['interface', 'Interface'],
     ['Kits', `Kits${kits.kits().length}`],
-    ...families.map((family) => [family.id, `${family.title}${family.kinds.length}`])
+    // The empty plate leads the tools; brushes are pinned from their library.
+    ['Tools', `Tools${count('Tools') + 1}`],
+    ...['Color', 'Values', 'Layers'].map((id) => [id, `${id}${count(id)}`])
   ]);
   // The chosen category lies on the list's one sliding pill; nothing joins it to the parts.
   expect(sidebar().firstElementChild!.getAttribute('aria-hidden')).toBe('true');
@@ -92,8 +92,10 @@ it('combines Settings and Parts in one sidebar dialog, opens on Interface or las
       .map((row) => row.dataset.item)
   ).toEqual(['Tools']);
   expect(pane().getAttribute('aria-label')).toBe('Tools');
-  expect(shownParts()).toBe(families.find((family) => family.id === 'Tools')!.kinds.length);
-  // Multi-cell default spans show their span badge; 1×1 icons omit it.
+  expect(shownParts()).toBe(count('Tools') + 1);
+  // One-cell buttons stand apart from wide parts and panels, which take more room.
+  const sizeOf = (title: string) => pane().querySelector(`[title="${title}"]`)!.closest('[data-size]')!.getAttribute('data-size');
+  expect([sizeOf('Undo'), sizeOf('File')]).toEqual(['button', 'strip']);
   expect(pane().querySelector<HTMLElement>('[title="File"]')!.dataset.span).toBe('2x1');
   expect(pane().querySelector<HTMLElement>('[title="Undo"]')!.dataset.span).toBe('1x1');
 
@@ -115,16 +117,20 @@ it('combines Settings and Parts in one sidebar dialog, opens on Interface or las
     .click();
   flush();
   expect(pane().getAttribute('aria-label')).toBe('Color');
-  expect(shownParts()).toBe(families.find((family) => family.id === 'Color')!.kinds.length);
+  expect(shownParts()).toBe(count('Color'));
+  expect(sizeOf('Picker')).toBe('panel');
   expect(pane().querySelector<HTMLElement>('[title="Picker"]')!.dataset.span).toBe('5x5');
 
   // Opening as Options lands on Interface; reopening as Parts restores the last Parts category (Color).
   setOpen(false);
   flush();
-  expect(document.querySelector('dialog[aria-label="Menu"]')).toBeNull();
+  expect(document.querySelector('dialog')).toBeNull();
   setInitial('interface');
   setOpen(true);
   flush();
+  expect(document.querySelector('dialog')!.getAttribute('aria-label')).toBe('Menu');
+  expect(rows().map((row) => row.dataset.item)).toEqual(['file', 'interface']);
+  expect(document.querySelector('input[aria-label="Search parts"]')).toBeNull();
   expect(sidebar().querySelector('[aria-current="page"]')!.getAttribute('data-item')).toBe('interface');
   expect(pane().querySelector('[data-grid-sample]')).not.toBeNull();
 
@@ -181,7 +187,7 @@ it("makes the dialog's sections and content two screens, opening under a way bac
   expect(sidebar().querySelector('[aria-current="page"]')!.getAttribute('data-item')).toBe('Color');
 });
 
-it("lists the File menu's commands under Settings → File, each running its command and closing the dialog", () => {
+it("lists the File menu's commands under Menu → File, each running its command and closing the dialog", () => {
   const { services } = owned(createTestServices);
   const [open, setOpen] = createSignal(true);
   const [ready, setReady] = createSignal(false);
@@ -208,13 +214,6 @@ it("lists the File menu's commands under Settings → File, each running its com
   const pane = () => document.querySelector<HTMLElement>('dialog[aria-label="Menu"] section')!;
   const commands = () => [...pane().querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]')];
   const command = (label: string) => commands().find((item) => item.textContent?.startsWith(label))!;
-
-  // File is the first item of the Settings group, above Interface.
-  const partsHeading = [...sidebar().querySelectorAll('h3')].find((heading) => heading.textContent === 'Parts')!;
-  const settingsRows = [...sidebar().querySelectorAll<HTMLElement>('[data-item]')].filter(
-    (row) => row.compareDocumentPosition(partsHeading) & Node.DOCUMENT_POSITION_FOLLOWING
-  );
-  expect(settingsRows.map((row) => row.dataset.item)).toEqual(['file', 'interface']);
 
   sidebar().querySelector<HTMLButtonElement>('[data-item="file"]')!.click();
   flush();
@@ -255,7 +254,7 @@ it("lists the File menu's commands under Settings → File, each running its com
   expect(document.querySelector('dialog[aria-label="Menu"]')).toBeNull();
 });
 
-it('searches parts and kits from any section including Interface, clears with Escape, and marks parts on the board', () => {
+it('searches parts and kits from any section, clears with Escape, and marks parts on the board', () => {
   const { services } = owned(createTestServices);
   const kits = owned(createKits);
   const close = vi.fn();
@@ -263,7 +262,6 @@ it('searches parts and kits from any section including Interface, clears with Es
     <LegoServicesContext value={services}>
       <PartsTray
         open={true}
-        initial="interface"
         presets={services.presets.all}
         kits={kits}
         files={createTestFileCommands()}
@@ -277,7 +275,7 @@ it('searches parts and kits from any section including Interface, clears with Es
     </LegoServicesContext>
   ));
 
-  expect(document.querySelector('section[aria-label="Interface"]')).not.toBeNull();
+  expect(document.querySelector('section[aria-label="Tools"]')).not.toBeNull();
 
   const input = document.querySelector<HTMLInputElement>('input[aria-label="Search parts"]')!;
   input.value = 'layer';
@@ -289,7 +287,7 @@ it('searches parts and kits from any section including Interface, clears with Es
   const listTile = results.querySelector<HTMLElement>('[title="Layer list"]')!;
   expect(listTile).not.toBeNull();
   expect(listTile.dataset.span).toBe('4x5');
-  expect(listTile.closest('[data-on-board]')!.textContent).toContain('On board');
+  expect(listTile.closest('[data-on-board]')!.querySelector('[aria-label="On the board"]')).not.toBeNull();
   expect(results.querySelector('[title="Undo"]')).toBeNull();
   expect(results.querySelector('[title="Kit: Layers"]')).not.toBeNull();
   expect(results.querySelector('[title="Kit: OKLCH wheel"]')).toBeNull();
@@ -301,12 +299,12 @@ it('searches parts and kits from any section including Interface, clears with Es
     'No matching parts or kits'
   );
 
-  // Escape clears the active search first without closing the dialog and returns to Interface.
+  // Escape clears the active search first without closing the dialog and returns to the category.
   input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   flush();
   expect(input.value).toBe('');
   expect(close).not.toHaveBeenCalled();
-  expect(document.querySelector('section[aria-label="Interface"]')).not.toBeNull();
+  expect(document.querySelector('section[aria-label="Tools"]')).not.toBeNull();
 });
 
 it('drops legacy workbench panels and their owned folders when loading a stored board', () => {

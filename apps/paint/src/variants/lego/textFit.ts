@@ -23,6 +23,9 @@ export type TextStyle = {
   tabular?: boolean;
 };
 
+/** How a tile one row high sets its name beside its icon, as `.action` does. */
+export const actionNameStyle: TextStyle = { size: 11, weight: 600, letterSpacing: -0.25 };
+
 /** The width of `text` set in `style`, in CSS pixels. */
 export function textWidth(text: string, style: TextStyle) {
   // Tabular digits all take the width of a zero.

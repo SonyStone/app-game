@@ -418,6 +418,7 @@ export function BoardView(props: {
           pointerSettings={props.session.host.developer}
           open={props.catalog !== undefined}
           initial={props.catalog}
+          onAddParts={() => props.onOpenCatalog('parts')}
           away={interaction.lifted()?.carried === true}
           presets={props.session.tools.library.presets}
           kits={props.kits}

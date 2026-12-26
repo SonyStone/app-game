@@ -344,16 +344,15 @@ it.each([
 it('mounts no catalog content while closed, including after opening and closing it', () => {
   mount();
   enterEdit();
-  expect(document.querySelector('dialog[aria-label="Menu"]')).toBeNull();
+  expect(document.querySelector('dialog[aria-label="Add parts"]')).toBeNull();
   expect(document.querySelector('[class*="kitPreview"]')).toBeNull();
   const dialog = openParts();
-  expect(dialog.querySelector('nav[aria-label="Sections"]')).not.toBeNull();
-  dialog.querySelector<HTMLButtonElement>('[data-item="workspaces"]')!.click();
+  dialog.querySelector<HTMLButtonElement>('nav[aria-label="Sections"] [data-item="Kits"]')!.click();
   flush();
-  expect(button('Reset workspace')).toBeDefined();
+  expect(document.querySelector('[class*="kitPreview"]')).not.toBeNull();
   click('Done');
-  expect(document.querySelector('dialog[aria-label="Menu"]')).toBeNull();
-  expect(button('Reset workspace')).toBeUndefined();
+  expect(document.querySelector('dialog[aria-label="Add parts"]')).toBeNull();
+  expect(document.querySelector('[class*="kitPreview"]')).toBeNull();
 });
 
 it('switches workspaces from Menu at once, the dialog staying open', () => {
@@ -362,7 +361,7 @@ it('switches workspaces from Menu at once, the dialog staying open', () => {
   flush();
   const dialog = document.querySelector<HTMLDialogElement>('dialog[aria-label="Menu"]')!;
   const items = [...dialog.querySelectorAll<HTMLElement>('nav [data-item]')].map((item) => item.dataset.item);
-  expect(items.slice(0, 3)).toEqual(['file', 'workspaces', 'interface']);
+  expect(items).toEqual(['file', 'workspaces', 'interface', 'add-parts']);
   dialog.querySelector<HTMLButtonElement>('[data-item="workspaces"]')!.click();
   flush();
   const card = (id: string) => dialog.querySelector<HTMLButtonElement>(`[data-workspace="${id}"]`)!;
@@ -2013,7 +2012,6 @@ it("makes the unified dialog's sections two screens on narrow views, opening und
   const list = sheet.querySelector<HTMLElement>('nav[aria-label="Sections"]')!;
   const split = list.parentElement!.parentElement!;
   expect(split.dataset.view).toBe('list');
-  expect([...list.querySelectorAll('h3')].map((heading) => heading.textContent)).toEqual(['Settings', 'Parts']);
   expect(list.querySelector('[aria-current="page"]')!.getAttribute('data-item')).toBe('interface');
 
   list.querySelector<HTMLButtonElement>('[data-item="interface"]')!.click();
@@ -2224,7 +2222,7 @@ function enterEdit() {
   flush();
 }
 
-/** Opens the Menu through the floating Edit bar's Parts button. */
+/** Opens the box of parts through the floating Edit bar's Parts button. */
 function openParts() {
   const parts = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="Edit layout"] button')].find((el) =>
     el.textContent?.includes('Parts')
@@ -2232,7 +2230,7 @@ function openParts() {
   expect(parts).toBeDefined();
   parts!.click();
   flush();
-  const dialog = document.querySelector<HTMLDialogElement>('dialog[aria-label="Menu"]');
+  const dialog = document.querySelector<HTMLDialogElement>('dialog[aria-label="Add parts"]');
   expect(dialog).not.toBeNull();
   return dialog!;
 }
@@ -2349,7 +2347,7 @@ it('opens the Sidebar Parts catalog, moves away on drag, places onto the 1:1 boa
   // Floating Edit bar hides while Parts catalog is open.
   expect(document.querySelector('[aria-label="Edit layout"]')).toBeNull();
   // Existing board part shows On board badge.
-  expect(dialog.querySelector('[title="Undo"]')!.closest('[data-on-board]')?.textContent).toContain('On board');
+  expect(dialog.querySelector('[title="Undo"]')!.closest('[data-on-board]')!.querySelector('[aria-label="On the board"]')).not.toBeNull();
 
   // Dragging a new part from Parts hides the dialog with data-away and closes it on board drop.
   const redoTile = dialog.querySelector<HTMLElement>('[title="Redo"]')!;
@@ -2360,7 +2358,7 @@ it('opens the Sidebar Parts catalog, moves away on drag, places onto the 1:1 boa
   expect(document.body.textContent).toContain('Drop to cancel');
   pointer(editSurface(), 'pointerup', 500, 420);
 
-  expect(document.querySelector('dialog[aria-label="Menu"]')).toBeNull();
+  expect(document.querySelector('dialog[aria-label="Add parts"]')).toBeNull();
   expect(document.querySelector('[data-panel] [data-part-kind="action:redo"]')).not.toBeNull();
   expect(document.querySelector('[aria-label="Edit layout"]')).not.toBeNull();
 
@@ -2371,14 +2369,14 @@ it('opens the Sidebar Parts catalog, moves away on drag, places onto the 1:1 boa
   pointer(editSurface(), 'pointermove', 480, 28);
   expect(reopened.hasAttribute('data-away')).toBe(true);
   pointer(editSurface(), 'pointerup', 480, 28);
-  expect(document.querySelector('dialog[aria-label="Menu"]')).toBe(reopened);
+  expect(document.querySelector('dialog[aria-label="Add parts"]')).toBe(reopened);
   expect(reopened.hasAttribute('data-away')).toBe(false);
   expect(document.querySelector('[data-panel] [data-part-kind="action:eraser"]')).toBeNull();
 
   // Escape closes the catalog first, then exits Edit mode on the next Escape.
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   flush();
-  expect(document.querySelector('dialog[aria-label="Menu"]')).toBeNull();
+  expect(document.querySelector('dialog[aria-label="Add parts"]')).toBeNull();
   expect(document.querySelector('[aria-label="Edit layout"]')).not.toBeNull();
 
   // Dragging an existing board part onto the top red "Drop to put away" capsule removes it from the board.
@@ -2397,7 +2395,7 @@ it('opens the Sidebar Parts catalog, moves away on drag, places onto the 1:1 boa
   expect(document.querySelector('[aria-label="Edit layout"]')).toBeNull();
 });
 
-it('drags parts out of the unified Options dialog in Live mode at their defaultSpan with matching looks', () => {
+it('drags parts out of the box, reached from the Menu, in Live mode at their defaultSpan with matching looks', () => {
   storeParts(['action:options']);
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
     if (this.getAttribute('role') === 'status' && this.textContent?.includes('Drop to')) {
@@ -2432,9 +2430,12 @@ it('drags parts out of the unified Options dialog in Live mode at their defaultS
   expect(partDefaultSpan('value:pen-pressure-curve')).toEqual({ columns: 5, rows: 4 });
   expect(partDefaultSpan('action:undo')).toEqual({ columns: 1, rows: 1 });
 
-  // Open Options in Live mode (not Edit mode), switch to Values, and drag Size out onto the 1:1 board.
+  // Open the Menu in Live mode (not Edit mode), go on to Add parts, and drag Size out onto the 1:1 board.
   const dialog = openOptions();
   expect(dialog.querySelector('section[data-section="interface"]')).not.toBeNull();
+  dialog.querySelector<HTMLButtonElement>('nav[aria-label="Sections"] [data-item="add-parts"]')!.click();
+  flush();
+  expect(dialog.getAttribute('aria-label')).toBe('Add parts');
   dialog.querySelector<HTMLButtonElement>('nav[aria-label="Sections"] [data-item="Values"]')!.click();
   flush();
 
@@ -2450,7 +2451,7 @@ it('drags parts out of the unified Options dialog in Live mode at their defaultS
   pointer(window, 'pointerup', 520, 420);
 
   // Dialog closes, stays in Live mode, and Size lands on the 1:1 board at 4×1 (124px × 28px at 28px cell).
-  expect(optionsSheet()).toBeNull();
+  expect(document.querySelector('dialog')).toBeNull();
   expect(document.querySelector('[aria-label="Edit layout"]')).toBeNull();
   const landed = document.querySelector<HTMLElement>('[data-panel] [data-part-kind="value:size"]')!;
   expect(landed).not.toBeNull();

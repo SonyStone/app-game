@@ -379,6 +379,25 @@
   }
 }
 
+/* A tile that opens something, as the brush in use opens the library: a small mark at its right. */
+.presetOpens {
+  position: absolute;
+  right: 5px;
+  bottom: 50%;
+  display: grid;
+  translate: 0 50%;
+  opacity: 0.7;
+  pointer-events: none;
+
+  .large > & {
+    bottom: 13px;
+  }
+}
+
+.preset:has(> .presetOpens) .name {
+  padding-right: 18px;
+}
+
 .preset[data-active] {
   background: var(--lego-preset-active);
   color: var(--lego-accent-ink);
@@ -1628,14 +1647,17 @@ a.editButton {
 }
 
 .trayOnBoard {
-  padding: 1px 6px;
-  border-radius: 999px;
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
   corner-shape: round;
-  background: var(--lego-accent-soft);
-  color: var(--lego-accent-ink);
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 1.4;
+  background: var(--lego-accent);
+  color: var(--lego-accent-on);
 }
 
 /* A kit just kept, or the one a kept group matched: it pulses once. */
@@ -1740,6 +1762,7 @@ a.editButton {
 }
 
 .trayItem {
+  position: relative;
   display: grid;
   justify-items: center;
   align-content: start;
@@ -1760,6 +1783,36 @@ a.editButton {
 
   &[data-compact] {
     padding: 6px;
+  }
+
+  /* A button is its tile and its name; the card shows only under the pointer and for a part on the board. */
+  &[data-size='button'] {
+    padding: 8px 4px 6px;
+    background: transparent;
+
+    &:hover {
+      background: var(--lego-well);
+    }
+
+    &[data-on-board] {
+      background: var(--lego-accent-soft);
+    }
+  }
+
+  &[data-size='button'],
+  &[data-size='strip'] {
+    .trayPreviewSlot {
+      min-height: 0;
+    }
+  }
+
+  &[data-size='strip'] {
+    padding: 10px;
+  }
+
+  &[data-size='panel'] {
+    grid-template-rows: 1fr auto;
+    padding: 14px 10px 10px;
   }
 }
 
@@ -1787,26 +1840,6 @@ a.editButton {
 .trayScaled {
   position: relative;
   transform-origin: 0 0;
-}
-
-.trayMeta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-}
-
-.traySpan {
-  padding: 1px 6px;
-  border-radius: 999px;
-  corner-shape: round;
-  background: var(--lego-plate-raise);
-  color: var(--lego-quiet);
-  font-size: 10px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.4;
 }
 
 .trayCaption {
