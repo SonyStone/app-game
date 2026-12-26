@@ -203,7 +203,7 @@ describe('LayersStripPart', () => {
             icon: 'pencil',
             summary: (layer) => <span data-host-summary>{layer().name}</span>,
             body: (layer) => <p data-host-body>{layer().id}</p>,
-            headerAction: { label: 'Reset', run: reset }
+            headerAction: { label: 'Reset', icon: 'reset', run: reset }
           }
         ]
       });
@@ -225,10 +225,10 @@ describe('LayersStripPart', () => {
       row.click();
       flush();
       expect(popover.querySelector('[data-host-body]')?.textContent).toBe('layer-glow');
-      expect(popover.querySelector('h3')?.textContent).toBe('Notes');
-      [...popover.querySelectorAll('button')].find((button) => button.textContent === 'Reset')!.click();
+      expect(popover.querySelector('h2')?.textContent).toBe('Notes');
+      popover.querySelector<HTMLButtonElement>('[aria-label="Reset"]')!.click();
       expect(reset).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'layer-glow' }));
-      [...popover.querySelectorAll('button')].find((button) => button.textContent?.includes('Back'))!.click();
+      popover.querySelector<HTMLButtonElement>('[aria-label="Layer properties"]')!.click();
       flush();
       expect(popover.querySelector('[data-host-body]')).toBeNull();
 

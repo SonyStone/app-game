@@ -1,6 +1,8 @@
 import { fillShapesBlend } from '@app-game/paint-core/blendModes';
+import type { GroupBlendMode } from '@app-game/paint-core/document';
 import { effectNames } from '@app-game/paint-core/layerEffects';
 import { createMemo, For, Show, untrack } from 'solid-js';
+import { BlendPreview } from '../../../features/layers';
 import type { LegoServices } from '../LegoServices';
 import type { LayersStripExtension } from './layersExtension';
 import type { LayersModel } from './layersModel';
@@ -12,6 +14,7 @@ import { LegoSlider } from './LegoSlider';
  *
  * - Fill beside Opacity, where it does something Opacity does not: in the modes that take it inside the blend, on a
  *   layer with effects, which Fill leaves alone, and where it was lowered already;
+ * - what each blend mode does, beside its name;
  * - one small badge on a layer that has effects or is more than pixels in the Photoshop document it came from, and one
  *   popover row that opens the details, in place of a control for every such setting.
  */
@@ -31,6 +34,9 @@ export function createDocumentExtension(
         )}
       </Show>
     ),
+
+    // The same circles as in the blend mode's own list on the board.
+    blendPicture: (mode) => <BlendPreview mode={mode.id as GroupBlendMode} linear={state().linearBlending} />,
 
     blendingSliders(layer) {
       const id = createMemo(() => layer().id);

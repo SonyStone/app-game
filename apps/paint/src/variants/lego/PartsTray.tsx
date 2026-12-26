@@ -1,20 +1,16 @@
-import { FaceBoardContext } from './GpuFace';
-import { FaceModeSelect, type DeveloperSettings } from '../../features/developer';
 import { editable } from '@app-game/paint-core/input';
 import { createElementSize } from '@solid-primitives/resize-observer';
+import type { JSX } from '@solidjs/web';
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack, useContext } from 'solid-js';
+import { FaceModeSelect, type DeveloperSettings } from '../../features/developer';
 import { capturePointer } from '../../shared/ui/capturePointer';
 import { PickerScale } from '../../shared/ui/createPickerPixels';
-import {
-  SettingsBack,
-  SettingsList,
-  SettingsRows,
-  SettingsSplit,
-  type SettingsListItem
-} from '../../shared/ui/SettingsList';
+import { PanelHeader } from '../../shared/ui/PanelHeader';
+import { SettingsList, SettingsRows, SettingsSplit, type SettingsListItem } from '../../shared/ui/SettingsList';
 import { SketchIcon, type SketchIconName } from '../../shared/ui/SketchIcon';
-import { partData, partsBounds, type Part, type Span } from './board';
+import { partData, partsBounds, placeBeside, type Part, type Rect, type Span } from './board';
 import { FileCommands, type FileCommandSet } from './FileMenu';
+import { FaceBoardContext } from './GpuFace';
 import { useGrid } from './grid';
 import { type createKits, type Kit } from './kits';
 import { LegoServicesContext, type LegoServices } from './LegoServices';
@@ -42,13 +38,18 @@ export function catalogName(target: CatalogTarget | undefined) {
  * files, the workspaces and the interface's settings, and Add parts (`initial="parts"`), the box of kits and parts to
  * drag onto the board, with its search. They are apart because they serve different moments: the Menu while drawing, the
  * box while arranging the board; the Menu's last row leads to the box. On narrow screens, sections and their content
- * become two screens with `SettingsBack`.
+ * become two screens, the second with the way back in its header.
+ *
+ * Each is a plate over the board like any other panel, the Menu beside its button (`anchor`): nothing dims or blurs the
+ * board, so what `Interface` changes shows on it at once.
  *
  * `Workspaces`, offered when the editor has `workspaces`, lists them with a miniature of each board, the active one
  * marked: a tap switches at once and leaves the dialog open; see `WorkspacesSection`.
  *
  * `File` lists the File menu's commands (`FileCommands`), so they are at hand with nothing on the board; a command
  * closes the dialog once it ran or a file was picked, and waits for the engine as in the menu.
+ *
+ * `Developer`, offered where the host has such switches, holds what looks into the editor itself.
  *
  * The Menu lands on `Interface` (grid size slider, live `GridSample`, `Edit layout`, and `Reset board` where there are
  * no workspaces to reset instead). The box lands on the category used last (`Tools` at first) and shows its parts by
@@ -62,6 +63,8 @@ export function PartsTray(props: {
   pointerSettings?: Pick<DeveloperSettings, 'pointerDebug' | 'setPointerDebug'>;
   /** The dialog to show: `interface` for the Menu, `parts` (the default) for the box of parts. */
   initial?: CatalogTarget;
+  /** What opened the Menu, in client pixels, for it to stand beside. */
+  anchor?: Rect;
   /** Turns the Menu into the box of parts; without it the Menu offers no way there. */
   onAddParts?: () => void;
   /** Whether the dialog moves out of the way while a lifted part or kit is carried over the 1:1 board. */
@@ -110,7 +113,10 @@ export function PartsTray(props: {
   const menuItems = createMemo<readonly SettingsListItem[]>(() => [
     { id: fileCategoryId, label: 'File', icon: 'paper' },
     ...(props.workspaces ? [{ id: workspacesCategoryId, label: 'Workspaces', icon: 'workspace' as const }] : []),
-    { id: interfaceCategoryId, label: 'Interface', icon: 'options' },
+    { id: interfaceCategoryId, label: 'Interface', icon: 'sliders' },
+    ...(props.pointerSettings || faceBoard
+      ? [{ id: developerCategoryId, label: 'Developer', icon: 'tools' as const }]
+      : []),
     ...(props.onAddParts ? [{ id: addPartsId, label: 'Add parts', icon: 'plus' as const }] : [])
   ]);
   const boxItems = createMemo<readonly SettingsListItem[]>(() => [
@@ -147,10 +153,12 @@ export function PartsTray(props: {
       .map((entry) => ({
         id: entry.id,
         title: entry.title,
-        kinds: entry.kinds.filter((kind) => {
-          const label = kind === 'floating' ? 'Floating panel' : kindLabel(kind, presets);
-          return label.toLowerCase().includes(search) || entry.title.toLowerCase().includes(search);
-        }).slice(0, foundLimit)
+        kinds: entry.kinds
+          .filter((kind) => {
+            const label = kind === 'floating' ? 'Floating panel' : kindLabel(kind, presets);
+            return label.toLowerCase().includes(search) || entry.title.toLowerCase().includes(search);
+          })
+          .slice(0, foundLimit)
       }))
       .filter((entry) => entry.kinds.length > 0);
   });
@@ -174,6 +182,19 @@ export function PartsTray(props: {
     </Show>
   );
 
+  /** The Menu's plate, beside the control that opened it; without one it lies in the middle, as the box does. */
+  function place(): JSX.CSSProperties | undefined {
+    const { anchor } = props;
+    if (!isMenu() || !anchor || innerWidth < narrowFrame + 2 * frameMargin) {
+      return undefined;
+    }
+
+    const view = { width: innerWidth, height: innerHeight };
+    const size = { width: menuSize.width, height: Math.min(menuSize.height, view.height - 2 * frameMargin) };
+    const { x, y } = placeBeside(anchor, size, view, { left: 0, top: 0, ...view });
+    return { position: 'absolute', left: `${x}px`, top: `${y}px`, margin: '0' };
+  }
+
   /** Owns the modal dialog element while open; unmounting releases all part and kit previews. */
   function CatalogDialog() {
     const [dialog, setDialog] = createSignal<HTMLDialogElement>();
@@ -184,47 +205,102 @@ export function PartsTray(props: {
       }
     });
 
+    /** The switches for looking into the editor itself. */
+    const DeveloperSection = () => (
+      <div class={dialogStyles.interface}>
+        <Show when={props.pointerSettings}>
+          {(settings) => (
+            <div class={dialogStyles.controlGroup}>
+              <label class={dialogStyles.pointerToggle}>
+                <input
+                  type="checkbox"
+                  checked={settings().pointerDebug()}
+                  onChange={(event) => settings().setPointerDebug(event.currentTarget.checked)}
+                />
+                <span>Pointer and hover</span>
+                <span aria-hidden="true" class={dialogStyles.pointerLegend}>
+                  Blue hover · Orange press
+                </span>
+              </label>
+            </div>
+          )}
+        </Show>
+        <Show when={faceBoard}>
+          {(board) => (
+            <>
+              <FaceModeSelect
+                settings={board().settings}
+                tone={
+                  services && resolveLegoTheme(services.workspace.luminance(), services.workspace.accent()).isLight
+                    ? 'light'
+                    : 'dark'
+                }
+              />
+              <label class={dialogStyles.workerToggle}>
+                <input
+                  type="checkbox"
+                  checked={board().workerEnabled()}
+                  disabled={board().switching()}
+                  onChange={(event) => {
+                    const enabled = event.currentTarget.checked;
+                    event.currentTarget.checked = board().workerEnabled();
+                    board().setWorkerEnabled(enabled);
+                  }}
+                />
+                <span>Drawing worker</span>
+              </label>
+            </>
+          )}
+        </Show>
+      </div>
+    );
+
     /**
      * What the search found: kits, then parts by family. It takes the section's place beside the sidebar, and where
      * the two are separate screens it takes the list's place under the search field, so the field stays in hand.
      */
     const Results = () => (
-      <section class={dialogStyles.pane} aria-label="Search results">
-        <Show
-          when={matchingKits().length > 0 || matchingFamilies().length > 0}
-          fallback={<p class={dialogStyles.empty}>No matching parts or kits for “{query().trim()}”</p>}
-        >
-          <Show when={matchingKits().length > 0}>
-            <div class={dialogStyles.group}>
-              <h4 class={dialogStyles.groupHeading}>Kits</h4>
-              <div class={dialogStyles.kitsGrid}>
-                <For each={matchingKits()} keyed={(kit) => kit.id}>
-                  {(kit) => (
-                    <KitTile
-                      kit={kit()}
-                      kits={props.kits}
-                      flash={props.flashKit === kit().id}
-                      onLift={(event) => props.onLiftKit(event, kit())}
-                    />
-                  )}
-                </For>
-              </div>
-            </div>
-          </Show>
-          <For each={matchingFamilies()} keyed={(group) => group.id}>
-            {(group) => (
-              <div class={dialogStyles.group}>
-                <h4 class={dialogStyles.groupHeading}>{group().title}</h4>
-                <PartsBySize
-                  kinds={group().kinds}
-                  presets={props.presets}
-                  onBoard={props.onBoard}
-                  onLift={props.onLift}
-                />
-              </div>
-            )}
-          </For>
+      <section class={dialogStyles.page} aria-label="Search results">
+        <Show when={!narrow()}>
+          <PanelHeader title="Search results" onClose={props.onClose} />
         </Show>
+        <div class={dialogStyles.pane}>
+          <Show
+            when={matchingKits().length > 0 || matchingFamilies().length > 0}
+            fallback={<p class={dialogStyles.empty}>No matching parts or kits for “{query().trim()}”</p>}
+          >
+            <Show when={matchingKits().length > 0}>
+              <div class={dialogStyles.group}>
+                <h4 class={dialogStyles.groupHeading}>Kits</h4>
+                <div class={dialogStyles.kitsGrid}>
+                  <For each={matchingKits()} keyed={(kit) => kit.id}>
+                    {(kit) => (
+                      <KitTile
+                        kit={kit()}
+                        kits={props.kits}
+                        flash={props.flashKit === kit().id}
+                        onLift={(event) => props.onLiftKit(event, kit())}
+                      />
+                    )}
+                  </For>
+                </div>
+              </div>
+            </Show>
+            <For each={matchingFamilies()} keyed={(group) => group.id}>
+              {(group) => (
+                <div class={dialogStyles.group}>
+                  <h4 class={dialogStyles.groupHeading}>{group().title}</h4>
+                  <PartsBySize
+                    kinds={group().kinds}
+                    presets={props.presets}
+                    onBoard={props.onBoard}
+                    onLift={props.onLift}
+                  />
+                </div>
+              )}
+            </For>
+          </Show>
+        </div>
       </section>
     );
 
@@ -271,18 +347,13 @@ export function PartsTray(props: {
         onPointerUp={(event) => event.stopPropagation()}
         onPointerCancel={(event) => event.stopPropagation()}
       >
-        <div ref={setFrame} class={dialogStyles.frame}>
+        <div ref={setFrame} class={dialogStyles.frame} data-menu={isMenu() ? '' : undefined} style={place()}>
           <SettingsSplit
             class={dialogStyles.sheet}
             view={needle() ? (narrow() ? 'list' : 'detail') : view()}
             list={
               <div class={dialogStyles.side}>
-                <div class={dialogStyles.sideHead}>
-                  <h1 class={dialogStyles.name}>{catalogName(props.initial)}</h1>
-                  <button type="button" class={dialogStyles.done} onClick={() => props.onClose()}>
-                    Done
-                  </button>
-                </div>
+                <PanelHeader title={catalogName(props.initial)} onClose={narrow() ? props.onClose : undefined} />
                 <Show when={!isMenu()}>
                   <label class={dialogStyles.search}>
                     <SketchIcon name="zoom" size={16} />
@@ -342,145 +413,112 @@ export function PartsTray(props: {
             }
           >
             <Show when={!needle()} fallback={<Results />}>
-              <section class={dialogStyles.pane} aria-label={selectedItem().label} data-section={selectedItem().id}>
-                <SettingsBack label="Sections" title={selectedItem().label} onBack={() => setView('list')} />
-                <h2 class={dialogStyles.title}>{selectedItem().label}</h2>
-                <Show
-                  when={!isMenu()}
-                  fallback={
-                    <Show
-                      when={selectedItem().id !== workspacesCategoryId || !props.workspaces}
-                      fallback={
-                        <WorkspacesSection
-                          workspaces={props.workspaces!}
-                          onEditLayout={props.onEditLayout}
-                          onReset={props.onReset}
-                        />
-                      }
-                    >
-                      <Show
-                        when={selectedItem().id !== fileCategoryId}
-                        fallback={
-                          <SettingsRows
-                            class={`${styles.settingsRows} ${dialogStyles.fileRows}`}
-                            role="menu"
-                            label="File commands"
-                          >
-                            <FileCommands commands={props.files} onDone={() => props.onClose()} />
-                          </SettingsRows>
-                        }
-                      >
-                        <div class={dialogStyles.interface}>
-                          <Show when={services}>
-                            {(studio) => <AppearanceSection services={studio()} />}
-                          </Show>
-                          <div class={dialogStyles.controlGroup}>
-                            <h3 class={dialogStyles.groupHeading}>Grid</h3>
-                            <div class={[styles.studioTile, dialogStyles.setting]}>
-                              <PartFrame kind={gridSizeKind} span={settingSpan} look="slider" />
-                            </div>
-                            <GridSample />
-                          </div>
-                          <Show when={props.pointerSettings}>
-                            {(settings) => (
-                              <div class={dialogStyles.controlGroup}>
-                                <h3 class={dialogStyles.groupHeading}>Debug</h3>
-                                <label class={dialogStyles.pointerToggle}>
-                                  <input
-                                    type="checkbox"
-                                    checked={settings().pointerDebug()}
-                                    onChange={(event) => settings().setPointerDebug(event.currentTarget.checked)}
-                                  />
-                                  <span>Pointer and hover</span>
-                                  <span aria-hidden="true" class={dialogStyles.pointerLegend}>Blue hover · Orange press</span>
-                                </label>
-                              </div>
-                            )}
-                          </Show>
-                          <Show when={faceBoard}>
-                            {(board) => (
-                              <>
-                                <FaceModeSelect
-                                  settings={board().settings}
-                                  tone={
-                                    services && resolveLegoTheme(services.workspace.luminance(), services.workspace.accent()).isLight
-                                      ? 'light'
-                                      : 'dark'
-                                  }
-                                />
-                                <label class={dialogStyles.workerToggle}>
-                                  <input
-                                    type="checkbox"
-                                    checked={board().workerEnabled()}
-                                    disabled={board().switching()}
-                                    onChange={(event) => {
-                                      const enabled = event.currentTarget.checked;
-                                      event.currentTarget.checked = board().workerEnabled();
-                                      board().setWorkerEnabled(enabled);
-                                    }}
-                                  />
-                                  <span>Drawing worker</span>
-                                </label>
-                              </>
-                            )}
-                          </Show>
-                          <div class={dialogStyles.interfaceActions}>
-                            <Show when={props.onEditLayout}>
-                              {(editLayout) => (
-                                <button type="button" class={dialogStyles.actionTile} onClick={() => editLayout()()}>
-                                  <SketchIcon name="edit" size={18} />
-                                  <span>Edit layout</span>
-                                </button>
-                              )}
-                            </Show>
-                            <Show when={!props.workspaces}>
-                              <button
-                                type="button"
-                                class={dialogStyles.actionSecondary}
-                                onClick={() => props.onReset()}
-                              >
-                                <SketchIcon name="reset" size={18} />
-                                <span>Reset board</span>
-                              </button>
-                            </Show>
-                          </div>
-                        </div>
-                      </Show>
-                    </Show>
-                  }
-                >
+              <section class={dialogStyles.page} aria-label={selectedItem().label} data-section={selectedItem().id}>
+                <PanelHeader
+                  title={selectedItem().label}
+                  back={narrow() ? { label: catalogName(props.initial), onBack: () => setView('list') } : undefined}
+                  onClose={props.onClose}
+                />
+                <div class={dialogStyles.pane}>
                   <Show
-                    when={selectedItem().id !== kitsCategoryId}
+                    when={!isMenu()}
                     fallback={
                       <Show
-                        when={props.kits.kits().length > 0}
+                        when={selectedItem().id !== workspacesCategoryId || !props.workspaces}
                         fallback={
-                          <p class={dialogStyles.empty}>No kits yet — select parts on the board and tap Keep as kit</p>
+                          <WorkspacesSection
+                            workspaces={props.workspaces!}
+                            onEditLayout={props.onEditLayout}
+                            onReset={props.onReset}
+                          />
                         }
                       >
-                        <div class={dialogStyles.kitsGrid}>
-                          <For each={props.kits.kits()} keyed={(kit) => kit.id}>
-                            {(kit) => (
-                              <KitTile
-                                kit={kit()}
-                                kits={props.kits}
-                                flash={props.flashKit === kit().id}
-                                onLift={(event) => props.onLiftKit(event, kit())}
-                              />
-                            )}
-                          </For>
-                        </div>
+                        <Show when={selectedItem().id === developerCategoryId}>
+                          <DeveloperSection />
+                        </Show>
+                        <Show
+                          when={selectedItem().id !== fileCategoryId}
+                          fallback={
+                            <SettingsRows class={styles.settingsRows} role="menu" label="File commands">
+                              <FileCommands commands={props.files} onDone={() => props.onClose()} />
+                            </SettingsRows>
+                          }
+                        >
+                          <Show when={selectedItem().id === interfaceCategoryId}>
+                            <div class={dialogStyles.interface}>
+                              <Show when={services}>{(studio) => <AppearanceSection services={studio()} />}</Show>
+                              <div class={dialogStyles.controlGroup}>
+                                <h3 class={dialogStyles.groupHeading}>Grid</h3>
+                                <div class={[styles.studioTile, dialogStyles.setting]}>
+                                  <PartFrame kind={gridSizeKind} span={settingSpan} look="slider" />
+                                </div>
+                                <GridSample />
+                              </div>
+                              <div class={dialogStyles.interfaceActions}>
+                                <Show when={props.onEditLayout}>
+                                  {(editLayout) => (
+                                    <button
+                                      type="button"
+                                      class={dialogStyles.actionTile}
+                                      onClick={() => editLayout()()}
+                                    >
+                                      <SketchIcon name="edit" size={18} />
+                                      <span>Edit layout</span>
+                                    </button>
+                                  )}
+                                </Show>
+                                <Show when={!props.workspaces}>
+                                  <button
+                                    type="button"
+                                    class={dialogStyles.actionSecondary}
+                                    onClick={() => props.onReset()}
+                                  >
+                                    <SketchIcon name="reset" size={18} />
+                                    <span>Reset board</span>
+                                  </button>
+                                </Show>
+                              </div>
+                            </div>
+                          </Show>
+                        </Show>
                       </Show>
                     }
                   >
-                    <PartsBySize
-                      kinds={selectedFamily()?.kinds ?? []}
-                      presets={props.presets}
-                      onBoard={props.onBoard}
-                      onLift={props.onLift}
-                    />
+                    <Show
+                      when={selectedItem().id !== kitsCategoryId}
+                      fallback={
+                        <Show
+                          when={props.kits.kits().length > 0}
+                          fallback={
+                            <p class={dialogStyles.empty}>
+                              No kits yet — select parts on the board and tap Keep as kit
+                            </p>
+                          }
+                        >
+                          <div class={dialogStyles.kitsGrid}>
+                            <For each={props.kits.kits()} keyed={(kit) => kit.id}>
+                              {(kit) => (
+                                <KitTile
+                                  kit={kit()}
+                                  kits={props.kits}
+                                  flash={props.flashKit === kit().id}
+                                  onLift={(event) => props.onLiftKit(event, kit())}
+                                />
+                              )}
+                            </For>
+                          </div>
+                        </Show>
+                      }
+                    >
+                      <PartsBySize
+                        kinds={selectedFamily()?.kinds ?? []}
+                        presets={props.presets}
+                        onBoard={props.onBoard}
+                        onLift={props.onLift}
+                      />
+                    </Show>
                   </Show>
-                </Show>
+                </div>
               </section>
             </Show>
           </SettingsSplit>
@@ -492,10 +530,14 @@ export function PartsTray(props: {
 
 /** The frame width in CSS pixels under which the dialog shows one screen at a time; `PartsTray.module.css` agrees. */
 const narrowFrame = 560;
+/** The Menu's plate in CSS pixels and what stays free around a plate, as `.frame` has them in the stylesheet. */
+const menuSize = { width: 720, height: 600 };
+const frameMargin = 8;
 
 const fileCategoryId = 'file';
 const workspacesCategoryId = 'workspaces';
 const interfaceCategoryId = 'interface';
+const developerCategoryId = 'developer';
 const kitsCategoryId = 'Kits';
 const addPartsId = 'add-parts';
 

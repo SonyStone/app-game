@@ -106,6 +106,29 @@
    * icon tile with the row, 7 px in, but never under 3 px, so that it does not turn square, nor over 5 px, so that on
    * its 26 px a squircle does not turn it into a blob.
    */
+  /*
+   * The measures and colors of every panel over the drawing (`PanelHeader`, the brush panel, popups, the Menu), named
+   * once: a control or a row, the lower ones around it, and three sizes of type. A panel takes these and no others.
+   */
+  --panel-control: calc(var(--lego-hit-size) - 4px);
+  --panel-small-control: calc(var(--lego-hit-size) - 8px);
+  --panel-title: 15px;
+  --panel-text: 13px;
+  --panel-small: 11px;
+  --panel-radius: var(--lego-r-popup-tile);
+  --panel-ground: var(--lego-modal);
+  --panel-ink: var(--lego-ink);
+  --panel-quiet: var(--lego-quiet);
+  --panel-tile: var(--lego-tile);
+  --panel-well: var(--lego-well);
+  --panel-hover: var(--lego-hover);
+  --panel-chosen: var(--lego-accent-soft);
+  --panel-chosen-ink: var(--lego-accent-ink);
+  --panel-accent: var(--lego-accent);
+  --panel-accent-on: var(--lego-accent-on);
+  --panel-line: var(--lego-divider);
+  --panel-danger: var(--lego-danger);
+
   --settings-list-radius: var(--lego-r-popup-tile);
   --settings-list-icon-radius: calc(min(5px, max(3px, var(--lego-radius) - 15px)) * var(--lego-corner-scale));
 
@@ -779,7 +802,8 @@
   position: absolute;
   /* Over the session's floating windows (900) too: a popup is what was opened last. */
   z-index: 950;
-  padding: 8px;
+  --panel-pad: 8px;
+  padding: var(--panel-pad);
   border-radius: var(--lego-r-plate);
   background: var(--lego-modal);
   color: var(--lego-ink);
@@ -787,32 +811,38 @@
 }
 
 /*
- * The rows of LEGO's plain lists and menus, such as the file commands: theme-driven ink, quiet icon wells,
- * accent-filled chosen row, and tonal hover/pressed lift.
+ * The rows of LEGO's lists and menus, such as the file commands, a workspace or a blend mode: a plain icon before the
+ * name, and the chosen row in the one tint everything chosen has.
  */
 .settingsRows {
-  --settings-list-ink: var(--lego-ink);
-  --settings-list-quiet: var(--lego-quiet);
-  --settings-list-icon: var(--lego-well);
-  --settings-list-icon-ink: var(--lego-ink);
-  --settings-list-hover: var(--lego-hover);
+  --settings-list-ink: var(--panel-ink);
+  --settings-list-quiet: var(--panel-quiet);
+  --settings-list-icon: transparent;
+  --settings-list-icon-ink: var(--panel-ink);
+  --settings-list-icon-gap: 8px;
+  --settings-list-icon-glyph: 18px;
+  --settings-list-hover: var(--panel-hover);
   --settings-list-pressed: var(--lego-pressed);
-  --settings-list-selected: var(--lego-accent);
-  --settings-list-selected-ink: var(--lego-accent-on);
-  --settings-list-selected-quiet: color-mix(in srgb, var(--lego-accent-on) 78%, transparent);
-  --settings-list-focus: var(--lego-accent);
+  --settings-list-selected: var(--panel-chosen);
+  --settings-list-selected-ink: var(--panel-chosen-ink);
+  --settings-list-selected-quiet: var(--panel-quiet);
+  --settings-list-focus: var(--panel-accent);
+  --settings-list-row: var(--panel-control);
+  --settings-list-text: var(--panel-text);
+  --settings-list-small: var(--panel-small);
+  --settings-list-weight: 600;
   --settings-list-inset: 0;
 }
 
+/* What a popup with a header and rows is as wide as. */
 .fileMenu {
-  composes: settingsRows;
-  width: 216px;
+  width: 264px;
 }
 
 /* The Workspace part's list: a row per workspace, its miniature in the row's tile, widened to a landscape view's shape. */
 .workspaceMenu {
   composes: settingsRows;
-  width: 248px;
+  width: 264px;
 
   [data-picture] {
     width: 46px;
@@ -2512,9 +2542,9 @@ a.editButton {
   --studio-icon-ink: var(--lego-ink);
   --studio-hover: var(--lego-hover);
   --studio-pressed: var(--lego-pressed);
-  --studio-selected: var(--lego-accent);
-  --studio-selected-ink: var(--lego-accent-on);
-  --studio-selected-quiet: color-mix(in srgb, var(--lego-accent-on) 78%, transparent);
+  --studio-selected: var(--panel-chosen);
+  --studio-selected-ink: var(--panel-chosen-ink);
+  --studio-selected-quiet: var(--panel-quiet);
   --studio-plate: var(--lego-modal);
   --studio-tile: var(--lego-tile);
   --studio-tile-ink: var(--lego-ink);

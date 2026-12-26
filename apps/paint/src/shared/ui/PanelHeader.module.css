@@ -1,0 +1,64 @@
+/* The header of a panel; see `PanelHeader` for the properties a host sets. */
+.header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  min-height: calc(var(--panel-small-control, 36px) + 12px);
+  /* Over the panel's own padding, so that Close lies as near the corner in every panel. */
+  margin: calc(-1 * var(--panel-pad, 0px)) calc(-1 * var(--panel-pad, 0px)) 0;
+  padding: 0 6px 0 16px;
+
+  &:has(> .button:first-child) {
+    padding-left: 6px;
+  }
+
+  h2 {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    font-size: var(--panel-title, 15px);
+    font-weight: 700;
+    line-height: 1.3;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    pointer-events: none;
+  }
+}
+
+/* Two classes, over the reset of a host's buttons. */
+.header .button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--panel-small-control, 36px);
+  height: var(--panel-small-control, 36px);
+  padding: 0;
+  border: 0;
+  border-radius: var(--panel-radius, 8px);
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+
+  &:hover:not(:disabled) {
+    background: var(--panel-hover, rgb(128 128 128 / 0.15));
+  }
+
+  &[aria-pressed='true'] {
+    background: var(--panel-chosen, rgb(128 128 128 / 0.3));
+    color: var(--panel-chosen-ink, inherit);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--panel-accent, currentcolor);
+    outline-offset: -2px;
+  }
+
+  &:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+}

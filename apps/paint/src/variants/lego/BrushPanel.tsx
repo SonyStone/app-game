@@ -2,15 +2,15 @@ import type { JSX } from '@solidjs/web';
 import { createEventListener } from '@solid-primitives/event-listener';
 import { identityPressureCurve, samePressureCurve } from '@app-game/paint-core/pressureCurve';
 import { PressureCalibration } from '@app-game/pressure-calibration';
-import { createMemo, createSignal, For, Match, Show, Switch, untrack, type Accessor } from 'solid-js';
+import { createMemo, createSignal, For, Match, Show, Switch, untrack } from 'solid-js';
 import { createPresetImages, SessionStrokePreview } from '../../features/brush';
 import { BrushShelf, brushOwnName, newPresetName } from '../../features/brush-library';
 import { CompactBrushSettings, DrawingPad } from '../../features/brush-editor';
 import { penPressureStatus } from '../../features/pressure-calibration';
 import type { PaintSession } from '../../features/session';
 import { capturePointer } from '../../shared/ui/capturePointer';
-import { SketchIcon } from '../../shared/ui/SketchIcon';
-import { besideRect, clamp, type Point, type Rect } from './board';
+import { PanelButton, PanelHeader } from '../../shared/ui/PanelHeader';
+import { clamp, placeBeside, type Point, type Rect } from './board';
 import styles from './BrushPanel.module.css';
 import { BrushStepper, brushStepperWidth } from './BrushStepper';
 import { referenceCell } from './grid';
@@ -100,7 +100,7 @@ export function BrushPanel(props: {
         aria-label={pageNames[props.open.page]}
         style={Object.fromEntries(Object.entries(place()).map(([key, value]) => [key, `${value}px`]))}
       >
-        <div class={styles.plate}>
+        <div class={[styles.plate, styles.movable]}>
           <Switch>
             <Match when={props.open.page === 'library'}>
               <LibraryPage {...props} grip={grip} />
@@ -153,18 +153,6 @@ export function BrushPanel(props: {
       follow(event, (dx, dy) => setMoved({ x: left + dx, y: top + dy }));
     }
   }
-}
-
-/**
- * Beside a control in a column at the board's side and under one in a strip along its top, where there is room, so that
- * the controls next to it stay in reach.
- */
-function placeBeside(anchor: Rect, box: { width: number; height: number }, view: { width: number; height: number }, area: Rect) {
-  const under = anchor.top + anchor.height + margin;
-  const inStrip = anchor.top < Math.min(anchor.left, view.width - anchor.left - anchor.width);
-  return inStrip && anchor.height > 0 && under + box.height <= view.height - margin
-    ? { x: Math.max(area.left, anchor.left), y: under }
-    : besideRect(anchor, box, view, area);
 }
 
 /** Reports how far a press went until it ends. */
@@ -231,20 +219,16 @@ function LibraryPage(props: PageProps) {
 
   return (
     <>
-      <header class={styles.header} onPointerDown={(event) => props.grip(event)}>
-        <h2>Brushes</h2>
-        <HeaderSwitch
+      <PanelHeader title="Brushes" onPointerDown={(event) => props.grip(event)} onClose={props.onClose}>
+        <PanelButton
           label="Keep open"
           icon={props.open.kept ? 'lock' : 'unlock'}
-          on={() => !!props.open.kept}
-          onToggle={(kept) => props.onKeep(kept)}
+          on={!!props.open.kept}
+          onPress={() => props.onKeep(!props.open.kept)}
         />
-        <HeaderSwitch label="Search" icon="zoom" on={searching} onToggle={setSearching} />
-        <HeaderSwitch label="Library commands" icon="more" on={managing} onToggle={setManaging} />
-        <button type="button" aria-label="Close" onClick={() => props.onClose()}>
-          <SketchIcon name="close" size={18} />
-        </button>
-      </header>
+        <PanelButton label="Search" icon="zoom" on={searching()} onPress={() => setSearching(!searching())} />
+        <PanelButton label="Library commands" icon="more" on={managing()} onPress={() => setManaging(!managing())} />
+      </PanelHeader>
       <BrushShelf
         presets={presets.listed()}
         drawn={presets.drawn}
@@ -304,13 +288,14 @@ function SettingsPage(props: PageProps) {
 
   return (
     <>
-      <header class={styles.header} onPointerDown={(event) => props.grip(event)}>
-        <button type="button" aria-label="Brushes" title="Back to the brushes" onClick={() => props.onPage('library')}>
-          <SketchIcon name="left" size={18} />
-        </button>
-        <h2 title={name()}>{brushOwnName(name())}</h2>
-        <HeaderSwitch label="Save as new brush" icon="copy" on={naming} onToggle={setNaming} />
-      </header>
+      <PanelHeader
+        title={brushOwnName(name())}
+        back={{ label: 'Brushes', onBack: () => props.onPage('library') }}
+        onPointerDown={(event) => props.grip(event)}
+        onClose={props.onClose}
+      >
+        <PanelButton label="Save as new brush" icon="copy" on={naming()} onPress={() => setNaming(!naming())} />
+      </PanelHeader>
       <Show when={naming()}>
         <NewName
           name={newPresetName(name(), library.presets().map((preset) => preset.name))}
@@ -376,12 +361,12 @@ function PenPage(props: PageProps) {
 
   return (
     <>
-      <header class={styles.header} onPointerDown={(event) => props.grip(event)}>
-        <button type="button" aria-label="Brush settings" title="Back to the brush" onClick={() => props.onPage('settings')}>
-          <SketchIcon name="left" size={18} />
-        </button>
-        <h2>Pen pressure</h2>
-      </header>
+      <PanelHeader
+        title="Pen pressure"
+        back={{ label: 'Brush settings', onBack: () => props.onPage('settings') }}
+        onPointerDown={(event) => props.grip(event)}
+        onClose={props.onClose}
+      />
       <div class={styles.curve} data-pen-pane>
         <Show when={props.open.measuring} fallback={props.curve}>
           <div class={styles.measure} data-pen-measure>
@@ -479,25 +464,6 @@ function NewName(props: { name: string; onSave: (name: string) => Promise<void>;
         Save
       </button>
     </form>
-  );
-}
-
-function HeaderSwitch(props: {
-  label: string;
-  icon: Parameters<typeof SketchIcon>[0]['name'];
-  on: Accessor<boolean>;
-  onToggle: (on: boolean) => void;
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={props.label}
-      title={props.label}
-      aria-pressed={props.on() ? 'true' : 'false'}
-      onClick={() => props.onToggle(!props.on())}
-    >
-      <SketchIcon name={props.icon} size={18} />
-    </button>
   );
 }
 

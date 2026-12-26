@@ -113,10 +113,11 @@ test('the mounted overview follows the replacement canvas on worker → main →
     expect(await page.evaluate(() => window.__paintDebug!.dispatch('studio.openOptions')))
       .toMatchObject({ status: 'committed', requestId: expect.any(String) });
     const options = page.getByRole('dialog', { name: 'Menu' });
+    await options.getByRole('button', { name: 'Developer' }).click();
     const worker = options.getByRole('checkbox', { name: 'Drawing worker' });
     await worker.click();
     await expect.poll(async () => (await paint.waitSettled()).executionMode).toBe(mode);
-    await options.getByRole('button', { name: 'Done', exact: true }).click();
+    await options.getByRole('button', { name: 'Close', exact: true }).click();
     expect(await previousCanvas.evaluate((canvas) => canvas.isConnected)).toBe(false);
     expect(await mounted.evaluate((anchor) => anchor.isConnected)).toBe(true);
 

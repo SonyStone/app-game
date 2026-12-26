@@ -335,6 +335,20 @@ export function besideRect(
     : { x, y: clampY(anchor.top - gap - size.height) };
 }
 
+/**
+ * The top-left corner of a panel of `size` that a control at `anchor` opened: beside a control in a column at the
+ * board's side and under one in a strip along its top, where there is room, so that the controls next to it stay in
+ * reach. A place without a size, as the pen's, has the panel beside it.
+ */
+export function placeBeside(anchor: Rect, size: View, view: View, area: Rect) {
+  const gap = 8;
+  const under = anchor.top + anchor.height + gap;
+  const inStrip = anchor.top < Math.min(anchor.left, view.width - anchor.left - anchor.width);
+  return inStrip && anchor.height > 0 && under + size.height <= view.height - gap
+    ? { x: Math.max(0, Math.min(Math.max(area.left, anchor.left), view.width - size.width - gap)), y: under }
+    : besideRect(anchor, size, view, area);
+}
+
 /** The cell whose top-left corner is nearest to `point`, on a grid whose cell (0, 0) starts at `origin`. */
 export function nearestCell(pitch: number, origin: Point, point: Point): Cell {
   return { column: Math.round((point.x - origin.x) / pitch), row: Math.round((point.y - origin.y) / pitch) };

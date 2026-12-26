@@ -29,7 +29,7 @@ it('puts the chosen adjustment on the active layer and goes on to its settings',
     place: { parentId: null, anchorId: activeId, side: 'above' },
     clipping: true
   });
-  expect(host.querySelector('h3')!.textContent).toBe('Hue/Saturation');
+  expect(host.querySelector('h2')!.textContent).toBe('Hue/Saturation');
   expect(host.querySelectorAll('[role="slider"]')).toHaveLength(3);
 });
 

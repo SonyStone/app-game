@@ -191,7 +191,7 @@ export function prototypeExtension(
         title: 'Blend If',
         icon: 'sliders',
         summary: (layer) => (blendIfModified(layer()) ? 'Custom' : 'Default'),
-        headerAction: { label: 'Reset', run: (layer) => mock.update(layer.id, { blendIf: defaultBlendIf() }) },
+        headerAction: { icon: 'reset', label: 'Reset', run: (layer) => mock.update(layer.id, { blendIf: defaultBlendIf() }) },
         body: (layer) => (
           <>
             <p class={styles.popHint}>Tap a handle to split feathering halves; drag any handle across 0–255.</p>

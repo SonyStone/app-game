@@ -96,9 +96,9 @@ it('adds effects to a layer, changes them, switches them off and deletes them', 
   expect(action).toHaveBeenCalledTimes(calls + 1);
   expect(effects()).toMatchObject([{ size: 11 }]);
 
-  click('‹');
+  click('Effects');
   click('+ Drop Shadow');
-  click('‹');
+  click('Effects');
   // The shadow is under the stroke, wherever it was added.
   expect(effects().map(({ kind }) => kind)).toEqual(['dropShadow', 'stroke']);
   expect(element.querySelector('[aria-label="Add effect"]')!.textContent).not.toContain('Stroke');

@@ -1,8 +1,7 @@
 /*
- * The Menu, a modal dialog over the whole viewport: one plate lying on a quiet dialog ground, holding
- * the sidebar (title with Done, search, then the Settings and Parts groups) beside the chosen section
- * (`SettingsSplit`). While a part or kit is carried off onto the 1:1 board (`data-away`), the dialog fades and slides
- * out on the GPU without blocking pointer events.
+ * The Menu and the box of parts, a modal dialog over the whole viewport that draws nothing itself: one plate on it,
+ * holding the sidebar beside the chosen section (`SettingsSplit`). While a part or kit is carried off onto the 1:1
+ * board (`data-away`), the dialog fades and slides out on the GPU without blocking pointer events.
  */
 .dialog {
   position: fixed;
@@ -14,10 +13,9 @@
   margin: 0;
   padding: 0;
   border: 0;
-  background: var(--lego-dialog-ground);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
-  color: var(--lego-ink);
+  background: transparent;
+  color: var(--panel-ink);
+  font-size: var(--panel-text);
   transition:
     opacity 160ms ease-out,
     translate 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -40,28 +38,33 @@
 
 .frame {
   container: lego-parts / size;
+  position: absolute;
+  inset: 0;
   display: grid;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
-  width: 100%;
-  max-width: 1000px;
-  height: 100%;
-  margin-inline: auto;
-  padding: 8px;
+  width: min(920px, calc(100% - 16px));
+  height: min(760px, calc(100% - 16px));
+  margin: auto;
+
+  &[data-menu] {
+    width: min(720px, calc(100% - 16px));
+    height: min(600px, calc(100% - 16px));
+  }
 }
 
 .search {
   position: relative;
-  margin: 0 10px 6px;
+  margin: 0 8px 8px;
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
-  min-height: var(--lego-hit-size);
+  min-height: var(--panel-small-control);
   padding: 0 12px;
   border: 0;
-  border-radius: var(--lego-r-tile);
-  background: var(--lego-well);
-  color: var(--lego-quiet);
+  border-radius: var(--panel-radius);
+  background: var(--panel-well);
+  color: var(--panel-quiet);
 
   &:focus-within {
     outline: 2px solid var(--lego-accent);
@@ -77,7 +80,7 @@
   background: none;
   color: var(--lego-ink);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--panel-text);
   outline: none;
 
   &::placeholder {
@@ -108,13 +111,13 @@
   }
 }
 
-/* Done, in the sidebar's head beside the title. */
+/* Keeps a name typed for a workspace. */
 .done {
   flex: none;
-  min-height: calc(var(--lego-hit-size) - 8px);
+  min-height: var(--panel-control);
   padding: 0 16px;
   border: 0;
-  border-radius: var(--lego-r-tile);
+  border-radius: var(--panel-radius);
   background: var(--lego-accent);
   color: var(--lego-accent-on);
   font-weight: 600;
@@ -124,7 +127,7 @@
 
 /* The one modal sheet under the sidebar and the chosen section. */
 .sheet {
-  --settings-split-list: minmax(200px, 30%);
+  --settings-split-list: 212px;
   --settings-split-line: var(--lego-divider);
   --settings-split-back: var(--lego-accent);
 
@@ -151,48 +154,35 @@
   min-height: 0;
 
   /* Search results in the list's place, where the sidebar is a screen of its own. */
-  > .pane {
+  > .page {
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  }
+
+  > .page > .pane {
     padding-inline: 12px;
   }
 }
 
-.sideHead {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding: 10px 10px 8px 14px;
-}
-
-.name {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  overflow: hidden;
-  font-size: 18px;
-  font-weight: 700;
-  line-height: 1.2;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.side .list {
+  --settings-list-inset: 8px;
 }
 
 .list {
-  --settings-list-ink: var(--lego-ink);
-  --settings-list-quiet: var(--lego-quiet);
-  --settings-list-icon: var(--lego-well);
-  --settings-list-icon-ink: var(--lego-ink);
-  --settings-list-hover: var(--lego-hover);
-  --settings-list-pressed: var(--lego-pressed);
-  --settings-list-selected: var(--lego-accent);
-  --settings-list-selected-ink: var(--lego-accent-on);
-  --settings-list-selected-quiet: color-mix(in srgb, var(--lego-accent-on) 78%, transparent);
-  --settings-list-focus: var(--lego-accent);
-  --settings-list-inset: 8px;
+  composes: settingsRows from './LegoStudio.module.css';
+
 
   min-height: 0;
   padding-block: 2px 16px;
   overflow: auto;
   overscroll-behavior: contain;
+}
+
+/* A section: its header over its content, which scrolls. */
+.page {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
 }
 
 .pane {
@@ -202,23 +192,11 @@
   gap: 14px;
   min-width: 0;
   min-height: 0;
-  padding: 14px 16px 24px;
+  padding: 4px 16px 16px;
   overflow: auto;
   overscroll-behavior: contain;
   color: var(--lego-ink);
   touch-action: pan-y;
-}
-
-.title {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 700;
-}
-
-@container style(--settings-split: narrow) {
-  .title {
-    display: none;
-  }
 }
 
 /* Interface settings: appearance theme controls, grid size slider, live sample, Edit layout and Reset board. */
@@ -237,10 +215,10 @@
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
-  gap: 3px;
-  padding: 3px;
-  border-radius: var(--lego-r-tile);
-  background: var(--lego-well);
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--panel-radius);
+  background: var(--panel-well);
 }
 
 .segmentButton {
@@ -248,14 +226,14 @@
   align-items: center;
   justify-content: center;
   gap: 7px;
-  min-height: calc(var(--lego-hit-size) - 6px);
+  min-height: var(--panel-small-control);
   padding: 0 10px;
   border: 0;
   border-radius: var(--lego-r-inner);
   background: transparent;
   color: var(--lego-quiet);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--panel-text);
   font-weight: 600;
   cursor: pointer;
   touch-action: manipulation;
@@ -295,14 +273,14 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  min-height: calc(var(--lego-hit-size) - 6px);
+  min-height: var(--panel-small-control);
   padding: 0 12px 0 9px;
   border: 0;
-  border-radius: var(--lego-r-tile);
+  border-radius: var(--panel-radius);
   background: var(--lego-well);
   color: var(--lego-quiet);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--panel-text);
   font-weight: 600;
   cursor: pointer;
   touch-action: manipulation;
@@ -332,7 +310,7 @@
 }
 
 .setting {
-  height: var(--lego-cell);
+  height: var(--panel-control);
 }
 
 .sampleGround {
@@ -341,7 +319,7 @@
   min-width: 0;
   padding: 24px 12px;
   overflow: hidden;
-  border-radius: var(--lego-r-tile);
+  border-radius: var(--panel-radius);
   background: #faf8f4;
 }
 
@@ -362,11 +340,11 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  min-height: var(--lego-hit-size);
+  min-height: var(--panel-control);
   padding: 0 12px;
   background: var(--lego-tile);
   color: var(--lego-ink);
-  border-radius: var(--lego-r-tile);
+  border-radius: var(--panel-radius);
   cursor: pointer;
 
   input {
@@ -380,7 +358,7 @@
 .pointerLegend {
   margin-left: auto;
   color: var(--lego-quiet);
-  font-size: 12px;
+  font-size: var(--panel-small);
 }
 
 .workerToggle {
@@ -388,7 +366,7 @@
   align-items: center;
   gap: 8px;
   color: var(--lego-ink);
-  font-size: 13px;
+  font-size: var(--panel-text);
   cursor: pointer;
 
   input {
@@ -408,10 +386,10 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  min-height: var(--lego-hit-size);
+  min-height: var(--panel-control);
   padding: 0 16px;
   border: 0;
-  border-radius: var(--lego-r-tile);
+  border-radius: var(--panel-radius);
   font-weight: 600;
   cursor: pointer;
   touch-action: manipulation;
@@ -491,10 +469,10 @@
 .workspaceField {
   flex: 1;
   min-width: 0;
-  min-height: var(--lego-hit-size);
+  min-height: var(--panel-control);
   padding: 0 12px;
   border: 0;
-  border-radius: var(--lego-r-tile);
+  border-radius: var(--panel-radius);
   background: var(--lego-well);
   color: var(--lego-ink);
   font: inherit;
@@ -511,18 +489,18 @@
   width: 100%;
   aspect-ratio: 16 / 10;
   overflow: hidden;
-  border-radius: var(--lego-r-tile);
+  border-radius: var(--panel-radius);
   background: #faf8f4;
 }
 
 .workspaceName {
-  font-size: 14px;
-  font-weight: 700;
+  font-size: var(--panel-text);
+  font-weight: 600;
 }
 
 .workspaceMeta {
   color: var(--lego-quiet);
-  font-size: 11px;
+  font-size: var(--panel-small);
   font-weight: 600;
 }
 
@@ -566,7 +544,7 @@
 .groupHeading {
   margin: 0;
   color: var(--lego-quiet);
-  font-size: 11px;
+  font-size: var(--panel-small);
   font-weight: 600;
   letter-spacing: 0.02em;
 }
@@ -574,10 +552,5 @@
 .empty {
   margin: 0;
   color: var(--lego-quiet);
-  font-size: 13px;
-}
-
-/* File: the File menu's commands as rows, as wide as a comfortable menu rather than the whole pane. */
-.fileRows {
-  max-width: 420px;
+  font-size: var(--panel-text);
 }

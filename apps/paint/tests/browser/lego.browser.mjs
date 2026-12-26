@@ -181,11 +181,11 @@ try {
   await ghost.waitFor({ state: 'detached' });
   await box.waitFor({ state: 'detached' });
 
-  // A kit drop closes Add parts; verify the Edit bar's Parts opens it again and its Done closes it.
+  // A kit drop closes Add parts; verify the Edit bar's Parts opens it again and its Close closes it.
   await openParts(page);
   await box.getByRole('button', { name: /^Kits/ }).click();
   await kit.waitFor();
-  await box.getByRole('button', { name: 'Done', exact: true }).click();
+  await box.getByRole('button', { name: 'Close', exact: true }).click();
   await box.waitFor({ state: 'detached' });
 
   await exitEdit(page);

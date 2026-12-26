@@ -2,7 +2,7 @@ import { paintDebugEnabled } from '@app-game/paint-core/paintDebugEnabled';
 import { createEffect, createMemo, For, onSettled, Show, useContext } from 'solid-js';
 import { isViewMeasured } from '../../features/camera';
 import type { PaintSession } from '../../features/session';
-import { findPart, ownedPanel, partData, type Point, type Span } from './board';
+import { findPart, ownedPanel, partData, type Point, type Rect, type Span } from './board';
 import { DiscardCapsule, LayoutEditorBar } from './boardView/BoardEditChrome';
 import { insideRect, rectStyle, resizeAxis } from './boardView/boardGeometry';
 import { BoardPanel } from './boardView/BoardPanel';
@@ -58,6 +58,8 @@ export function BoardView(props: {
   zen?: boolean;
   /** Positions a popup at anchor. Only its opening control is exempt from outside-press dismissal. */
   onPopup: (anchor: Element, popup: Popup, control?: Element | null) => void;
+  /** Where the control that opens the Menu lies, in client pixels. */
+  menuAnchor?: () => Rect | undefined;
   /** Receives the board's commands for other surfaces once it is made, and `undefined` when it is disposed. */
   ref?: (controls: BoardControls | undefined) => void;
 }) {
@@ -418,6 +420,7 @@ export function BoardView(props: {
           pointerSettings={props.session.host.developer}
           open={props.catalog !== undefined}
           initial={props.catalog}
+          anchor={props.menuAnchor?.()}
           onAddParts={() => props.onOpenCatalog('parts')}
           away={interaction.lifted()?.carried === true}
           presets={props.session.tools.library.presets}

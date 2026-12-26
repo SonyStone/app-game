@@ -102,7 +102,7 @@ it('leaves no fixed corner radius in the LEGO stylesheets but circles and pills'
   const fixed = sheets
     .map(stylesheet)
     .flatMap((css) => [...css.matchAll(/border-radius:\s*([^;]+);/g)].map((match) => match[1]!))
-    .filter((value) => !/var\(--lego-r|var\(--studio-row-|inherit|^50%$|^999px$|^0$|^2px$/.test(value));
+    .filter((value) => !/var\(--lego-r|var\(--panel-radius|var\(--studio-row-|inherit|^50%$|^999px$|^0$|^2px$/.test(value));
 
   expect(fixed).toEqual([]);
 });

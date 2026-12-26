@@ -2,23 +2,7 @@
 .panel {
   composes: brushStudio from './LegoStudio.module.css';
 
-  --panel-ink: var(--lego-ink);
-  --panel-quiet: var(--lego-quiet);
-  --panel-ground: var(--lego-modal);
-  --panel-tile: var(--lego-tile);
-  --panel-well: var(--lego-well);
-  --panel-hover: var(--lego-hover);
-  --panel-chosen: var(--lego-accent-soft);
-  --panel-chosen-ink: var(--lego-accent-ink);
-  --panel-accent: var(--lego-accent);
-  --panel-accent-on: var(--lego-accent-on);
-  --panel-line: var(--lego-divider);
-  --panel-danger: var(--lego-danger);
   --panel-sample: #333333;
-  --panel-radius: var(--lego-r-popup-tile);
-  /* What a pen presses: a full control, as a footer's button or a list's row, and the lower ones around it. */
-  --panel-control: calc(var(--lego-hit-size) - 4px);
-  --panel-small-control: calc(var(--lego-hit-size) - 8px);
 
   position: absolute;
   /* Over the board, under its popups, as a value's keypad opened from a row. */
@@ -136,48 +120,9 @@
   }
 }
 
-.header {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 2px;
-  min-height: calc(var(--lego-hit-size) + 4px);
-  padding: 0 6px 0 16px;
-
+.movable > [data-panel-header] {
   cursor: grab;
   touch-action: none;
-
-  &:has(> button:first-child) {
-    padding-left: 6px;
-  }
-
-  h2 {
-    flex: 1;
-    margin: 0;
-    overflow: hidden;
-    font-size: 15px;
-    font-weight: 700;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    pointer-events: none;
-  }
-
-  button {
-    display: grid;
-    place-items: center;
-    width: var(--panel-small-control);
-    height: var(--panel-small-control);
-    border-radius: var(--panel-radius);
-
-    &:hover {
-      background: var(--panel-hover);
-    }
-
-    &[aria-pressed='true'] {
-      background: var(--panel-chosen);
-      color: var(--panel-chosen-ink);
-    }
-  }
 }
 
 .sample {
@@ -195,7 +140,7 @@
   display: grid;
   place-items: center;
   background: color-mix(in srgb, var(--panel-ground) 82%, transparent);
-  font-size: 12px;
+  font-size: var(--panel-text);
   font-weight: 600;
   pointer-events: none;
 }

@@ -4,6 +4,7 @@ import { createEventListener } from '@solid-primitives/event-listener';
 import type { JSX } from '@solidjs/web';
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js';
 import { SketchIcon, type SketchIconName } from '../../../shared/ui/SketchIcon';
+import { PanelButton, PanelHeader } from '../../../shared/ui/PanelHeader';
 import { besideRect } from '../board';
 import { AdjustmentPage, resetSettings } from './AdjustmentPage';
 import { EffectList, EffectSettings } from './EffectPages';
@@ -23,7 +24,7 @@ type PopoverPage = string;
  *
  * Shows only what `model` and `extension` offer (see `LayersModel` and `LayersStripExtension`): the model's blend
  * modes, alpha lock, clipping, masks and groups, and the host's pages, sliders, actions and blend list additions. A folder of a model whose folders only blend (`groups.blendOnly`) shows
- * its name, blend mode (Pass Through first) and opacity, visibility in place of the layer toggles, and Dup, Group,
+ * its name, blend mode (Pass Through first) and opacity, visibility in place of the layer toggles, and Duplicate, Group,
  * Ungroup and Delete. A name is committed on Enter or blur and a slider on release, so each edit is one change of the
  * model. Duplicate, Group, Merge and Delete wait for `model.ready()`.
  */
@@ -90,7 +91,7 @@ export function LayerPropertiesPopover(props: {
         width: anchorRect.width || 60,
         height: anchorRect.height || 60
       };
-      setPlace(besideRect(rect, { width: 276, height: 420 }, view));
+      setPlace(besideRect(rect, { width: 340, height: 420 }, view));
 
       try {
         if (!popover.matches(':popover-open')) {
@@ -219,6 +220,17 @@ export function LayerPropertiesPopover(props: {
     </Show>
   );
 
+  /** The header of a page inside the popover, which leads back to the layer's own. */
+  const PageHeader = (own: { title: string; children?: JSX.Element }) => (
+    <PanelHeader
+      title={own.title}
+      back={{ label: 'Layer properties', onBack: () => setPage('main') }}
+      onClose={props.onClose}
+    >
+      {own.children}
+    </PanelHeader>
+  );
+
   return (
     <div
       ref={setElement}
@@ -233,40 +245,41 @@ export function LayerPropertiesPopover(props: {
       {/* MAIN PAGE */}
       <Show when={page() === 'main'}>
         <div class={styles.popGrid}>
-          {/* 1. Light header tile: 1×1 thumb + 5×1 inline editable name */}
-          <div class={styles.nameCard}>
-            <div class={styles.nameThumb}>
-              <Show when={layer().type !== 'group'} fallback={<SketchIcon name="folder" size={16} />}>
-                <Show when={layer().thumb} fallback={<SketchIcon name={layer().icon ?? 'paper'} size={16} />}>
-                  {(src) => <img src={src()} alt="" />}
+          <PanelHeader
+            title={layer().name}
+            lead={
+              <div class={styles.nameThumb}>
+                <Show when={layer().type !== 'group'} fallback={<SketchIcon name="folder" size={16} />}>
+                  <Show when={layer().thumb} fallback={<SketchIcon name={layer().icon ?? 'paper'} size={16} />}>
+                    {(src) => <img src={src()} alt="" />}
+                  </Show>
                 </Show>
-              </Show>
-            </div>
-            <Show
-              when={editingName()}
-              fallback={
-                <button type="button" class={styles.nameBtn} aria-label="Rename layer" onClick={editName}>
-                  <span class={styles.nameText}>{layer().name}</span>
-                  <SketchIcon name="pencil" size={14} />
-                </button>
-              }
-            >
-              <input
-                type="text"
-                class={styles.nameInput}
-                aria-label="Layer name"
-                maxlength={64}
-                value={nameStart()}
-                autofocus
-                onBlur={(event) => commitName(event.currentTarget.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') {
-                    commitName(event.currentTarget.value);
-                  }
-                }}
-              />
+              </div>
+            }
+            naming={
+              editingName() ? (
+                <input
+                  type="text"
+                  class={styles.nameInput}
+                  aria-label="Layer name"
+                  maxlength={64}
+                  value={nameStart()}
+                  autofocus
+                  onBlur={(event) => commitName(event.currentTarget.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      commitName(event.currentTarget.value);
+                    }
+                  }}
+                />
+              ) : undefined
+            }
+            onClose={props.onClose}
+          >
+            <Show when={!editingName()}>
+              <PanelButton label="Rename layer" icon="rename" onPress={editName} />
             </Show>
-          </div>
+          </PanelHeader>
 
           {/* 2. Blend mode light tile */}
           <button
@@ -347,7 +360,7 @@ export function LayerPropertiesPopover(props: {
               }}
             >
               <SketchIcon name="copy" size={16} />
-              <span>Dup</span>
+              <span>Duplicate</span>
             </button>
             <Show when={model().groups}>
               {(groups) => (
@@ -463,12 +476,7 @@ export function LayerPropertiesPopover(props: {
 
       {/* SUBPAGE: BLENDING (the model's modes on the left + vertical Opacity and the host's sliders on the right) */}
       <Show when={page() === 'blending'}>
-        <div class={styles.subHeader}>
-          <button type="button" class={styles.popBack} onClick={() => setPage('main')}>
-            ‹ Back
-          </button>
-          <h3 class={styles.popTitle}>Blending</h3>
-        </div>
+        <PageHeader title="Blend mode" />
         <div class={styles.blendingSplit}>
           <div class={styles.blendList} role="listbox" aria-label="Blend modes">
             {props.extension?.blendListHead?.({
@@ -494,6 +502,7 @@ export function LayerPropertiesPopover(props: {
                         <LayerBlendRow
                           label={mode.label}
                           short={mode.short}
+                          picture={props.extension?.blendPicture && (() => props.extension!.blendPicture!(mode))}
                           selected={fields().blend.read() === mode.id}
                           onSelect={() => fields().blend.set(mode.id)}
                         >
@@ -522,12 +531,7 @@ export function LayerPropertiesPopover(props: {
       {/* SUBPAGE: EFFECTS (those of this layer, and the effects and adjustments that can be put on it) */}
       <Show when={page() === 'effects'}>
         <div class={styles.popGrid}>
-          <div class={styles.subHeader}>
-            <button type="button" class={styles.popBack} onClick={() => setPage('main')}>
-              ‹ Back
-            </button>
-            <h3 class={styles.popTitle}>Effects</h3>
-          </div>
+          <PageHeader title="Effects" />
           <Show when={model().effects}>
             {(effects) => (
               <EffectList
@@ -579,16 +583,15 @@ export function LayerPropertiesPopover(props: {
           };
           return (
             <div class={styles.popGrid}>
-              <div class={styles.subHeader}>
-                <button type="button" class={styles.popBack} aria-label="Effects" onClick={() => setPage('effects')}>
-                  ‹
-                </button>
-                <h3 class={styles.popTitle}>{name() ?? 'Effect'}</h3>
-                <button
-                  type="button"
-                  class={styles.popBack}
-                  aria-label={`Delete ${name() ?? 'effect'}`}
-                  onClick={() => {
+              <PanelHeader
+                title={name() ?? 'Effect'}
+                back={{ label: 'Effects', onBack: () => setPage('effects') }}
+                onClose={props.onClose}
+              >
+                <PanelButton
+                  label={`Delete ${name() ?? 'effect'}`}
+                  icon="trash"
+                  onPress={() => {
                     const removed = openEffect();
                     setPage('effects');
                     effects().set(
@@ -596,10 +599,8 @@ export function LayerPropertiesPopover(props: {
                       list().filter((_, index) => index !== removed)
                     );
                   }}
-                >
-                  <SketchIcon name="trash" size={14} />
-                </button>
-              </div>
+                />
+              </PanelHeader>
               <EffectSettings
                 effects={list()}
                 index={openEffect()}
@@ -617,24 +618,13 @@ export function LayerPropertiesPopover(props: {
       <Show when={page() === 'adjustment' ? settings() : undefined}>
         {(current) => (
           <div class={styles.popGrid}>
-            <div class={styles.subHeader}>
-              <button
-                type="button"
-                class={styles.popBack}
-                aria-label="Layer properties"
-                onClick={() => setPage('main')}
-              >
-                ‹
-              </button>
-              <h3 class={styles.popTitle}>{adjustmentNames[current().kind]}</h3>
-              <button
-                type="button"
-                class={styles.popBack}
-                onClick={() => model().adjustments?.set(layer().id, resetSettings(current()))}
-              >
-                Reset
-              </button>
-            </div>
+            <PageHeader title={adjustmentNames[current().kind]}>
+              <PanelButton
+                label="Reset"
+                icon="reset"
+                onPress={() => model().adjustments?.set(layer().id, resetSettings(current()))}
+              />
+            </PageHeader>
             <AdjustmentPage
               settings={current()}
               onPreview={(next) => model().adjustments?.preview(layer().id, next)}
@@ -648,12 +638,7 @@ export function LayerPropertiesPopover(props: {
       <Show when={page() === 'mask' && model().masks && layer().mask ? model().masks : undefined}>
         {(masks) => (
           <div class={styles.popGrid}>
-            <div class={styles.subHeader}>
-              <button type="button" class={styles.popBack} onClick={() => setPage('main')}>
-                ‹ Back
-              </button>
-              <h3 class={styles.popTitle}>Mask</h3>
-            </div>
+            <PageHeader title="Mask" />
 
             <div class={styles.fusedRowTwo} role="group" aria-label="Paint target">
               <button
@@ -753,19 +738,13 @@ export function LayerPropertiesPopover(props: {
       <Show when={openPage()}>
         {(entry) => (
           <div class={styles.popGrid}>
-            <div class={styles.subHeader}>
-              <button type="button" class={styles.popBack} onClick={() => setPage('main')}>
-                ‹ Back
-              </button>
-              <h3 class={styles.popTitle}>{entry().title}</h3>
+            <PageHeader title={entry().title}>
               <Show when={entry().headerAction}>
                 {(action) => (
-                  <button type="button" class={styles.popBack} onClick={() => action().run(layer())}>
-                    {action().label}
-                  </button>
+                  <PanelButton label={action().label} icon={action().icon} onPress={() => action().run(layer())} />
                 )}
               </Show>
-            </div>
+            </PageHeader>
             {entry().body(layer)}
           </div>
         )}
@@ -783,12 +762,14 @@ function homePage(layer: LayerNode): PopoverPage {
 }
 
 /**
- * One mode in the Blending list: its name and short badge as a selectable option, and `children` after it, such as a
+ * One mode in the Blending list: its picture and name, or its name and short badge, as a selectable option, and `children` after it, such as a
  * host's favourite star. Shared with a host that lists modes of its own, as in a Favorites section.
  */
 export function LayerBlendRow(props: {
   label: string;
   short: string;
+  /** Drawn before the name, in place of the short name after it. */
+  picture?: () => JSX.Element;
   selected: boolean;
   onSelect: () => void;
   children?: JSX.Element;
@@ -802,8 +783,13 @@ export function LayerBlendRow(props: {
         aria-selected={props.selected ? 'true' : 'false'}
         onClick={() => props.onSelect()}
       >
-        <span>{props.label}</span>
-        <span class={styles.popMuted}>{props.short}</span>
+        <Show when={props.picture}>
+          {(picture) => <span class={styles.blendPicture}>{picture()()}</span>}
+        </Show>
+        <span class={styles.blendName}>{props.label}</span>
+        <Show when={!props.picture}>
+          <span class={styles.popMuted}>{props.short}</span>
+        </Show>
       </button>
       {props.children}
     </div>

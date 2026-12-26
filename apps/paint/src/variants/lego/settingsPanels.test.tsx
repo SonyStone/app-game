@@ -74,7 +74,7 @@ it('opens the Menu on Interface and Add parts on its last category, and previews
   const sidebar = () => document.querySelector<HTMLElement>('nav[aria-label="Sections"]')!;
   const rows = () => [...sidebar().querySelectorAll<HTMLButtonElement>('[data-item]')];
   const pane = () => document.querySelector<HTMLElement>('dialog section')!;
-  const shownParts = () => pane().querySelectorAll('[title]').length;
+  const shownParts = () => pane().querySelectorAll('[data-size] [title]').length;
 
   const count = (id: string) => families.find((family) => family.id === id)!.kinds.length;
   expect(rows().map((row) => [row.dataset.item, row.textContent])).toEqual([
@@ -165,6 +165,7 @@ it("makes the dialog's sections and content two screens, opening under a way bac
   // The split holds the side column, then the section's pane; which one a narrow dialog shows is its `data-view`.
   const split = () => sidebar().parentElement!.parentElement!;
   const pane = () => split().children[1] as HTMLElement;
+  const back = () => pane().querySelector<HTMLButtonElement>('[aria-label="Add parts"]');
   expect(split().dataset.view).toBe('list');
   expect(pane().tagName).toBe('SECTION');
 
@@ -172,8 +173,8 @@ it("makes the dialog's sections and content two screens, opening under a way bac
   flush();
   expect(split().dataset.view).toBe('detail');
   expect(pane().getAttribute('aria-label')).toBe('Color');
-  const back = [...pane().querySelectorAll('button')].find((button) => button.textContent === 'Sections')!;
-  expect(back.parentElement!.textContent).toBe('SectionsColor');
+  expect(pane().querySelector('h2')!.textContent).toBe('Color');
+  expect(back()).not.toBeNull();
 
   // The screen chosen stays across closing and reopening.
   setOpen(false);
@@ -181,7 +182,7 @@ it("makes the dialog's sections and content two screens, opening under a way bac
   setOpen(true);
   flush();
   expect(split().dataset.view).toBe('detail');
-  [...pane().querySelectorAll('button')].find((button) => button.textContent === 'Sections')!.click();
+  back()!.click();
   flush();
   expect(split().dataset.view).toBe('list');
   expect(sidebar().querySelector('[aria-current="page"]')!.getAttribute('data-item')).toBe('Color');
@@ -218,8 +219,6 @@ it("lists the File menu's commands under Menu → File, each running its command
   sidebar().querySelector<HTMLButtonElement>('[data-item="file"]')!.click();
   flush();
   expect(pane().getAttribute('aria-label')).toBe('File');
-  // The way back where the dialog is two screens, as every section has.
-  expect([...pane().querySelectorAll('button')].some((button) => button.textContent === 'Sections')).toBe(true);
   // The menu's five file commands, without its Edit layout and Options: the dialog is Options and has Edit layout.
   expect(commands().map((item) => item.textContent)).toEqual([
     'Open drawing.paint, .psd, picture',

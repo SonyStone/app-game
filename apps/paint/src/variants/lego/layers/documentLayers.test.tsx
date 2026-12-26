@@ -282,7 +282,7 @@ describe('layers:strip over the drawing', () => {
     const popover = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Layer properties: Ink"]')!;
     expect(popover).not.toBeNull();
     const labels = [...popover.querySelectorAll('button')].map((button) => button.textContent?.trim());
-    expect(labels).toEqual(expect.arrayContaining(['αLock', '↳Clip', '◐Mask', 'Dup', 'Group', 'Merge', 'Delete']));
+    expect(labels).toEqual(expect.arrayContaining(['αLock', '↳Clip', '◐Mask', 'Duplicate', 'Group', 'Merge', 'Delete']));
     for (const absent of ['Ungroup', 'Clear']) {
       expect(labels).not.toContain(absent);
     }
@@ -403,7 +403,7 @@ describe('layers:strip over the drawing', () => {
         button.disabled
       ])
     ).toEqual([
-      ['Dup', true],
+      ['Duplicate', true],
       ['Group', true],
       ['Merge', true],
       ['Effects', true],
@@ -636,7 +636,7 @@ describe('folders on the drawing', () => {
     expect(model.groups!.expandedIds()).not.toContain(folder);
   });
 
-  it('offers a folder its name, blending, visibility, a mask, Dup, Group, Ungroup and Delete', () => {
+  it('offers a folder its name, blending, visibility, a mask, Duplicate, Group, Ungroup and Delete', () => {
     const { model, layers, folder } = withFolder();
     mountStrip(model);
     document.querySelector<HTMLButtonElement>('[aria-label="Layer properties for Group 1"]')!.click();
@@ -644,12 +644,15 @@ describe('folders on the drawing', () => {
 
     const popover = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Layer properties: Group 1"]')!;
     const labels = [...popover.querySelectorAll('button')].map((button) => button.textContent?.trim());
+    expect(popover.querySelector('h2')!.textContent).toBe('Group 1');
+    // The header's Rename and Close show their icons.
     expect(labels).toEqual([
-      'Group 1',
+      '',
+      '',
       'Blend modePass Through ›',
       'Shown',
       '◐Mask',
-      'Dup',
+      'Duplicate',
       'Group',
       'Ungroup',
       'Effects',
@@ -1038,7 +1041,7 @@ describe('layer properties in the popover and the strip', () => {
     pointer(window, 'pointerup', { x: 100, y: 17 });
     expect(layers.action).toHaveBeenLastCalledWith({ type: 'update', id: ids.ink, patch: { opacity: 0.5 } });
 
-    button(popover, 'Ink').click();
+    popover.querySelector<HTMLButtonElement>('[aria-label="Rename layer"]')!.click();
     flush();
     const input = popover.querySelector<HTMLInputElement>('[aria-label="Layer name"]')!;
     input.focus();
@@ -1067,7 +1070,7 @@ describe('layer properties in the popover and the strip', () => {
 
   it('keeps a rename made elsewhere when the name field closes untouched', () => {
     const { popover, layers, ids } = openInk();
-    button(popover, 'Ink').click();
+    popover.querySelector<HTMLButtonElement>('[aria-label="Rename layer"]')!.click();
     flush();
     const input = popover.querySelector<HTMLInputElement>('[aria-label="Layer name"]')!;
 
@@ -1102,7 +1105,7 @@ describe('layer properties in the popover and the strip', () => {
 
   it('commits a name on blur once, trimmed, and not on Enter after it', () => {
     const { popover, layers, ids } = openInk();
-    button(popover, 'Ink').click();
+    popover.querySelector<HTMLButtonElement>('[aria-label="Rename layer"]')!.click();
     flush();
     const input = popover.querySelector<HTMLInputElement>('[aria-label="Layer name"]')!;
     input.value = '  Lines  ';
@@ -1120,7 +1123,7 @@ describe('layer properties in the popover and the strip', () => {
   it('keeps the old name on Escape, for an empty name and for an unchanged one', () => {
     const { popover, layers } = openInk();
     const rename = (value: string, finish: (input: HTMLInputElement) => void) => {
-      button(popover, document.querySelector('[aria-label="Rename layer"]')!.textContent!.trim()).click();
+      popover.querySelector<HTMLButtonElement>('[aria-label="Rename layer"]')!.click();
       flush();
       const input = popover.querySelector<HTMLInputElement>('[aria-label="Layer name"]')!;
       input.value = value;

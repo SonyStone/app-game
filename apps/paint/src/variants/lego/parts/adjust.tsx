@@ -38,7 +38,7 @@ export const adjustPart = definePart({
   ),
   popup: {
     aside: true,
-    needs: (s, f) => ({ model: documentLayersModel(s, f) }),
+    needs: (s, f) => ({ model: documentLayersModel(s, f), onDone: f.onDone }),
     View: AdjustPopup
   }
 });

@@ -1,6 +1,7 @@
 import { TILE_SIZE } from '@app-game/paint-core/brush';
 import type { GroupBlendMode } from '@app-game/paint-core/document';
 import { createEventListener } from '@solid-primitives/event-listener';
+import type { JSX } from '@solidjs/web';
 import { createEffect, createSignal, For, Show } from 'solid-js';
 import { SettingsRow, SettingsRows } from '../../shared/ui/SettingsList';
 import { blendModeCatalog, passThroughMode } from './blendModeCatalog';
@@ -20,6 +21,8 @@ export function BlendModePicker(props: {
   /** Host classes theme the trigger and top-layer menu without copying their behavior. */
   classes?: Record<string, string>;
   compact?: boolean;
+  /** What the list starts with, as a host's panel header; `close` puts the list away. */
+  header?: (close: () => void) => JSX.Element;
   mode: GroupBlendMode;
   /** The mode is a folder's, which can also let its layers through as they are. */
   folder?: boolean;
@@ -93,7 +96,7 @@ export function BlendModePicker(props: {
           setOpen(!open());
         }}
       >
-        <Preview mode={current().id} linear={props.linear} />
+        <BlendPreview mode={current().id} linear={props.linear} />
         <Show when={!props.compact}>
           <span>{current().label}</span>
         </Show>
@@ -120,6 +123,10 @@ export function BlendModePicker(props: {
             }
           }}
         >
+          {props.header?.(() => {
+            setOpen(false);
+            trigger.focus();
+          })}
           <SettingsRows role="listbox" label="Layer blend modes">
             <For each={offered()}>
               {(mode) => (
@@ -129,7 +136,7 @@ export function BlendModePicker(props: {
                   label={mode.label}
                   title={mode.description}
                   selected={props.mode === mode.id}
-                  tile={<Preview mode={mode.id} linear={props.linear} />}
+                  tile={<BlendPreview mode={mode.id} linear={props.linear} />}
                   onSelect={() => choose(mode.id)}
                 />
               )}
@@ -147,7 +154,7 @@ export function BlendModePicker(props: {
 }
 
 /** One mode's preview, drawn into a canvas again when the document's blending changes; Pass Through's is Normal's. */
-function Preview(props: { mode: GroupBlendMode; linear: boolean }) {
+export function BlendPreview(props: { mode: GroupBlendMode; linear: boolean }) {
   let canvas!: HTMLCanvasElement;
   createEffect(
     () => blendPreview(props.mode === 'pass-through' ? 'normal' : props.mode, props.linear),

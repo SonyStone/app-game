@@ -26,7 +26,7 @@ import {
 import { NoticeBar } from '../../shared/ui/FloatingBar';
 import { menuPopoverOpen } from '../../shared/ui/menuPopoverOpen';
 import { SketchIcon } from '../../shared/ui/SketchIcon';
-import { besideRect, clamp, findPart, type Board, type Rect, type Span } from './board';
+import { besideRect, clamp, findPart, placeBeside, type Board, type Rect, type Span } from './board';
 import { BoardView, type BoardControls } from './BoardView';
 import { BrushPanel } from './BrushPanel';
 import type { InitialGrid } from './createBoard';
@@ -427,7 +427,7 @@ export function LegoStudio(
     const size = session.host.size();
     const box = { width: popupSize.width ?? 0, height: popupSize.height ?? 0 };
     if (!open.at) {
-      return besideRect(open.rect, box, size, canvasArea());
+      return placeBeside(open.rect, box, size, canvasArea());
     }
 
     if (open.popup.kind === 'part' && partDefinition(open.popup.partKind)?.popupAside) {
@@ -638,6 +638,7 @@ export function LegoStudio(
                       session={session}
                       editing={editing()}
                       catalog={catalog()}
+                      menuAnchor={() => controlRect('action:options') ?? controlRect('action:file')}
                       files={files}
                       onOpenCatalog={(target) =>
                         services.operators.dispatch('studio.openCatalog', { target }, { source: 'menu' })

@@ -55,6 +55,8 @@ export type LayersStripExtension = {
     selected: Accessor<string>;
     choose: (id: string) => void;
   }) => JSX.Element;
+  /** What a mode does, drawn before its name in the Blending list in place of its short name after it. */
+  blendPicture?: (mode: BlendModeInfo) => JSX.Element;
   /** A control at the end of a mode's row in the Blending list, such as a favourite star. */
   blendRowEnd?: (mode: BlendModeInfo) => JSX.Element;
 };
@@ -85,5 +87,5 @@ export type LayerPropertiesPage = {
   /** The page below its header, for the layer the popover follows. */
   body: (layer: Accessor<LayerNode>) => JSX.Element;
   /** An action at the header's right, such as Reset. */
-  headerAction?: { label: string; run: (layer: LayerNode) => void };
+  headerAction?: { label: string; icon: SketchIconName; run: (layer: LayerNode) => void };
 };

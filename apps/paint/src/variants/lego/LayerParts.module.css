@@ -283,26 +283,46 @@
   }
 }
 
-/*
- * The modes' list on a popup's modal plate, matching LEGO's Quiet UI lists across Black, Dark, Gray, and Light.
- */
+/* The modes' list: a panel with its header over the rows of LEGO's lists, as `.settingsRows`. */
 [popover].blendList {
-  --layers-surface: var(--lego-modal);
-  --layers-ink: var(--lego-ink);
-  --layers-muted: var(--lego-quiet);
-  --layers-accent: var(--lego-accent);
+  --panel-pad: 8px;
+  --layers-surface: var(--panel-ground);
+  --layers-ink: var(--panel-ink);
+  --layers-muted: var(--panel-ink);
   --layers-line: transparent;
-  --layers-menu-selected: var(--lego-accent);
   --layers-menu-shadow: var(--lego-shadow);
-  --settings-list-selected-ink: var(--lego-accent-on);
-  --settings-list-selected-quiet: color-mix(in srgb, var(--lego-accent-on) 78%, transparent);
-  --settings-list-hover: var(--lego-hover);
+  --layers-menu-width: 264px;
+  --settings-list-quiet: var(--panel-quiet);
+  --settings-list-selected: var(--panel-chosen);
+  --settings-list-selected-ink: var(--panel-chosen-ink);
+  --settings-list-hover: var(--panel-hover);
   --settings-list-pressed: var(--lego-pressed);
-  --settings-list-text: 13px;
+  --settings-list-focus: var(--panel-accent);
+  --settings-list-row: var(--panel-control);
+  --settings-list-text: var(--panel-text);
+  --settings-list-weight: 600;
 
-  padding: 8px;
+  padding: 0 var(--panel-pad) var(--panel-pad);
   border-radius: var(--lego-r-plate);
   font: inherit;
+
+  /* The name and Close stay over a long list. */
+  > [data-panel-header] {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    margin-top: 0;
+    background: var(--panel-ground);
+  }
+
+  > button {
+    min-height: var(--panel-control);
+    border-radius: var(--panel-radius);
+
+    &:hover {
+      background: var(--panel-hover);
+    }
+  }
 }
 
 [data-narrow] .layerSelect :is(img, svg) {

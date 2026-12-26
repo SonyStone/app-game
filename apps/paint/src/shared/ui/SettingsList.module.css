@@ -171,6 +171,11 @@
     background: none;
   }
 
+  > svg {
+    width: var(--settings-list-icon-glyph, 16px);
+    height: var(--settings-list-icon-glyph, 16px);
+  }
+
   /* A picture fills its tile; when its row is chosen, a ring in the pill's ink sets it off the pill. */
   &[data-picture] {
     overflow: visible;

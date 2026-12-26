@@ -879,15 +879,17 @@
   inset: auto;
   z-index: 965;
   box-sizing: border-box;
-  width: max(252px, calc(6 * var(--lego-pitch) - var(--lego-gap)));
+  --panel-pad: 8px;
+  width: 340px;
   max-width: calc(100vw - 16px);
   max-height: min(540px, calc(100vh - 24px));
   margin: 0;
-  padding: 8px;
+  padding: var(--panel-pad);
   border: 0;
   border-radius: var(--lego-r-plate);
-  background: var(--lego-modal);
-  color: var(--lego-ink);
+  background: var(--panel-ground);
+  color: var(--panel-ink);
+  font-size: var(--panel-text);
   box-shadow: var(--lego-shadow);
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -903,11 +905,11 @@
   }
 }
 
-/* The Adjust part's popup: as wide as the layer popover's pages. */
+/* The Adjust part's popup. */
 .adjustPopup {
   display: grid;
   gap: var(--lego-gap);
-  width: 240px;
+  width: 264px;
 }
 
 .popGrid {
@@ -915,63 +917,15 @@
   gap: var(--lego-gap);
 }
 
-.subHeader {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 2px 4px;
-}
-
-.popBack {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 28px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: var(--lego-r-popup-tile);
-  background: var(--lego-plate-raise);
-  color: var(--lego-ink);
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-
-  &:hover {
-    background: var(--lego-pressed);
-  }
-
-  &[aria-pressed='true'] {
-    background: var(--lego-accent);
-    color: var(--lego-accent-on);
-  }
-}
-
-.popTitle {
-  flex: 1;
-  margin: 0;
-  color: var(--lego-ink);
-  font-size: 13px;
-  font-weight: 700;
-}
-
-/* 1. Header card: 1x1 thumb + 5x1 inline rename */
-.nameCard {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 38px;
-  padding: 4px 8px 4px 4px;
-  border-radius: var(--lego-r-popup-tile);
-  background: var(--lego-tile);
-  color: var(--lego-ink);
-}
-
+/* The layer's picture before its name in the header, and the field that renames it. */
 .nameThumb {
   flex: none;
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
+  margin-left: -6px;
+  margin-right: 8px;
   border-radius: var(--lego-r-inner);
   overflow: hidden;
   background: repeating-conic-gradient(var(--lego-checker-a) 0 25%, var(--lego-checker-b) 0 50%) 0 / 8px 8px;
@@ -984,50 +938,15 @@
   }
 }
 
-.nameBtn {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  height: 30px;
-  padding: 0 4px;
-  border: 0;
-  border-radius: var(--lego-r-inner);
-  background: transparent;
-  color: var(--lego-ink);
-  font-size: 13px;
-  font-weight: 600;
-  text-align: left;
-  cursor: pointer;
-
-  &:hover {
-    background: var(--lego-hover);
-  }
-
-  svg {
-    flex: none;
-    color: var(--lego-quiet);
-  }
-}
-
-.nameText {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .nameInput {
   flex: 1;
   min-width: 0;
-  height: 30px;
-  padding: 0 6px;
-  border: 1.5px solid var(--lego-accent);
-  border-radius: var(--lego-r-inner);
-  background: var(--lego-well);
-  color: var(--lego-ink);
+  height: var(--panel-small-control);
+  padding: 0 8px;
+  border: 1.5px solid var(--panel-accent);
+  border-radius: var(--panel-radius);
+  background: var(--panel-well);
+  color: var(--panel-ink);
   font: inherit;
   font-weight: 600;
   outline: none;
@@ -1040,13 +959,13 @@
   justify-content: space-between;
   gap: 8px;
   width: 100%;
-  min-height: var(--lego-pitch, 38px);
+  min-height: var(--panel-control);
   padding: 0 10px;
   border: 0;
   border-radius: var(--lego-r-popup-tile);
   background: var(--lego-tile);
   color: var(--lego-ink);
-  font-size: 12px;
+  font-size: var(--panel-text);
   font-weight: 600;
   cursor: pointer;
 
@@ -1071,7 +990,7 @@
 .legoSlider {
   position: relative;
   width: 100%;
-  height: var(--lego-pitch, 38px);
+  height: var(--panel-control);
   border-radius: var(--lego-r-popup-tile);
   overflow: hidden;
   background: var(--lego-track);
@@ -1111,7 +1030,7 @@
   gap: 8px;
   padding: 0 10px;
   color: var(--lego-ink);
-  font-size: 12px;
+  font-size: var(--panel-text);
   font-weight: 600;
   pointer-events: none;
 
@@ -1128,7 +1047,7 @@
 }
 
 .legoSliderVertical {
-  width: 34px;
+  width: var(--panel-control);
   height: 100%;
   min-height: 220px;
   cursor: ns-resize;
@@ -1156,7 +1075,7 @@
     rotate: 180deg;
     flex-direction: row-reverse;
     padding: 8px 0;
-    font-size: 11px;
+    font-size: var(--panel-small);
   }
 }
 
@@ -1184,13 +1103,13 @@
   align-items: center;
   justify-content: center;
   gap: 4px;
-  min-height: var(--lego-pitch, 38px);
+  min-height: var(--panel-control);
   padding: 0 6px;
   border: 0;
   border-radius: 0;
   background: var(--lego-tile);
   color: var(--lego-ink);
-  font-size: 12px;
+  font-size: var(--panel-text);
   font-weight: 600;
   cursor: pointer;
 
@@ -1224,7 +1143,7 @@
   justify-content: center;
   gap: 2px;
   min-width: 0;
-  min-height: 42px;
+  min-height: var(--lego-hit-size);
   padding: 4px 2px;
   border: 0;
   border-radius: var(--lego-r-popup-tile);
@@ -1233,7 +1152,7 @@
   cursor: pointer;
 
   span {
-    font-size: 9px;
+    font-size: var(--panel-small);
     font-weight: 600;
     line-height: 1;
     white-space: nowrap;
@@ -1267,14 +1186,14 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  min-height: 32px;
+  min-height: var(--panel-control);
   padding: 4px 6px;
   border: 0;
   border-radius: var(--lego-r-popup-tile);
   background: transparent;
   color: var(--lego-ink);
-  font-size: 12px;
-  font-weight: 500;
+  font-size: var(--panel-text);
+  font-weight: 600;
   text-align: left;
   cursor: pointer;
 
@@ -1289,8 +1208,6 @@
   place-items: center;
   width: 22px;
   height: 22px;
-  border-radius: var(--lego-r-badge);
-  background: var(--lego-well);
   color: var(--lego-ink);
 }
 
@@ -1304,12 +1221,12 @@
   align-items: center;
   gap: 4px;
   color: var(--lego-quiet);
-  font-size: 11px;
+  font-size: var(--panel-small);
 }
 
 .navChevron {
   color: var(--lego-quiet);
-  font-size: 13px;
+  font-size: var(--panel-text);
 }
 
 .popMuted {
@@ -1319,11 +1236,9 @@
 
 .sectionLabel {
   margin: 6px 6px 2px;
-  color: var(--lego-quiet);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  color: var(--panel-quiet);
+  font-size: var(--panel-small);
+  font-weight: 600;
 }
 
 /* Subpages: Toggle tiles */
@@ -1337,13 +1252,13 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 34px;
+  min-height: var(--panel-control);
   padding: 0 8px;
   border: 0;
   border-radius: var(--lego-r-popup-tile);
   background: var(--lego-tile);
   color: var(--lego-ink);
-  font-size: 12px;
+  font-size: var(--panel-text);
   font-weight: 600;
   cursor: pointer;
 
@@ -1372,7 +1287,7 @@
 .blendList {
   display: grid;
   gap: 2px;
-  max-height: 280px;
+  max-height: 320px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -1381,13 +1296,13 @@
 .blendMore {
   position: sticky;
   bottom: 0;
-  min-height: 34px;
+  min-height: var(--panel-control);
   border: 0;
   border-radius: var(--lego-r-popup-tile);
   background: var(--lego-tile);
   color: var(--lego-ink);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--panel-text);
   font-weight: 600;
   text-align: center;
 }
@@ -1403,7 +1318,7 @@
 
 .effectRow {
   display: grid;
-  grid-template-columns: 38px minmax(0, 1fr);
+  grid-template-columns: var(--panel-control) minmax(0, 1fr);
   gap: 1px;
 
   &[data-off] .effectName {
@@ -1420,7 +1335,7 @@
   border: 0;
   background: var(--lego-tile);
   color: var(--lego-ink);
-  font-size: 12px;
+  font-size: var(--panel-text);
   font-weight: 600;
   text-align: left;
   cursor: pointer;
@@ -1503,7 +1418,7 @@
   border-radius: var(--lego-r-popup-tile);
   background: var(--lego-tile);
   color: var(--lego-ink);
-  font-size: 12px;
+  font-size: var(--panel-text);
   line-height: 1.4;
 
   > p {
@@ -1523,7 +1438,7 @@
 .verticalSliders {
   display: flex;
   gap: var(--lego-gap);
-  height: 280px;
+  height: 320px;
 }
 
 .blendItem {
@@ -1532,20 +1447,41 @@
   gap: 2px;
 }
 
+.blendPicture {
+  flex: none;
+  width: 26px;
+  height: 26px;
+
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: var(--lego-r-badge);
+  }
+}
+
+.blendName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .blendSelect {
   flex: 1;
   min-width: 0;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  min-height: 28px;
-  padding: 0 8px;
+  gap: 8px;
+  min-height: var(--panel-small-control);
+  padding: 0 8px 0 5px;
   border: 0;
   border-radius: var(--lego-r-popup-tile);
   background: transparent;
   color: var(--lego-ink);
-  font-size: 12px;
+  font-size: var(--panel-text);
+  font-weight: 600;
   text-align: left;
   cursor: pointer;
 
@@ -1554,13 +1490,9 @@
   }
 
   &[aria-selected='true'] {
-    background: var(--lego-accent);
-    color: var(--lego-accent-on);
-    font-weight: 700;
-
-    .popMuted {
-      color: color-mix(in srgb, var(--lego-accent-on) 78%, transparent);
-    }
+    background: var(--panel-chosen);
+    color: var(--panel-chosen-ink);
+    font-weight: 600;
   }
 }
 

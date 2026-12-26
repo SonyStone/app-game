@@ -27,7 +27,7 @@ test('a Photoshop document opens as it looks, says what is missing, and saves wi
   await page.getByRole('button', { name: 'Open Photoshop' }).click();
   await expect(page.getByRole('dialog').getByText('It stays editable in a saved PSD')).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('details.png') });
-  await page.getByRole('button', { name: '‹ Back' }).click();
+  await page.getByRole('button', { name: 'Layer properties', exact: true }).click();
   await page.getByRole('button', { name: 'Open blend modes' }).click();
   await page.screenshot({ path: testInfo.outputPath('blending.png') });
   await page.getByRole('button', { name: 'All modes' }).click();

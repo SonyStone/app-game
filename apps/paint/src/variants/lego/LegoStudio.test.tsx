@@ -349,7 +349,8 @@ it('mounts no catalog content while closed, including after opening and closing 
   dialog.querySelector<HTMLButtonElement>('nav[aria-label="Sections"] [data-item="Kits"]')!.click();
   flush();
   expect(document.querySelector('[class*="kitPreview"]')).not.toBeNull();
-  click('Done');
+  dialog.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click();
+  flush();
   expect(document.querySelector('dialog[aria-label="Add parts"]')).toBeNull();
   expect(document.querySelector('[class*="kitPreview"]')).toBeNull();
 });
@@ -360,7 +361,7 @@ it('switches workspaces from Menu at once, the dialog staying open', () => {
   flush();
   const dialog = document.querySelector<HTMLDialogElement>('dialog[aria-label="Menu"]')!;
   const items = [...dialog.querySelectorAll<HTMLElement>('nav [data-item]')].map((item) => item.dataset.item);
-  expect(items).toEqual(['file', 'workspaces', 'interface', 'add-parts']);
+  expect(items).toEqual(['file', 'workspaces', 'interface', 'developer', 'add-parts']);
   dialog.querySelector<HTMLButtonElement>('[data-item="workspaces"]')!.click();
   flush();
   const card = (id: string) => dialog.querySelector<HTMLButtonElement>(`[data-workspace="${id}"]`)!;
@@ -1744,7 +1745,7 @@ it("takes a part off the board by its studio pin and puts it back where it was",
   expect(part()!.closest<HTMLElement>('[data-part]')!.style.cssText).toBe(place);
 });
 
-it('opens Options from its part and from the File menu, and closes it with Done, Escape and the back gesture', () => {
+it('opens Options from its part and from the File menu, and closes it with Close, Escape and the back gesture', () => {
   storeParts(['action:options', 'action:file']);
   mount();
   expect(optionsSheet()).toBeNull();
@@ -1752,7 +1753,8 @@ it('opens Options from its part and from the File menu, and closes it with Done,
   const fromPart = openOptions();
   expect(fromPart.querySelector('nav[aria-label="Sections"]')).not.toBeNull();
   expect(fromPart.querySelector('section[data-section="interface"]')).not.toBeNull();
-  click('Done');
+  fromPart.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click();
+  flush();
   expect(optionsSheet()).toBeNull();
 
   document.querySelector<HTMLButtonElement>('[data-part-kind="action:file"] button')!.click();
@@ -1971,25 +1973,6 @@ it('switches UI brightness presets, continuous brightness, accent, and corners f
   expect(editorStyle('--lego-plate')).toBe('#000000');
   expect(editorStyle('--lego-corner-shape')).toBe('round');
   expect(editorStyle('--lego-accent')).toBe('#714ef0');
-});
-
-it("makes the unified dialog's sections two screens on narrow views, opening under a way back", () => {
-  storeParts(['action:options']);
-  mount();
-  const sheet = openOptions();
-  const list = sheet.querySelector<HTMLElement>('nav[aria-label="Sections"]')!;
-  const split = list.parentElement!.parentElement!;
-  expect(split.dataset.view).toBe('list');
-  expect(list.querySelector('[aria-current="page"]')!.getAttribute('data-item')).toBe('interface');
-
-  list.querySelector<HTMLButtonElement>('[data-item="interface"]')!.click();
-  flush();
-  expect(split.dataset.view).toBe('detail');
-  const back = [...sheet.querySelectorAll('button')].find((element) => element.textContent === 'Sections')!;
-  expect(back.parentElement!.textContent).toBe('SectionsInterface');
-  back.click();
-  flush();
-  expect(split.dataset.view).toBe('list');
 });
 
 it('leaves nothing of the tile look trial but the one-time carry-over of its cell size', () => {

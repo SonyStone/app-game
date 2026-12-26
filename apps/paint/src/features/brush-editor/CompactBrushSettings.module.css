@@ -20,6 +20,13 @@
   overflow: visible;
 }
 
+/* A choice's name heads its options as a group's name heads its rows. */
+.settings [role='radiogroup'] > :first-child {
+  color: var(--column-quiet);
+  font-size: var(--panel-small, 11px);
+  font-weight: 600;
+}
+
 .tabs {
   display: grid;
   align-content: start;
@@ -58,7 +65,7 @@
   > h3 {
     margin: 0 0 6px;
     font-size: 13px;
-    font-weight: 700;
+    font-weight: 600;
     line-height: var(--panel-small-control);
   }
 }

@@ -94,7 +94,7 @@ async function legoReady(page) {
   await page.waitForFunction(() => !document.querySelector('[role="menuitem"][disabled]'), undefined, {
     timeout: 30_000
   });
-  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await page.getByRole('button', { name: /^(Done|Close)$/ }).click();
 }
 
 /** Opens the default desktop workspace's File commands. */

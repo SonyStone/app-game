@@ -1,5 +1,6 @@
 import { adjustmentNames, type AdjustmentKind } from '@app-game/paint-core/adjustments';
 import { For, Show } from 'solid-js';
+import { PanelButton, PanelHeader } from '../../../shared/ui/PanelHeader';
 import { AdjustmentPage, resetSettings } from './AdjustmentPage';
 import type { LayersModel } from './layersModel';
 import styles from './LayersStrip.module.css';
@@ -9,7 +10,7 @@ import styles from './LayersStrip.module.css';
  * goes on to its settings, since the new adjustment is then the active layer. On an active adjustment it opens on the
  * settings at once. One Photoshop made that Paint cannot edit offers the adjustments, too.
  */
-export function AdjustPopup(props: { model: LayersModel }) {
+export function AdjustPopup(props: { model: LayersModel; onDone: () => void }) {
   const active = () => props.model.activeLayer();
   const settings = () => active()?.adjustment?.settings;
 
@@ -19,9 +20,7 @@ export function AdjustPopup(props: { model: LayersModel }) {
         when={settings()}
         fallback={
           <>
-            <div class={styles.subHeader}>
-              <h3 class={styles.popTitle}>Adjust {active()?.name}</h3>
-            </div>
+            <PanelHeader title={`Adjust ${active()?.name ?? ''}`} onClose={props.onDone} />
             <div class={styles.lightToggleGrid} role="group" aria-label="Add adjustment">
               <For each={adjustmentKinds}>
                 {(kind) => (
@@ -41,16 +40,13 @@ export function AdjustPopup(props: { model: LayersModel }) {
       >
         {(current) => (
           <>
-            <div class={styles.subHeader}>
-              <h3 class={styles.popTitle}>{adjustmentNames[current().kind]}</h3>
-              <button
-                type="button"
-                class={styles.popBack}
-                onClick={() => props.model.adjustments?.set(active()!.id, resetSettings(current()))}
-              >
-                Reset
-              </button>
-            </div>
+            <PanelHeader title={adjustmentNames[current().kind]} onClose={props.onDone}>
+              <PanelButton
+                label="Reset"
+                icon="reset"
+                onPress={() => props.model.adjustments?.set(active()!.id, resetSettings(current()))}
+              />
+            </PanelHeader>
             <AdjustmentPage
               settings={current()}
               onPreview={(next) => props.model.adjustments?.preview(active()!.id, next)}

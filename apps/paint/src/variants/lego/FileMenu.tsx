@@ -1,5 +1,6 @@
 import type { JSX } from '@solidjs/web';
 import { createContext, Show, useContext } from 'solid-js';
+import { PanelHeader } from '../../shared/ui/PanelHeader';
 import { SettingsRow, SettingsRows } from '../../shared/ui/SettingsList';
 import type { SketchIconName } from '../../shared/ui/SketchIcon';
 import appStyles from './FileMenu.module.css';
@@ -24,12 +25,15 @@ export function FileMenu(
   }
 ) {
   return (
-    <SettingsRows class={styles.fileMenu} role="menu" label="File">
-      <FileCommands commands={props} onDone={() => props.onDone()}>
-        <Item icon="edit" label="Edit layout" disabled={false} onSelect={() => done(props.editLayout, props.onDone)} />
-        <Item icon="options" label="Interface" disabled={false} onSelect={() => done(props.options, props.onDone)} />
-      </FileCommands>
-    </SettingsRows>
+    <div class={styles.fileMenu}>
+      <PanelHeader title="File" onClose={props.onDone} />
+      <SettingsRows class={styles.settingsRows} role="menu" label="File">
+        <FileCommands commands={props} onDone={() => props.onDone()}>
+          <Item icon="edit" label="Edit layout" disabled={false} onSelect={() => done(props.editLayout, props.onDone)} />
+          <Item icon="sliders" label="Interface" disabled={false} onSelect={() => done(props.options, props.onDone)} />
+        </FileCommands>
+      </SettingsRows>
+    </div>
   );
 }
 
@@ -83,14 +87,14 @@ export function FileCommands(props: { commands: FileCommandSet; onDone: () => vo
       />
       <Item icon="newLayer" label="Place image" detail="New layer" disabled={!ready()} onSelect={() => image.click()} />
       <Item
-        icon="check"
+        icon="save"
         label="Save drawing"
         detail=".paint"
         disabled={!ready()}
         onSelect={() => run(() => props.commands.download())}
       />
       <Item
-        icon="save"
+        icon="picture"
         label="Export picture"
         detail="PNG"
         disabled={!ready()}

@@ -1,4 +1,5 @@
 import { createMemo, For } from 'solid-js';
+import { PanelHeader } from '../../shared/ui/PanelHeader';
 import { SettingsRow, SettingsRows } from '../../shared/ui/SettingsList';
 import { type Board, type StretchResolver } from './board';
 import { useGrid } from './grid';
@@ -73,29 +74,32 @@ export function WorkspaceMenu(props: {
   onDone: () => void;
 }) {
   return (
-    <SettingsRows class={styles.workspaceMenu} role="listbox" label="Workspaces">
-      <For each={props.workspaces?.list() ?? []}>
-        {(workspace) => (
-          <SettingsRow
-            id={workspace.id}
-            role="option"
-            label={workspace.name}
-            trailing={props.workspaces?.edited(workspace.id) && workspace.id !== 'custom' ? 'Edited' : undefined}
-            selected={props.workspaces?.active() === workspace.id}
-            tile={
-              <WorkspacePreview
-                board={props.workspaces!.boardOf(workspace.id)}
-                view={props.workspaces!.view()}
-                stretch={props.workspaces!.stretch}
-              />
-            }
-            onSelect={() => {
-              props.onSwitch(workspace.id);
-              props.onDone();
-            }}
-          />
-        )}
-      </For>
-    </SettingsRows>
+    <>
+      <PanelHeader title="Workspaces" onClose={props.onDone} />
+      <SettingsRows class={styles.workspaceMenu} role="listbox" label="Workspaces">
+        <For each={props.workspaces?.list() ?? []}>
+          {(workspace) => (
+            <SettingsRow
+              id={workspace.id}
+              role="option"
+              label={workspace.name}
+              trailing={props.workspaces?.edited(workspace.id) && workspace.id !== 'custom' ? 'Edited' : undefined}
+              selected={props.workspaces?.active() === workspace.id}
+              tile={
+                <WorkspacePreview
+                  board={props.workspaces!.boardOf(workspace.id)}
+                  view={props.workspaces!.view()}
+                  stretch={props.workspaces!.stretch}
+                />
+              }
+              onSelect={() => {
+                props.onSwitch(workspace.id);
+                props.onDone();
+              }}
+            />
+          )}
+        </For>
+      </SettingsRows>
+    </>
   );
 }

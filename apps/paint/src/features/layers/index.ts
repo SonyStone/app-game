@@ -4,5 +4,5 @@ export * from './createLayerFilter';
 export * from './createLayerPicker';
 export * from './HistorySourceControl';
 export { blendModeCatalog } from './blendModeCatalog';
-export { blendModeLabel, BlendModePicker } from './BlendModePicker';
+export { blendModeLabel, BlendModePicker, BlendPreview } from './BlendModePicker';
 export { layerCommand, LayerList, LayerName, type DocumentState, type LayerCommand } from './LayerControls';

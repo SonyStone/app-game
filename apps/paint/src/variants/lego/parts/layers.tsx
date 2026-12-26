@@ -10,6 +10,7 @@ import {
 } from '../../../features/layers';
 import { dispatchPropertyWrite } from '../../../features/operators';
 import { path } from '../../../features/properties';
+import { PanelHeader } from '../../../shared/ui/PanelHeader';
 import { SketchIcon } from '../../../shared/ui/SketchIcon';
 import styles from '../LayerParts.module.css';
 import { cellGap } from '../grid';
@@ -222,7 +223,11 @@ export const layerParts = [
     },
     View: (props) => (
       <div class={styles.blendPart} data-compact={props.compact ? '' : undefined}>
-        <BlendModePicker {...props} classes={styles} />
+        <BlendModePicker
+          {...props}
+          classes={styles}
+          header={(close) => <PanelHeader title="Blend mode" onClose={close} />}
+        />
         <Show when={props.compact}>
           <BlendRings />
         </Show>
