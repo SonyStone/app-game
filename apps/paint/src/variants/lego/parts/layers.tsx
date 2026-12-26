@@ -129,11 +129,14 @@ export const layerParts = [
       </Show>
     ),
     popup: {
-      needs: listNeeds,
+      needs: (s, f) => merge(listNeeds(s, f), { onDone: f.onDone }),
       View: (props) => (
-        <div class={styles.popupList}>
-          <LayerListView {...props} narrow={false} />
-        </div>
+        <>
+          <PanelHeader title="Layers" onClose={props.onDone} />
+          <div class={styles.popupList}>
+            <LayerListView {...props} narrow={false} />
+          </div>
+        </>
       )
     }
   }),
@@ -210,7 +213,7 @@ export const layerParts = [
           return linear();
         },
         get compact() {
-          return !fits(blendModeLabel(mode()), blendStyle, f.width - blendChrome);
+          return !fits(blendModeLabel(mode()), blendStyle, f.width - 1.5 * f.height - blendChrome);
         },
         // A pick is one event, so the layer it lands on is the one shown as it is made.
         onChange: f.command((blend: Parameters<typeof BlendModePicker>[0]['mode']) => {
@@ -228,9 +231,6 @@ export const layerParts = [
           classes={styles}
           header={(close) => <PanelHeader title="Blend mode" onClose={close} />}
         />
-        <Show when={props.compact}>
-          <BlendRings />
-        </Show>
       </div>
     )
   }),
@@ -268,19 +268,6 @@ export const layerParts = [
     )
   })
 ];
-
-/**
- * The rings of the blend preview's two circles (see `blendPreview`), drawn over a compact blend mode's preview so that
- * it reads as the blend of two layers rather than a blob of color.
- */
-function BlendRings() {
-  return (
-    <svg class={styles.blendRings} viewBox="0 0 256 256" aria-hidden="true">
-      <circle cx="96" cy="128" r="80" />
-      <circle cx="160" cy="128" r="80" />
-    </svg>
-  );
-}
 
 /** How the layer name's field sets the name, and the pixels its padding takes beside it. */
 const nameStyle: TextStyle = { size: 13 };
@@ -332,9 +319,9 @@ const layerButtonPadding = 4;
 /** The pixels a layer button's 20 px icon, the gap and the padding after its label take; the icon's own inset comes on top. */
 const layerButtonChrome = 20 + 6 + 2;
 
-/** How the blend mode button sets its name, and the pixels its padding, the 24 px preview and the gap take. */
+/** How the blend mode button sets its name, and the pixels around it after the picture, half as wide again as the tile is high. */
 const blendStyle: TextStyle = { size: 13 };
-const blendChrome = 2 * 4 + 24 + 6;
+const blendChrome = 2 * 8;
 
 /** Add, duplicate and delete manage the layers; the others order and combine the active layer. */
 function layerCommandGroup(command: LayerCommand) {

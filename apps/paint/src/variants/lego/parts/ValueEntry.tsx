@@ -1,6 +1,7 @@
 import { createEventListener } from '@solid-primitives/event-listener';
 import type { JSX } from '@solidjs/web';
 import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js';
+import { PanelHeader } from '../../../shared/ui/PanelHeader';
 import { SketchIcon } from '../../../shared/ui/SketchIcon';
 import styles from '../LegoStudio.module.css';
 
@@ -104,11 +105,11 @@ function place(card: HTMLElement, anchor: Element) {
 /**
  * A keypad for typing a value, as Procreate shows when its value is tapped, without the system's on-screen keyboard:
  * the value being typed with its unit and the allowed range, digits, a decimal point only when `step` is fractional,
- * a sign only when `min` is negative, backspace, − and + that nudge the value by one step, Cancel and OK. The first
- * digit replaces the value shown; backspace then edits what was typed.
+ * a sign only when `min` is negative, backspace, − and + that nudge the value by one step, and Done; Close leaves the
+ * value as it was. The first digit replaces the value shown; backspace then edits what was typed.
  *
  * A hardware keyboard works too: digits, the point (or a comma), minus, Backspace, the arrow keys up and down to
- * nudge, Enter for OK. OK calls `onCommit` once with the typed value clamped to `min`…`max` and snapped to `step`;
+ * nudge, Enter for Done. Done calls `onCommit` once with the typed value clamped to `min`…`max` and snapped to `step`;
  * nothing is sent before it.
  */
 export function NumberKeypad(props: {
@@ -173,20 +174,19 @@ export function NumberKeypad(props: {
 
   return (
     <div class={styles.keypad}>
-      <div class={styles.keypadHead}>
-        <span>{props.label}</span>
-        <span>
+      <PanelHeader title={props.label} onClose={props.onCancel}>
+        <span class={styles.keypadRange}>
           {formatNumber(props.min)}–{formatNumber(props.max)}
           {props.unit}
         </span>
-      </div>
-      <output class={styles.keypadValue} data-fresh={fresh() ? '' : undefined} aria-live="polite">
+      </PanelHeader>
+      <output data-figures class={styles.keypadValue} data-fresh={fresh() ? '' : undefined} aria-live="polite">
         <span>{draft() || '0'}</span>
         <Show when={props.unit}>
           <small>{props.unit}</small>
         </Show>
       </output>
-      <div class={styles.keypadKeys}>
+      <div data-figures class={styles.keypadKeys}>
         <For each={['7', '8', '9'] as const}>{(digit) => <Key key={digit} onPress={press} />}</For>
         <Key key="backspace" onPress={press} label="Delete last digit">
           ⌫
@@ -210,9 +210,6 @@ export function NumberKeypad(props: {
         </Show>
       </div>
       <div class={styles.keypadActions}>
-        <button type="button" onClick={() => props.onCancel()}>
-          Cancel
-        </button>
         <Show when={props.saved}>
           {(saved) => (
             <button
@@ -226,8 +223,8 @@ export function NumberKeypad(props: {
             </button>
           )}
         </Show>
-        <button type="button" data-ok disabled={typed() === undefined} data-autofocus onClick={commit}>
-          OK
+        <button type="button" data-ok disabled={typed() === undefined} onClick={commit}>
+          Done
         </button>
       </div>
     </div>
@@ -343,6 +340,7 @@ export function LevelPicker(props: {
   /** The preset's own level while this one is another; marked. */
   saved?: number;
   onChoose: (value: number) => void;
+  onCancel: () => void;
 }) {
   const zones = createMemo(() => {
     const runs: { zone: string | undefined; levels: ValueLevel[] }[] = [];
@@ -359,31 +357,31 @@ export function LevelPicker(props: {
   });
 
   return (
-    <div class={styles.levelPicker} role="listbox" aria-label={props.label}>
-      <div class={styles.keypadHead}>
-        <span>{props.label}</span>
+    <div class={styles.levelPicker}>
+      <PanelHeader title={props.label} onClose={props.onCancel} />
+      <div class={styles.levels} role="listbox" aria-label={props.label}>
+        <For each={zones()}>
+          {(run) => (
+            <div class={styles.levelZone} data-zone={run.zone}>
+              <For each={run.levels}>
+                {(level) => (
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={level.value === props.value ? 'true' : 'false'}
+                    data-autofocus={level.value === props.value ? '' : undefined}
+                    data-saved={level.value === props.saved ? '' : undefined}
+                    title={level.value === props.saved ? "The preset's level" : undefined}
+                    onClick={() => props.onChoose(level.value)}
+                  >
+                    {level.label}
+                  </button>
+                )}
+              </For>
+            </div>
+          )}
+        </For>
       </div>
-      <For each={zones()}>
-        {(run) => (
-          <div class={styles.levelZone} data-zone={run.zone}>
-            <For each={run.levels}>
-              {(level) => (
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected={level.value === props.value ? 'true' : 'false'}
-                  data-autofocus={level.value === props.value ? '' : undefined}
-                  data-saved={level.value === props.saved ? '' : undefined}
-                  title={level.value === props.saved ? "The preset's level" : undefined}
-                  onClick={() => props.onChoose(level.value)}
-                >
-                  {level.label}
-                </button>
-              )}
-            </For>
-          </div>
-        )}
-      </For>
     </div>
   );
 }

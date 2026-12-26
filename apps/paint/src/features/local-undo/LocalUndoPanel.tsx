@@ -6,7 +6,7 @@ import type { LocalUndoReply } from './localUndoEdit';
 
 /**
  * Settings and session controls of the local undo: how the region is marked, how far back it returns, the mask
- * brush, what the open session shows, and Apply and Cancel.
+ * brush, what the open session shows, and Done and Cancel.
  */
 export function LocalUndoPanel(props: {
   settings: LocalUndoSettings;
@@ -98,11 +98,10 @@ export function LocalUndoPanel(props: {
         <button disabled={!props.open} onClick={() => props.onCancel()} title="Cancel · Escape">
           Cancel
         </button>
-        <button class={styles.apply} disabled={!props.open} onClick={() => props.onApply()} title="Apply · Enter">
-          Apply
+        <button class={styles.apply} disabled={!props.open} onClick={() => props.onApply()} title="Done · Enter">
+          Done
         </button>
       </div>
-      <p class={styles.note}>Restores pixels in the marked area to an earlier step.</p>
     </section>
   );
 }

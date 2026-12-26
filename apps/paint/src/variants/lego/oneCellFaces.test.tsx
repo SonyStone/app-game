@@ -142,12 +142,12 @@ it('shows a "rename" glyph in place of a layer name that does not fit, and the n
   expect(wide.querySelector('svg')).toBeNull();
 });
 
-it('rings the two circles of a compact blend preview, and not a named one', () => {
+it('fills a narrow blend mode with its picture, and names it where the name fits', () => {
   const narrow = mountPart('layers:blend').host;
   const wide = mountPart('layers:blend', { span: { columns: 5, rows: 1 } }).host;
 
   expect(narrow.querySelector('[data-compact] canvas')).not.toBeNull();
-  expect(narrow.querySelectorAll('[data-compact] > svg circle')).toHaveLength(2);
+  expect(narrow.textContent).toBe('');
   expect(wide.querySelector('[data-compact]')).toBeNull();
   expect(wide.textContent).toContain('Normal');
 });

@@ -747,6 +747,7 @@ export function LegoStudio(
                                       <LookChooser
                                         part={part()}
                                         onLook={(look) => board.set(chooseLook(board.latest(), id(), part().span, look))}
+                                        onDone={() => send({ type: 'closePopup' })}
                                       />
                                     )}
                                   </Show>

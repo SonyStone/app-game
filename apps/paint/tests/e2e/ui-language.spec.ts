@@ -6,8 +6,8 @@ import { expect, test, type PaintPage } from './support/fixtures';
  * rule agreed on for all of them joins the tests below.
  */
 
-/** Every panel of the Photoshop-like board, by the control that opens it. */
-const panels: readonly { name: string; open: (page: Page) => Promise<void>; stays?: true }[] = [
+/** Every panel, by the control that opens it on the Photoshop-like board or, with `parts`, on the one below. */
+const panels: readonly { name: string; open: (page: Page) => Promise<void>; stays?: true; parts?: true }[] = [
   { name: 'Menu', open: press('ps-menu') },
   { name: 'Menu, File', open: menu('File') },
   { name: 'Menu, Workspaces', open: menu('Workspaces') },
@@ -23,13 +23,52 @@ const panels: readonly { name: string; open: (page: Page) => Promise<void>; stay
   { name: 'Layer properties, Blend mode', open: layer('Open blend modes') },
   { name: 'Layer properties, Mask', open: layer('Add mask', 'Open mask settings') },
   { name: 'Layer properties, Effects', open: layer('Effects') },
-  { name: 'Layer properties, an effect', open: layer('Effects', '+ Drop Shadow') }
+  { name: 'Layer properties, an effect', open: layer('Effects', '+ Drop Shadow') },
+  { name: 'A typed value', open: chip('size'), parts: true },
+  { name: 'A level', open: chip('smoothing'), parts: true },
+  { name: 'Pen pressure curve', open: press('curve'), parts: true },
+  { name: 'Layers', open: press('list'), parts: true },
+  { name: 'Workspaces', open: press('workspace'), parts: true },
+  // Windows are there to be worked beside.
+  { name: 'Mixing palette', open: run('window.open', { id: 'palette' }), stays: true },
+  { name: 'Pen', open: run('window.open', { id: 'pen' }), stays: true },
+  { name: 'Pen pressure', open: run('window.open', { id: 'pressure' }), stays: true },
+  {
+    name: 'Local undo',
+    open: async (page) => {
+      await run('tool.choose', { tool: 'local-undo' })(page);
+      await run('window.open', { id: 'local-undo' })(page);
+    },
+    stays: true
+  },
+  { name: 'Selection tool', open: selection('Selection tool') },
+  { name: 'Selection mode', open: selection('Selection mode') },
+  { name: 'Edit selected pixels', open: selection('Edit selected pixels') },
+  { name: 'Modify selection', open: selection('Modify selection') },
+  { name: 'Fill options', open: selection('Fill tool', 'Fill options') },
+  { name: 'Gradient options', open: selection('Gradient tool', 'Gradient options') }
 ];
 
-for (const { name, open, stays } of panels) {
+/** Parts whose panels the Photoshop-like board does not open. */
+const partsBoard = {
+  panels: [
+    {
+      id: 'left', dock: 'left', at: { x: 0, y: 0 },
+      parts: [
+        { id: 'size', kind: 'value:size', cell: { column: 0, row: 0 }, span: { columns: 5, rows: 1 } },
+        { id: 'smoothing', kind: 'value:brush:smoothing', cell: { column: 0, row: 1 }, span: { columns: 5, rows: 1 } },
+        { id: 'curve', kind: 'value:pen-pressure-curve', cell: { column: 0, row: 2 }, span: { columns: 1, rows: 1 } },
+        { id: 'list', kind: 'layers:list', cell: { column: 1, row: 2 }, span: { columns: 1, rows: 1 } },
+        { id: 'workspace', kind: 'action:workspace', cell: { column: 2, row: 2 }, span: { columns: 1, rows: 1 } }
+      ]
+    }
+  ]
+};
+
+for (const { name, open, stays, parts } of panels) {
   test(`${name}: looks as every panel does and ${stays ? 'stays beside the drawing' : 'goes with a tap beside it that paints nothing'}`, async ({ paint }) => {
     const { page } = paint;
-    await start(paint, {});
+    await start(paint, {}, parts && partsBoard);
     await open(page);
     const panel = opened(page);
     await expect(panel).toBeVisible();
@@ -54,6 +93,54 @@ for (const { name, open, stays } of panels) {
     await paint.assertNoUnexpectedErrors();
   });
 }
+
+test('a picture that leads a row is as high as the row and starts at its edge', async ({ paint }) => {
+  const { page } = paint;
+  /** The pictures under `rows` that leave room around them, as `[top, left, bottom]` in pixels, and how many there are. */
+  const pictures = (rows: Locator, picture: string) =>
+    rows.evaluateAll((elements, picture) => {
+      const rooms = elements.map((row) => {
+        const outer = row.getBoundingClientRect();
+        const inner = row.querySelector(picture)!.getBoundingClientRect();
+        return [inner.top - outer.top, inner.left - outer.left, outer.bottom - inner.bottom].map(Math.round);
+      });
+      return { count: rooms.length, spare: rooms.filter((room) => room.some((side) => side !== 0)) };
+    }, picture);
+
+  await start(paint, {});
+  await page.getByRole('button', { name: 'New layer' }).click();
+  await expect.poll(() => pictures(page.locator('[data-layers-look="wide"] [data-layer-tile]'), 'button')).toEqual({ count: 2, spare: [] });
+  await press('ps-blend')(page);
+  await expect.poll(() => pictures(opened(page).getByRole('option'), 'canvas')).toEqual({ count: 8, spare: [] });
+  await page.keyboard.press('Escape');
+  await layer('Open blend modes')(page);
+  await expect.poll(() => pictures(opened(page).getByRole('option'), 'canvas')).toEqual({ count: 8, spare: [] });
+  await start(paint, {}, partsBoard);
+  await press('workspace')(page);
+  await expect.poll(() => pictures(opened(page).getByRole('option'), 'svg')).toEqual({ count: 3, spare: [] });
+});
+
+test('the bars over the drawing take the measures of the panels', async ({ paint }) => {
+  const { page } = paint;
+  await start(paint, {});
+  await selection()(page);
+  const measures = () =>
+    page.getByRole('toolbar').evaluateAll((bars) =>
+      bars.flatMap((bar) => {
+        const pressed = [...bar.querySelectorAll<HTMLElement>(':scope > button')].filter((each) => each.checkVisibility());
+        const written = [...bar.querySelectorAll<HTMLElement>(':scope > *')].filter((each) => each.checkVisibility() && each.textContent!.trim());
+        return [
+          ...pressed.map((each) => each.getBoundingClientRect().height).filter((height) => height !== 40),
+          ...written.map((each) => getComputedStyle(each).fontSize).filter((size) => !['13px', '11px'].includes(size))
+        ];
+      })
+    );
+  await expect(page.getByRole('toolbar', { name: 'Selection actions' })).toBeVisible();
+  expect(await measures()).toEqual([]);
+  await run('selection.setTool', { tool: 'wand' })(page);
+  await expect(page.getByRole('toolbar', { name: 'Wand options' })).toBeVisible();
+  expect(await measures()).toEqual([]);
+});
 
 test('captioned tiles of a column start on one line, and a brush tile keeps a name', async ({ paint }) => {
   const { page } = paint;
@@ -93,13 +180,13 @@ test('captioned tiles of a column start on one line, and a brush tile keeps a na
 
 /** What lies over the drawing while a panel is open. */
 const surfaces =
-  'dialog[open], [class*="popup"]:not([class*="popupList"]), [data-brush-panel], [popover]:popover-open:not([role="status"], [aria-hidden="true"])';
+  'dialog[open], [class*="popup"]:not([class*="popupList"], [class*="popupCurve"]), [class*="window"][role="dialog"], [data-brush-panel], [popover]:popover-open:not([role="status"], [aria-hidden="true"])';
 
 /**
  * What of a panel breaks the rules of all of them: a name in its header, at one size, and Close in the corner; three
  * sizes of type; nothing to press lower than a pen hits; the full accent for nothing but the button that ends the work,
  * while what is chosen has the soft one; no shade over the drawing; and no number no one would write, as
- * "416.73306772908364 px". The parts of the board shown inside keep the board's own measures.
+ * "416.73306772908364 px". The large figures of a keypad are no text. The parts of the board shown inside keep the board's own measures.
  */
 function looks(panel: Locator) {
   return panel.evaluate((element) => {
@@ -131,7 +218,7 @@ function looks(panel: Locator) {
       close: corner && Math.abs(right - corner.right - 6) <= 1 && Math.abs(corner.top - top - 6) <= 1
         ? 'in the corner'
         : JSON.stringify([closes.length, corner && [right - corner.right, corner.top - top]]),
-      type: [...new Set(written.map((each) => style(each).fontSize))].filter((size) => !['15px', '13px', '11px'].includes(size)),
+      type: [...new Set(written.filter((each) => !each.closest('[data-figures]')).map((each) => style(each).fontSize))].filter((size) => !['15px', '13px', '11px'].includes(size)),
       low: pressed.filter((each) => (each.closest('label') ?? each).getBoundingClientRect().height < 35.5).map(label),
       loud: own
         .filter((each) => each.matches('button, [role]') && style(each).backgroundColor === full)
@@ -171,6 +258,38 @@ function opened(page: Page) {
 /** Presses `name` in the panel opened last. */
 async function inPanel(page: Page, name: string) {
   await opened(page).getByRole('button', { name, exact: true }).click();
+}
+
+/** Opens number entry with the value at the end of the slider `part`. */
+function chip(part: string) {
+  return async (page: Page) => {
+    const { x, y, width, height } = (await page.locator(`[data-part="${part}"]`).boundingBox())!;
+    await page.mouse.click(x + width - 18, y + height / 2);
+  };
+}
+
+/** Selects a rectangle of the drawing and presses `names` on the bar beside it, one after another. */
+function selection(...names: string[]) {
+  return async (page: Page) => {
+    await run('tool.choose', { tool: 'lasso' })(page);
+    await run('selection.setTool', { tool: 'rectangle' })(page);
+    await page.mouse.move(300, 200);
+    await page.mouse.down();
+    await page.mouse.move(600, 400, { steps: 5 });
+    await page.mouse.up();
+    const bar = page.getByRole('toolbar', { name: 'Selection actions' });
+    await expect(bar.getByRole('button', { name: 'Deselect' })).toBeEnabled();
+    for (const name of names) {
+      await bar.getByRole('button', { name, exact: true }).click();
+    }
+  };
+}
+
+/** Runs the command `id`, as a control would. */
+function run(id: string, params: unknown) {
+  return async (page: Page) => {
+    await page.evaluate(([id, params]) => window.__paintDebug!.dispatch(id as never, params as never), [id, params] as const);
+  };
 }
 
 function press(part: string) {

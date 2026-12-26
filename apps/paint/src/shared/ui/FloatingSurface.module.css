@@ -8,7 +8,10 @@
   --scrub-track: var(--lego-well, #fff);
   --scrub-fill: var(--lego-slider-fill, #d9ebf5);
   --scrub-focus: var(--bar-primary, #2779b5);
+  --scrub-height: 36px;
+  --scrub-radius: var(--panel-radius, 8px);
 
+  accent-color: var(--bar-primary, #2779b5);
   border: 0;
   border-radius: var(--lego-r-plate, 10px);
   background: var(--surface);

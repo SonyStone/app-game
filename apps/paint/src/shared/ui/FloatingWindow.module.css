@@ -6,6 +6,7 @@
   flex-direction: column;
   max-height: calc(100dvh - 16px);
   font: inherit;
+  font-size: var(--panel-text, 13px);
   line-height: 1.4;
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
@@ -29,41 +30,12 @@
 }
 
 .title {
-  display: flex;
   flex: none;
-  align-items: center;
-  gap: 8px;
-  height: 40px;
-  padding: 0 4px 0 14px;
-  border-bottom: 1px solid var(--line);
   cursor: grab;
   touch-action: none;
 
   &:active {
     cursor: grabbing;
-  }
-
-  h2 {
-    flex: 1;
-    margin: 0;
-    font-size: 13px;
-    font-weight: 600;
-  }
-
-  button {
-    display: grid;
-    place-items: center;
-    width: 36px;
-    height: 36px;
-    padding: 0;
-    border: 0;
-    border-radius: 6px;
-    background: transparent;
-    cursor: pointer;
-
-    &:hover:not([data-pointer='touch'] *, [data-hover-stale] *) {
-      background: var(--raised);
-    }
   }
 }
 

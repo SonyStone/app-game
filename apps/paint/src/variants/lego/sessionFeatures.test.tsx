@@ -131,11 +131,11 @@ it('shows the session windows over its UI', async () => {
   flush();
   expect(document.querySelector('[role="dialog"][aria-label="Pen pressure"]')).toBeTruthy();
   expect(JSON.parse(localStorage.getItem(windowsStorageName)!)).toMatchObject({ pressure: { open: true } });
-  document.querySelector<HTMLButtonElement>('button[aria-label="Close Pen pressure"]')!.click();
+  document.querySelector<HTMLButtonElement>('[role="dialog"][aria-label="Pen pressure"] button[aria-label="Close"]')!.click();
   flush();
   expect(document.querySelector('[role="dialog"][aria-label="Pen pressure"]')).toBeNull();
 
-  pen!.querySelector<HTMLButtonElement>('button[aria-label="Close Pen"]')!.click();
+  pen!.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click();
   flush();
   expect(document.querySelector('[role="dialog"][aria-label="Pen"]')).toBeNull();
   expect(JSON.parse(localStorage.getItem(windowsStorageName)!)).toMatchObject({ pen: { open: false } });
@@ -183,7 +183,7 @@ it('turns a stroke held at its end into a shape', async () => {
   }
 });
 
-it('offers the local undo, with its settings, Apply and Cancel', async () => {
+it('offers the local undo, with its settings, Done and Cancel', async () => {
   dispose = render(() => <LegoStudio />, document.body);
   flush();
   await vi.waitFor(() => expect(transports.opened).toHaveLength(1));
@@ -193,7 +193,7 @@ it('offers the local undo, with its settings, Apply and Cancel', async () => {
 
   const settings = document.querySelector('[role="group"][aria-label="Mark the area with"]')?.parentElement;
   expect(settings?.textContent).toContain('Steps back');
-  expect(settings?.querySelector('button[title="Apply · Enter"]')).toBeTruthy();
+  expect(settings?.querySelector('button[title="Done · Enter"]')).toBeTruthy();
   expect(document.querySelector('[role="dialog"][aria-label="Local undo"]')).toBeTruthy();
 });
 

@@ -52,7 +52,7 @@ it('a tap on the track sets the value there and opens no keypad', () => {
   expect(brush().flow).toBe(0.51);
 });
 
-it('commits a typed value once, clamped to the range, on OK, and takes keys from a hardware keyboard', () => {
+it('commits a typed value once, clamped to the range, on Done, and takes keys from a hardware keyboard', () => {
   const { host, brush, update } = mountPart('value:brush:flow');
   const open = () => {
     const chip = host.querySelector<HTMLElement>('[data-value-chip]')!;
@@ -70,7 +70,7 @@ it('commits a typed value once, clamped to the range, on OK, and takes keys from
   press(keypad, '0');
   expect(keypad.querySelector('output')!.textContent).toBe('250%');
   expect(update).not.toHaveBeenCalled();
-  button(keypad, 'OK').click();
+  button(keypad, 'Done').click();
   flush();
   expect(card()).toBeNull();
   expect(update).toHaveBeenCalledTimes(1);
@@ -92,7 +92,7 @@ it('commits a typed value once, clamped to the range, on OK, and takes keys from
   update.mockClear();
   keypad = open();
   press(keypad, '9');
-  button(keypad, 'Cancel').click();
+  keypad.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click();
   flush();
   keypad = open();
   press(keypad, '9');
@@ -140,7 +140,7 @@ it('snaps a typed value to a fractional step and offers the point and sign only 
   press(host, '7');
   press(host, '4');
   expect(host.querySelector('output')!.textContent).toBe('-1.74°');
-  button(host, 'OK').click();
+  button(host, 'Done').click();
   expect(committed).toHaveBeenCalledTimes(1);
   expect(committed).toHaveBeenCalledWith(-1.5);
 });

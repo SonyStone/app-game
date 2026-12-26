@@ -129,11 +129,11 @@ it.each([...paintVariants, ...featureDemos].map((variant) => [variant.name, vari
     flush();
     expect(document.querySelector('[role="dialog"][aria-label="Pen pressure"]')).toBeTruthy();
     expect(JSON.parse(localStorage.getItem(windowsStorageName)!)).toMatchObject({ pressure: { open: true } });
-    document.querySelector<HTMLButtonElement>('button[aria-label="Close Pen pressure"]')!.click();
+    document.querySelector<HTMLButtonElement>('[role="dialog"][aria-label="Pen pressure"] button[aria-label="Close"]')!.click();
     flush();
     expect(document.querySelector('[role="dialog"][aria-label="Pen pressure"]')).toBeNull();
 
-    pen!.querySelector<HTMLButtonElement>('button[aria-label="Close Pen"]')!.click();
+    pen!.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click();
     flush();
     expect(document.querySelector('[role="dialog"][aria-label="Pen"]')).toBeNull();
     expect(JSON.parse(localStorage.getItem(windowsStorageName)!)).toMatchObject({ pen: { open: false } });
@@ -189,7 +189,7 @@ it.each(
 
 // Puck's cluster, which holds its tools, does not open under jsdom; its opener is checked in a browser.
 it.each(paintVariants.filter(({ id }) => id !== 'puck').map((variant) => [variant.name, variant] as const))(
-  '%s offers the local undo, with its settings, Apply and Cancel',
+  '%s offers the local undo, with its settings, Done and Cancel',
   async (_, variant) => {
     const Variant = await variant.load();
     dispose = render(() => <Variant />, document.body);
@@ -206,7 +206,7 @@ it.each(paintVariants.filter(({ id }) => id !== 'puck').map((variant) => [varian
 
     const settings = document.querySelector('[role="group"][aria-label="Mark the area with"]')?.parentElement;
     expect(settings?.textContent).toContain('Steps back');
-    expect(settings?.querySelector('button[title="Apply · Enter"]')).toBeTruthy();
+    expect(settings?.querySelector('button[title="Done · Enter"]')).toBeTruthy();
     expect(Boolean(document.querySelector('[role="dialog"][aria-label="Local undo"]'))).toBe(variant.id !== 'studio');
   }
 );

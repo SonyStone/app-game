@@ -28,11 +28,9 @@
   align-items: center;
   gap: 8px;
   min-height: 36px;
-  color: #666;
-  font-size: 11px;
 
   input {
-    accent-color: #419bcf;
+    accent-color: var(--bar-primary, #419bcf);
     width: 16px;
     height: 16px;
     margin: 0;
@@ -40,9 +38,11 @@
 }
 
 .mixing select {
-  background: #fff;
+  background: var(--raised, #fff);
+  color: inherit;
+  font: inherit;
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: var(--panel-radius, 4px);
   min-width: 0;
   height: 36px;
   padding: 0 6px;
@@ -56,11 +56,18 @@
   color: var(--muted);
 }
 
-.mixing {
-  display: flex;
-  gap: 10px;
+.mixing,
+.number {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
   align-items: center;
-  margin-top: 12px;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* A setting's number, filled with its value, as wide as the panel leaves it. */
+.number > span {
+  width: 100%;
 }
 
 .range input {

@@ -1,5 +1,6 @@
 import type { JSX } from '@solidjs/web';
 import { For, Show } from 'solid-js';
+import { PanelHeader } from '../../shared/ui/PanelHeader';
 import { PickerScale } from '../../shared/ui/createPickerPixels';
 import { partData, type Part, type Span } from './board';
 import { useGrid } from './grid';
@@ -17,6 +18,7 @@ export function LookChooser(props: {
   part: Part;
   /** Shows `look` at the part's size. */
   onLook: (look: string) => void;
+  onDone: () => void;
 }) {
   const grid = useGrid();
   const options = () => (props.part[partData]?.invalid ? undefined : partLooks(props.part.kind));
@@ -33,9 +35,7 @@ export function LookChooser(props: {
     <Show when={options()}>
       {(found) => (
         <div class={styles.chooser}>
-          <h3>
-            Look at {span().columns}×{span().rows}
-          </h3>
+          <PanelHeader title={`Look at ${span().columns}×${span().rows}`} onClose={props.onDone} />
           <div class={styles.choices}>
             <For each={found().looks} keyed={(look) => look.id}>
               {(look) => {

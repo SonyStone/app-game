@@ -5,7 +5,7 @@
 
 /* The panel in a floating window, which has no padding of its own. */
 .window {
-  padding: 10px 12px 12px;
+  padding: 4px 8px 8px;
 }
 
 /* Doubled to outrank the studio's reset of button borders and backgrounds. */
@@ -16,23 +16,25 @@
   gap: 4px;
 
   > button {
-    height: 32px;
+    height: 36px;
     padding: 0;
-    border: 1px solid var(--line);
-    border-radius: 4px;
+    border: 0;
+    border-radius: var(--panel-radius, 8px);
     background: var(--raised, #fff);
-    font-size: 12px;
+    font-weight: 600;
 
     &[aria-pressed='true'] {
-      border-color: var(--bar-primary, #2779b5);
       background: var(--bar-active, #dcebf7);
+      color: var(--bar-active-ink, #175c85);
     }
   }
 }
 
 .row {
   display: grid;
-  grid-template-columns: 80px 1fr;
+  --scrub-width: 100%;
+
+  grid-template-columns: 88px minmax(0, 1fr);
   align-items: center;
   gap: 8px;
 }
@@ -40,25 +42,24 @@
 .status {
   margin: 0;
   min-height: 2.6em;
-  font-size: 12px;
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 
 .actions.actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
 
   > button {
-    height: 34px;
-    padding: 0 14px;
-    border: 1px solid var(--line);
-    border-radius: 4px;
+    height: 40px;
+    border: 0;
+    border-radius: var(--panel-radius, 8px);
     background: var(--raised, #fff);
+    font-weight: 600;
   }
 
   > .apply {
-    border-color: var(--bar-primary, #2779b5);
     background: var(--bar-primary, #2779b5);
     color: var(--bar-primary-ink, #fff);
   }
@@ -66,13 +67,6 @@
   > button:disabled {
     opacity: 0.45;
   }
-}
-
-.note {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.7;
-  color: var(--muted);
 }
 
 /* Over the canvas, under the studio controls; never takes pointer input. */

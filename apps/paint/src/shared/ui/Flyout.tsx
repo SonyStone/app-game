@@ -2,12 +2,13 @@ import { makeEventListener } from '@solid-primitives/event-listener';
 import type { JSX } from '@solidjs/web';
 import { createUniqueId, onCleanup } from 'solid-js';
 import styles from './Flyout.module.css';
+import { PanelHeader } from './PanelHeader';
 import { SketchIcon, type SketchIconName } from './SketchIcon';
 
 /**
  * A button of a `FloatingBar` that opens a small menu next to it, for choices and commands that need not stay in view,
  * such as the tool of a group or rarely used actions. `face` shows what the button stands for, such as the icon of the
- * current choice; a small corner mark tells it opens a menu.
+ * current choice; a small corner mark tells it opens a menu. The menu starts with every panel's header.
  *
  * Made for a pen: the menu opens as soon as the button is pressed, and while the press goes on, dragging onto an item
  * and releasing chooses it, as in a marking menu; a press released on the button leaves the menu open for a tap, and
@@ -200,6 +201,7 @@ export function Flyout(props: {
           }
         }}
       >
+        <PanelHeader title={props.label} onClose={close} />
         {props.children(close)}
       </div>
     </>

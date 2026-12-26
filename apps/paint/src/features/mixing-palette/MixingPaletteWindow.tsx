@@ -42,7 +42,7 @@ export function MixingPaletteWindow(props: {
         </Errored>
         <div class={styles.loaded} role="group" aria-label="Loaded colors">
           <span class={styles.current} style={{ background: props.color }} title={`Brush color ${props.color}`} />
-          <For each={recentColors.colors().slice(0, 7)}>
+          <For each={recentColors.colors().slice(0, 6)}>
             {(color) => (
               <button
                 class={styles.swatch}

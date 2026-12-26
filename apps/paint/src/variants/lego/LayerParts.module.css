@@ -62,7 +62,7 @@
   box-sizing: border-box;
   width: 100%;
   height: 100%;
-  padding: 4px;
+  padding: 0;
   border: 0;
   background: transparent;
   color: var(--lego-ink);
@@ -72,9 +72,12 @@
     background: var(--lego-hover);
   }
 
-  &[aria-pressed='true'] {
-    background: var(--lego-accent-soft);
-    box-shadow: inset 0 0 0 2px var(--lego-accent);
+  &[aria-pressed='true']::after {
+    position: absolute;
+    inset: 0;
+    border-radius: var(--lego-r-tile);
+    box-shadow: var(--lego-picture-ring);
+    content: '';
   }
 
   &:disabled {
@@ -86,7 +89,6 @@
     display: block;
     width: 100%;
     height: 100%;
-    border-radius: var(--lego-r-inner);
     /* The drawing's paper, as the layer shows on it. */
     background: #faf8f4;
     object-fit: cover;
@@ -146,6 +148,9 @@
 }
 
 .layerList {
+  /* A row is a cell high, so that a part of five rows shows five layers. */
+  --layer-row: max(var(--panel-small-control), var(--lego-cell));
+
   height: 100%;
   overflow: auto;
   overscroll-behavior: contain;
@@ -154,7 +159,7 @@
 .layer {
   display: flex;
   align-items: stretch;
-  min-height: var(--lego-cell);
+  min-height: var(--layer-row);
 
   &.selected {
     background: var(--lego-accent-soft);
@@ -190,10 +195,22 @@
   flex: 0 0 30px;
 }
 
+/* The layer's picture first, as high as the row and at its very edge. */
 .layerSelect {
+  order: -1;
   flex: 1;
-  gap: 6px;
+  gap: 8px;
+  padding: 0;
   text-align: left;
+
+  /* In the picture's place while the layer has none. */
+  > svg {
+    box-sizing: border-box;
+    flex: none;
+    width: var(--layer-row);
+    height: var(--layer-row);
+    padding: calc((var(--layer-row) - 22px) / 2);
+  }
 
   > span {
     flex: 1;
@@ -205,7 +222,7 @@
 
   small {
     display: block;
-    font-size: 9px;
+    font-size: var(--panel-small);
     color: var(--lego-quiet);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -213,9 +230,11 @@
 }
 
 .layerThumbnail {
-  width: 26px;
-  height: 26px;
-  object-fit: contain;
+  align-self: stretch;
+  flex: none;
+  width: var(--layer-row);
+  height: var(--layer-row);
+  object-fit: cover;
   background: repeating-conic-gradient(var(--lego-checker-a) 0 25%, var(--lego-checker-b) 0 50%) 0 / 8px 8px;
 }
 
@@ -232,7 +251,6 @@
   }
 
   .layerSelect {
-    order: -1;
     flex-basis: calc(100% - 20px);
   }
 
@@ -252,24 +270,34 @@
   width: 100%;
   height: 100%;
   display: flex;
-  justify-content: center;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   border: 0;
-  padding: 4px;
+  padding: 0 8px 0 0;
   background: transparent;
   color: var(--lego-ink);
   font: inherit;
+  text-align: left;
 
   &:hover {
     background: var(--lego-hover);
   }
 
+  /* The picture is as high as the tile, from its very edge; alone, it is the whole tile. */
   canvas {
-    width: 24px;
-    height: 24px;
-    border-radius: var(--lego-r-badge);
     flex-shrink: 0;
+    height: 100%;
+    aspect-ratio: 3 / 2;
+    object-fit: cover;
+  }
+
+  [data-compact] & {
+    padding: 0;
+
+    canvas {
+      width: 100%;
+      aspect-ratio: auto;
+    }
   }
 
   span {
@@ -283,7 +311,7 @@
   }
 }
 
-/* The modes' list: a panel with its header over the rows of LEGO's lists, as `.settingsRows`. */
+/* The modes' list: a panel with its header over rows led by pictures, as `.pictureRows`. */
 [popover].blendList {
   --panel-pad: 8px;
   --layers-surface: var(--panel-ground);
@@ -291,18 +319,22 @@
   --layers-muted: var(--panel-ink);
   --layers-line: transparent;
   --layers-menu-shadow: var(--lego-shadow);
-  --layers-menu-width: 264px;
+  --layers-menu-width: 280px;
   --settings-list-quiet: var(--panel-quiet);
   --settings-list-selected: var(--panel-chosen);
   --settings-list-selected-ink: var(--panel-chosen-ink);
   --settings-list-hover: var(--panel-hover);
   --settings-list-pressed: var(--lego-pressed);
   --settings-list-focus: var(--panel-accent);
-  --settings-list-row: var(--panel-control);
+  --settings-list-row: var(--panel-picture);
+  --settings-list-picture: calc(1.5 * var(--panel-picture));
+  --settings-list-radius: 0px;
+  --settings-list-gap: 1px;
+  --settings-list-icon-gap: 12px;
   --settings-list-text: var(--panel-text);
   --settings-list-weight: 600;
 
-  padding: 0 var(--panel-pad) var(--panel-pad);
+  padding: 0;
   border-radius: var(--lego-r-plate);
   font: inherit;
 
@@ -311,13 +343,13 @@
     position: sticky;
     top: 0;
     z-index: 1;
-    margin-top: 0;
+    margin: 0;
     background: var(--panel-ground);
   }
 
   > button {
     min-height: var(--panel-control);
-    border-radius: var(--panel-radius);
+    border-radius: 0;
 
     &:hover {
       background: var(--panel-hover);
@@ -359,26 +391,12 @@
   pointer-events: none;
 }
 
-/* The blend mode, and over a compact one's preview the rings of its two circles (see `BlendRings`). */
 .blendPart {
   position: relative;
   display: grid;
   width: 100%;
   height: 100%;
   min-width: 0;
-}
-
-.blendRings {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 24px;
-  height: 24px;
-  translate: -50% -50%;
-  fill: none;
-  stroke: var(--lego-ink);
-  stroke-width: 14;
-  pointer-events: none;
 }
 
 /*
@@ -398,12 +416,18 @@
   }
 }
 
-/* The layer list a picture opens: five cells wide, room for the wide rows, and seven cells high. */
+/* The layer list an icon opens, its pictures at the panel's very edge. */
 .popupList {
   display: grid;
-  width: calc(5 * var(--lego-pitch) - var(--lego-gap));
-  height: calc(7 * var(--lego-pitch) - var(--lego-gap));
-  border-radius: var(--lego-r-popup-tile);
+  width: 300px;
+  height: min(420px, calc(100dvh - 96px));
+  margin: 0 calc(-1 * var(--panel-pad)) calc(-1 * var(--panel-pad));
   overflow: hidden;
-  background: var(--lego-well);
+  border-radius: 0;
+  border-end-start-radius: var(--lego-r-plate);
+  border-end-end-radius: var(--lego-r-plate);
+
+  .layerList {
+    --layer-row: var(--panel-picture);
+  }
 }

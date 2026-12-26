@@ -1,9 +1,9 @@
 /* Text buttons and fields in the selection options row. */
 [role='toolbar'] > button.textOption:is(button) {
   width: auto;
-  min-width: 38px;
-  padding: 0 8px;
-  font-size: 12px;
+  min-width: 40px;
+  padding: 0 10px;
+  font-weight: 600;
 }
 
 .field {
@@ -24,9 +24,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 12px 2px 42px;
+  padding: 4px 10px 4px 38px;
   color: var(--ink, #24262c);
-  font-size: 12px;
 }
 
 /* Fill or Gradient tool settings embedded inside a selection bar Flyout popover (for hosts without a side panel). */

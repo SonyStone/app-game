@@ -8,9 +8,11 @@
   align-items: center;
   width: var(--scrub-width, 84px);
   height: var(--scrub-height, 30px);
-  border: 1px solid var(--line, #dedede);
+  overflow: hidden;
   border-radius: var(--scrub-radius, 7px);
   background: linear-gradient(to right, var(--scrub-fill, #d9ebf5) var(--fill), var(--scrub-track, #fff) var(--fill));
+  /* Drawn over the field, whose whole height takes a press. */
+  box-shadow: inset 0 0 0 1px var(--line, #dedede);
   cursor: ew-resize;
   touch-action: none;
   user-select: none;

@@ -2,12 +2,12 @@ import { createEventListener } from '@solid-primitives/event-listener';
 import type { JSX } from '@solidjs/web';
 import { createSignal } from 'solid-js';
 import styles from './FloatingWindow.module.css';
-import { SketchIcon } from './SketchIcon';
+import { PanelHeader } from './PanelHeader';
 import { clamp } from '../numbers';
 
 /**
- * A window floating over the editor in its current theme, with a title bar and a close button over the content.
- * Dragging the title bar with the pen, the mouse or a finger moves the window; it stays where the title bar can be
+ * A window floating over the editor in its current theme, with every panel's header (`PanelHeader`) over the content.
+ * Dragging the header with the pen, the mouse or a finger moves the window; it stays where the header can be
  * reached again, however the page resizes. The window keeps no position of its own: `onMove` receives each new one,
  * and `done` once the drag ends, for remembering it.
  */
@@ -71,19 +71,16 @@ export function FloatingWindow(props: {
         width: `${props.width}px`
       }}
     >
-      <header class={styles.title} {...titleHandlers}>
-        <h2>{props.title}</h2>
-        <button data-pen-button aria-label={`Close ${props.title}`} title="Close" onClick={() => props.onClose()}>
-          <SketchIcon name="close" size={18} />
-        </button>
-      </header>
+      <div data-pen-buttons class={styles.title} {...titleHandlers}>
+        <PanelHeader title={props.title} onClose={props.onClose} />
+      </div>
       <div class={styles.content}>{props.children}</div>
     </section>
   );
 }
 
-/** CSS pixels of the title bar, which stays on the page. */
-const titleHeight = 40;
+/** CSS pixels of the header, which stays on the page. */
+const titleHeight = 48;
 
 /** CSS pixels of the window that stay on the page sideways. */
 const reach = 96;

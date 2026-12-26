@@ -1,4 +1,5 @@
 import { Show } from 'solid-js';
+import { ScrubNumber } from '../../shared/ui/ScrubNumber';
 import panelStyles from '../../shared/ui/ToolPanel.module.css';
 import type { FillSettings } from './createFill';
 
@@ -11,60 +12,52 @@ export function FillPanel(props: {
 }) {
   return (
     <section>
-      <label class={panelStyles.range}>
-        <span>
-          Tolerance
-          <output>{props.settings.tolerance}</output>
-        </span>
-        <input
-          aria-label="Fill tolerance"
-          type="range"
+      <label class={panelStyles.number}>
+        Tolerance
+        <ScrubNumber
+          label="Fill tolerance"
           min={0}
           max={255}
           value={props.settings.tolerance}
-          onInput={(event) => props.onChange({ tolerance: event.currentTarget.valueAsNumber })}
+          onInput={(tolerance) => props.onChange({ tolerance })}
+          onChange={(tolerance) => props.onChange({ tolerance })}
         />
       </label>
-      <label class={panelStyles.range}>
-        <span>
-          Expand
-          <output>{props.settings.expand} px</output>
-        </span>
-        <input
-          aria-label="Fill expand"
-          type="range"
+      <label class={panelStyles.number}>
+        Expand
+        <ScrubNumber
+          label="Fill expand"
           min={0}
           max={32}
+          unit="px"
           value={props.settings.expand}
-          onInput={(event) => props.onChange({ expand: event.currentTarget.valueAsNumber })}
+          onInput={(expand) => props.onChange({ expand })}
+          onChange={(expand) => props.onChange({ expand })}
         />
       </label>
-      <label class={panelStyles.range}>
-        <span>
-          Close gaps
-          <output>{props.settings.gap ? `${props.settings.gap * 2} px` : 'Off'}</output>
-        </span>
-        <input
-          aria-label="Fill close gaps"
-          type="range"
+      <label class={panelStyles.number}>
+        Close gaps
+        <ScrubNumber
+          label="Fill close gaps"
           min={0}
-          max={16}
-          value={props.settings.gap}
-          onInput={(event) => props.onChange({ gap: event.currentTarget.valueAsNumber })}
+          max={32}
+          step={2}
+          unit="px"
+          value={props.settings.gap * 2}
+          onInput={(width) => props.onChange({ gap: width / 2 })}
+          onChange={(width) => props.onChange({ gap: width / 2 })}
         />
       </label>
-      <label class={panelStyles.range}>
-        <span>
-          Opacity
-          <output>{Math.round(props.settings.opacity * 100)}%</output>
-        </span>
-        <input
-          aria-label="Fill opacity"
-          type="range"
+      <label class={panelStyles.number}>
+        Opacity
+        <ScrubNumber
+          label="Fill opacity"
           min={1}
           max={100}
+          unit="%"
           value={Math.round(props.settings.opacity * 100)}
-          onInput={(event) => props.onChange({ opacity: event.currentTarget.valueAsNumber / 100 })}
+          onInput={(percent) => props.onChange({ opacity: percent / 100 })}
+          onChange={(percent) => props.onChange({ opacity: percent / 100 })}
         />
       </label>
       <label class={panelStyles.check}>

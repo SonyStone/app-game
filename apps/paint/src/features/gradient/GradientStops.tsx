@@ -1,4 +1,5 @@
 import { createSignal, For, Show } from 'solid-js';
+import { ScrubNumber } from '../../shared/ui/ScrubNumber';
 import { resolveStop, type GradientStop } from './createGradient';
 import styles from './Gradient.module.css';
 
@@ -99,17 +100,15 @@ export function GradientStops(props: {
             onInput={(event) => update(selected(), { color: event.currentTarget.value })}
           />
         </Show>
-        <label>
-          <span>{Math.round(current().alpha * 100)}%</span>
-          <input
-            aria-label="Stop opacity"
-            type="range"
-            min={0}
-            max={100}
-            value={Math.round(current().alpha * 100)}
-            onInput={(event) => update(selected(), { alpha: event.currentTarget.valueAsNumber / 100 })}
-          />
-        </label>
+        <ScrubNumber
+          label="Stop opacity"
+          min={0}
+          max={100}
+          unit="%"
+          value={Math.round(current().alpha * 100)}
+          onInput={(percent) => update(selected(), { alpha: percent / 100 })}
+          onChange={(percent) => update(selected(), { alpha: percent / 100 })}
+        />
         <button
           aria-label="Delete color stop"
           disabled={props.stops.length <= 2}

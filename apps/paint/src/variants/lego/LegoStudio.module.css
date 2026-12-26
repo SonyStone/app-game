@@ -110,8 +110,12 @@
    * The measures and colors of every panel over the drawing (`PanelHeader`, the brush panel, popups, the Menu), named
    * once: a control or a row, the lower ones around it, and three sizes of type. A panel takes these and no others.
    */
+  /* What marks the chosen one among pictures that leave no room around them; seen on light and dark ones. */
+  --lego-picture-ring: inset 0 0 0 3px var(--lego-accent), inset 0 0 0 4px var(--lego-modal);
   --panel-control: calc(var(--lego-hit-size) - 4px);
   --panel-small-control: calc(var(--lego-hit-size) - 8px);
+  /* A row led by a picture, which fills its height: high enough to choose by the picture. */
+  --panel-picture: calc(var(--lego-hit-size) + 8px);
   --panel-title: 15px;
   --panel-text: 13px;
   --panel-small: 11px;
@@ -834,19 +838,38 @@
   --settings-list-inset: 0;
 }
 
+/*
+ * The same rows led by pictures, such as a workspace's miniature: each picture as high as its row and at the panel's
+ * very edge, one under another, as what the row is chosen by.
+ */
+.pictureRows {
+  composes: settingsRows;
+  --settings-list-row: var(--panel-picture);
+  --settings-list-picture: calc(1.5 * var(--panel-picture));
+  --settings-list-radius: 0px;
+  --settings-list-gap: 1px;
+  --settings-list-icon-gap: 12px;
+
+  margin: 0 calc(-1 * var(--panel-pad)) calc(-1 * var(--panel-pad));
+  border-radius: 0;
+  border-end-start-radius: var(--lego-r-plate);
+  border-end-end-radius: var(--lego-r-plate);
+  overflow: hidden;
+}
+
 /* What a popup with a header and rows is as wide as. */
 .fileMenu {
   width: 264px;
 }
 
-/* The Workspace part's list: a row per workspace, its miniature in the row's tile, widened to a landscape view's shape. */
+/* The Workspace part's list: a row per workspace, its miniature in a landscape view's shape. */
 .workspaceMenu {
-  composes: settingsRows;
-  width: 264px;
+  composes: pictureRows;
+  --settings-list-picture: calc(1.6 * var(--panel-picture));
+
+  width: 280px;
 
   [data-picture] {
-    width: 46px;
-    height: 29px;
     background: #faf8f4;
   }
 }
@@ -865,20 +888,20 @@
   fill: #faf8f4;
 }
 
+/* Dark enough to tell from the paper, which a light plate would not be. */
 .workspacePlate {
-  fill: var(--lego-plate);
+  fill: color-mix(in srgb, var(--lego-plate) 60%, #1c1e24);
 }
 
 .workspaceTile {
-  fill: var(--lego-edit-tile);
+  fill: color-mix(in srgb, var(--lego-edit-tile) 75%, #1c1e24);
 }
 
-/* A pressure curve's graph opened from its small picture: as large as the part lifted from the studio. */
-/* The curve's popup: six cells square, as `pressureCurveSpan`, room for its graph, name and buttons. */
+/* A pressure curve's graph opened from its small picture. */
 .popupCurve {
   display: grid;
-  width: calc(6 * var(--lego-pitch) - var(--lego-gap));
-  height: calc(6 * var(--lego-pitch) - var(--lego-gap));
+  width: 280px;
+  height: 280px;
   border-radius: var(--lego-r-popup-tile);
   overflow: hidden;
   background: var(--lego-well);
@@ -964,7 +987,7 @@ a.editButton {
 
 /*
  * The looks of a part, chosen by their live miniatures: a grid of pictures, not a list, set in the Settings rows'
- * type, radii and marks: the heading as a group's, each choice on the rows' pill when hovered, pressed or chosen,
+ * type, radii and marks: each choice on the rows' pill when hovered, pressed or chosen,
  * and the chosen one's picture ringed in the accent.
  */
 .chooser {
@@ -972,14 +995,6 @@ a.editButton {
   gap: 8px;
   max-width: calc(4 * 112px + 3 * 8px);
   color: var(--lego-ink);
-
-  h3 {
-    margin: 4px 2px 0;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.02em;
-    color: var(--lego-quiet);
-  }
 }
 
 .choices {
@@ -2304,7 +2319,8 @@ a.editButton {
   inset: auto;
   z-index: 950;
   margin: 0;
-  padding: 10px;
+  --panel-pad: 8px;
+  padding: var(--panel-pad);
   overflow: visible;
   border: 0;
   border-radius: var(--lego-r-plate);
@@ -2322,14 +2338,14 @@ a.editButton {
     outline: none;
   }
 
-  button {
+  :where(button) {
     display: grid;
     place-items: center;
     margin: 0;
     padding: 0;
     border: 0;
-    border-radius: var(--lego-r-card-key);
-    background: var(--lego-tile);
+    border-radius: var(--panel-radius);
+    background: var(--panel-tile);
     text-align: center;
     color: var(--lego-ink);
     font: inherit;
@@ -2343,7 +2359,7 @@ a.editButton {
     outline-offset: -2px;
   }
 
-  button:focus-visible:is([data-ok], [aria-selected='true']) {
+  button[data-ok]:focus-visible {
     outline-color: var(--lego-accent-on);
   }
 
@@ -2355,28 +2371,15 @@ a.editButton {
 .keypad {
   display: grid;
   gap: 8px;
-  width: 232px;
+  width: 240px;
 }
 
-.keypadHead {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 0 2px;
-  color: var(--lego-quiet);
-  font-size: 12px;
-  font-weight: 600;
-
-  span:first-child {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  span:last-child {
-    flex: none;
-    font-variant-numeric: tabular-nums;
-  }
+.keypadRange {
+  flex: none;
+  padding-inline: 8px;
+  color: var(--panel-quiet);
+  font-size: var(--panel-small);
+  font-variant-numeric: tabular-nums;
 }
 
 /* The value being typed, right-aligned as a calculator's; until the first key it is lit as replaceable. */
@@ -2385,25 +2388,25 @@ a.editButton {
   align-items: baseline;
   justify-content: flex-end;
   gap: 2px;
-  height: var(--lego-pitch);
+  height: var(--panel-picture);
   padding: 0 12px;
-  border-radius: var(--lego-r-card-key);
-  background: var(--lego-well);
-  color: var(--lego-ink);
+  border-radius: var(--panel-radius);
+  background: var(--panel-well);
+  color: var(--panel-ink);
   font-size: 28px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  line-height: var(--lego-pitch);
+  line-height: var(--panel-picture);
 
   small {
-    color: var(--lego-quiet);
-    font-size: 15px;
+    color: var(--panel-quiet);
+    font-size: var(--panel-title);
   }
 
   &[data-fresh] span {
     border-radius: var(--lego-r-card-mark);
-    background: var(--lego-accent-soft);
-    color: var(--lego-accent-ink);
+    background: var(--panel-chosen);
+    color: var(--panel-chosen-ink);
     padding: 0 3px;
   }
 }
@@ -2411,102 +2414,83 @@ a.editButton {
 .keypadKeys {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  grid-auto-rows: var(--lego-cell);
+  grid-auto-rows: var(--panel-control);
   gap: 4px;
 
-  .entryCard & button {
+  button {
     position: relative;
     font-size: 18px;
     font-weight: 600;
   }
 
-  /* A key one cell high takes a press half way into the gaps around it, so the keys meet with no dead line. */
-  .entryCard & button::after {
+  /* A key takes a press half way into the gaps around it, so the keys meet with no dead line. */
+  button::after {
     content: '';
     position: absolute;
     inset: -2px;
   }
 
-  .entryCard & [data-key='backspace'],
-  .entryCard & [data-key^='nudge'] {
-    display: grid;
-    place-items: center;
+  [data-key='backspace'],
+  [data-key^='nudge'] {
     background: var(--lego-plate-raise);
-    color: var(--lego-ink);
   }
 }
 
-/* Cancel and OK: one fused pair, a 1 px seam between them and only the pair's outer corners rounded. */
+/* The way back to the preset's value, where there is one, and Done. */
 .keypadActions {
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: 1fr;
-  gap: 1px;
+  gap: 4px;
 
-  .entryCard & button {
-    height: var(--lego-cell);
+  button {
+    height: var(--panel-control);
     font-weight: 600;
   }
 
-  .entryCard & button:first-child {
-    border-start-end-radius: 0;
-    border-end-end-radius: 0;
-  }
-
-  .entryCard & button:last-child {
-    border-start-start-radius: 0;
-    border-end-start-radius: 0;
-  }
-
-  .entryCard & button:first-child,
-  .entryCard & [data-saved] {
-    background: var(--lego-plate-raise);
-    color: var(--lego-ink);
-  }
-
-  .entryCard & [data-saved] {
+  [data-saved] {
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 4px;
-    border-radius: 0;
+    gap: 6px;
   }
 
-  .entryCard & [data-ok] {
-    background: var(--lego-accent);
-    color: var(--lego-accent-on);
+  [data-ok] {
+    background: var(--panel-accent);
+    color: var(--panel-accent-on);
   }
 
-  .entryCard & [data-ok]:disabled {
+  [data-ok]:disabled {
     opacity: 0.45;
   }
 }
 
 /* The level picker: a grid of the levels; a zone after the first under a line, its keys hatched as on the slider. */
-.levelPicker {
+.levelPicker,
+.levels {
   display: grid;
   gap: 8px;
 }
 
 .levelZone {
   display: grid;
-  grid-template-columns: repeat(8, calc(var(--lego-cell) - 4px));
-  grid-auto-rows: calc(var(--lego-cell) - 4px);
+  grid-template-columns: repeat(8, var(--panel-small-control));
+  grid-auto-rows: var(--panel-small-control);
   gap: 4px;
 
-  .entryCard & button {
+  button {
     font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
 
-  .entryCard & button[aria-selected='true'] {
-    background: var(--lego-accent);
-    color: var(--lego-accent-on);
+  button[aria-selected='true'] {
+    background: var(--panel-chosen);
+    color: var(--panel-chosen-ink);
   }
 
   /* The preset's level while another is chosen, as its mark on the track. */
-  .entryCard & button[data-saved] {
-    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--lego-ink) 55%, transparent);
+  button[data-saved] {
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--panel-ink) 55%, transparent);
   }
 
   &[data-zone] {
@@ -2514,7 +2498,7 @@ a.editButton {
     border-top: 1px solid var(--lego-divider);
   }
 
-  .entryCard &[data-zone] button:not([aria-selected='true']) {
+  &[data-zone] button:not([aria-selected='true']) {
     background:
       repeating-linear-gradient(135deg, color-mix(in srgb, var(--lego-ink) 8%, transparent) 0 3px, transparent 3px 7px),
       var(--lego-tile);
@@ -2741,7 +2725,7 @@ a.editButton {
   background: transparent;
 
   /* Below four rows the graph has no room above it for a point's values. */
-  .curvePart:not(:has(.curveHead)) & {
+  .curvePart:not(:has(.curveHead), [data-headed]) & {
     --curve-readout: none;
   }
 }

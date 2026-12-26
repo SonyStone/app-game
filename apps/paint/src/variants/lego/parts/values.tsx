@@ -946,7 +946,16 @@ function ValueControl(
                 />
               }
             >
-              {(levels) => <LevelPicker label={props.label} levels={levels()} value={props.number} saved={props.saved?.value} onChoose={enter} />}
+              {(levels) => (
+                <LevelPicker
+                  label={props.label}
+                  levels={levels()}
+                  value={props.number}
+                  saved={props.saved?.value}
+                  onChoose={enter}
+                  onCancel={() => setEntry(undefined)}
+                />
+              )}
             </Show>
           </ValueEntryCard>
         )}

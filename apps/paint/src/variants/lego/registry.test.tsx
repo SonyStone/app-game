@@ -303,6 +303,7 @@ it('unmounts and remounts the actual look chooser previews as they scroll out an
       <LookChooser
         part={{ id: 'picker', kind: 'color:wheel', cell: { column: 0, row: 0 }, span: { columns: 1, rows: 1 } }}
         onLook={vi.fn()}
+        onDone={vi.fn()}
       />
     </LegoServicesContext>
   ));

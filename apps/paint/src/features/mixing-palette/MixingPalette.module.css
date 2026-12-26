@@ -1,12 +1,11 @@
-/* The mixing palette panel, neutral dark grey: the only colors are paint. */
+/* The mixing palette panel, in its host's neutral colors: the only colors are paint. */
 .palette {
-  --pl-raised: #2f2f2f;
-  --pl-line: #3a3a3a;
-  --pl-ink: #d6d6d6;
-  --pl-muted: #8f8f8f;
-  --pl-on: #474747;
-  --pl-on-line: #6b6b6b;
-  --pl-on-ink: #ffffff;
+  --pl-raised: var(--panel-tile, #2f2f2f);
+  --pl-ink: var(--panel-ink, #d6d6d6);
+  --pl-muted: var(--panel-quiet, #8f8f8f);
+  --pl-on: var(--panel-chosen, #474747);
+  --pl-on-ink: var(--panel-chosen-ink, #ffffff);
+  --pl-ring: var(--panel-accent, #ffffff);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -23,17 +22,17 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 32px;
+  height: 36px;
   padding: 0 6px;
-  border: 1px solid var(--pl-line);
-  border-radius: 6px;
+  border: 0;
+  border-radius: var(--panel-radius, 8px);
   background: var(--pl-raised);
   color: var(--pl-ink);
   font: inherit;
+  font-weight: 600;
   cursor: pointer;
 
   &[aria-pressed='true'] {
-    border-color: var(--pl-on-line);
     background: var(--pl-on);
     color: var(--pl-on-ink);
   }
@@ -46,7 +45,7 @@
 
 .body {
   display: grid;
-  grid-template-columns: 34px 1fr;
+  grid-template-columns: 36px 1fr;
   gap: 6px;
 }
 
@@ -61,21 +60,22 @@
   position: relative;
   display: grid;
   min-height: 0;
-  padding: 3px;
-  border: 1px solid var(--pl-line);
-  border-radius: 6px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  border-radius: var(--panel-radius, 8px);
   background: var(--pl-raised);
   cursor: pointer;
   touch-action: none;
 
+  /* The paint fills its tube. */
   span {
-    border-radius: 3px;
+    border-radius: inherit;
     box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.25);
   }
 
   &[aria-pressed='true'] {
-    border-color: var(--pl-on-ink);
-    box-shadow: 0 0 0 1px var(--pl-on-ink);
+    box-shadow: 0 0 0 2px var(--pl-ring);
   }
 
   /* The brush's own color, round to set it apart from the tubes. */
@@ -101,7 +101,7 @@
   display: block;
   width: 100%;
   aspect-ratio: 3 / 4;
-  border-radius: 6px;
+  border-radius: var(--panel-radius, 8px);
   background: rgb(236 236 234);
   box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.2);
   cursor: crosshair;
@@ -134,10 +134,10 @@
 }
 
 .restore {
-  height: 28px;
-  padding: 0 10px;
+  height: 36px;
+  padding: 0 12px;
   border: 1px solid #c4c4c2;
-  border-radius: 6px;
+  border-radius: var(--panel-radius, 8px);
   background: #f6f6f4;
   color: #444;
   font: inherit;

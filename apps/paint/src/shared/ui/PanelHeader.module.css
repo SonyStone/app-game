@@ -5,7 +5,7 @@
   align-items: center;
   gap: 2px;
   min-width: 0;
-  min-height: calc(var(--panel-small-control, 36px) + 12px);
+  height: calc(var(--panel-small-control, 36px) + 12px);
   /* Over the panel's own padding, so that Close lies as near the corner in every panel. */
   margin: calc(-1 * var(--panel-pad, 0px)) calc(-1 * var(--panel-pad, 0px)) 0;
   padding: 0 6px 0 16px;

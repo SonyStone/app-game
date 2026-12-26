@@ -157,7 +157,7 @@ it('writes a keypad entry to the layer active at OK, and Escape in the keypad wr
   press(keypad, '5');
   press(keypad, '0');
   select(second);
-  button(keypad, 'OK').click();
+  button(keypad, 'Done').click();
   flush();
   expect(card()).toBeNull();
   expect(spies.layerAction).toHaveBeenCalledExactlyOnceWith({ type: 'update', id: second, patch: { opacity: 0.5 } });

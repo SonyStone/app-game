@@ -1310,7 +1310,7 @@ it("edits the pen's curve in the studio's Pen page and on the board as one, and 
     keypad.querySelector<HTMLButtonElement>(`[data-key="${key}"]`)!.click();
     flush();
   }
-  [...keypad.querySelectorAll('button')].find((element) => element.textContent === 'OK')!.click();
+  [...keypad.querySelectorAll('button')].find((element) => element.textContent === 'Done')!.click();
   flush();
   expect(calibration.curve().points[1]!.y).toBe(0.7);
   expect(board().querySelector('[data-point="1"]')!.getAttribute('aria-label')).toContain('brush 70%');

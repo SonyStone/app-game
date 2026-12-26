@@ -1,6 +1,9 @@
 /* The calibration's own colors that the window's grey theme does not set. */
 .window {
-  --accent: #6cb2dc;
+  --accent: var(--bar-primary, #6cb2dc);
+  --calibration-on-accent: var(--bar-primary-ink, white);
+  --calibration-radius: var(--panel-radius, 6px);
+  --calibration-pad: 4px 8px 8px;
   --warning: #e3b45c;
 }
 

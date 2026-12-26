@@ -48,7 +48,7 @@ it('adds a stop where the bar is pressed, edits the chosen one and keeps at leas
   expect(stops()[2]!.color).toBe('#ffffff');
   const opacity = query<HTMLInputElement>('[aria-label="Stop opacity"]');
   opacity.value = '40';
-  opacity.dispatchEvent(new Event('input', { bubbles: true }));
+  opacity.dispatchEvent(new Event('change', { bubbles: true }));
   flush();
   expect(stops()[2]!.alpha).toBe(0.4);
 

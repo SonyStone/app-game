@@ -14,15 +14,18 @@
 /* The browser centers a popover by default; `place` sets its corner instead. */
 .menu {
   composes: surface from './FloatingSurface.module.css';
+  --panel-pad: 8px;
+
   position: fixed;
   inset: auto;
   margin: 0;
   display: none;
   flex-direction: column;
   gap: 2px;
-  min-width: 180px;
-  padding: 4px;
+  min-width: 240px;
+  padding: var(--panel-pad);
   font: inherit;
+  font-size: var(--panel-text, 13px);
   max-width: calc(100dvw - 16px);
   max-height: calc(100dvh - 16px);
   overflow: auto;
@@ -35,14 +38,16 @@
 .item:is(button) {
   display: flex;
   align-items: center;
+  flex: none;
   gap: 10px;
   min-height: 40px;
-  padding: 0 12px;
+  padding: 0 10px 0 8px;
   border: 0;
-  border-radius: var(--lego-r-bar-button, 8px);
+  border-radius: var(--panel-radius, 8px);
   background: transparent;
   color: inherit;
   font: inherit;
+  font-weight: 600;
   text-align: left;
   cursor: pointer;
   touch-action: manipulation;
@@ -54,7 +59,8 @@
   kbd {
     color: var(--bar-muted, var(--muted, #777));
     font: inherit;
-    font-size: 11px;
+    font-size: var(--panel-small, 11px);
+    font-weight: 400;
   }
 
   &[aria-checked='true'] {

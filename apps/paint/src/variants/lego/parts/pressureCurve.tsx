@@ -3,6 +3,7 @@ import { PressureCurveEditor, type PointEntry } from '@app-game/pressure-calibra
 import { createSignal, Show } from 'solid-js';
 import { dispatchPropertyWrite } from '../../../features/operators';
 import { path } from '../../../features/properties';
+import { PanelButton, PanelHeader } from '../../../shared/ui/PanelHeader';
 import { pressHandlers } from '../../../shared/ui/pressHandlers';
 import { SketchIcon } from '../../../shared/ui/SketchIcon';
 import type { Span } from '../board';
@@ -47,9 +48,21 @@ export const pressureCurvePart = definePart({
   popup: {
     needs: curveNeeds,
     View: (props) => (
-      <div class={styles.popupCurve}>
-        <PressureCurvePart {...props} look="curve" span={pressureCurveSpan} />
-      </div>
+      <>
+        <PanelHeader title={props.label} onClose={props.onDone}>
+          <PanelButton label="Measure pen pressure" title="Measure" icon="pressure" onPress={props.onMeasure} />
+          <PanelButton
+            label="Reset pen pressure"
+            title="Reset"
+            icon="reset"
+            disabled={!props.canReset}
+            onPress={props.onReset}
+          />
+        </PanelHeader>
+        <div class={styles.popupCurve}>
+          <PressureCurvePart {...props} look="curve" headed span={pressureCurveSpan} />
+        </div>
+      </>
     )
   }
 });
@@ -83,7 +96,12 @@ const curveHeadChrome = 10 + 2 * (4 + curveButton) + 4;
 const curveCaptionStyle: TextStyle = { size: 13, weight: 600 };
 
 /** The graph, or the small picture of the curve that opens it, and the keypad a point's value opens. */
-function PressureCurvePart(props: ReturnType<typeof curveNeeds>) {
+function PressureCurvePart(
+  props: Omit<ReturnType<typeof curveNeeds>, 'onDone'> & {
+    /** The name and the buttons are already over the part, as in the popup's header. */
+    headed?: boolean;
+  }
+) {
   const grid = useGrid();
   const [entry, setEntry] = createSignal<{ entry: PointEntry; anchor: Element }>();
   const open = pressHandlers({
@@ -93,7 +111,11 @@ function PressureCurvePart(props: ReturnType<typeof curveNeeds>) {
   let keypadKeys: ((event: KeyboardEvent) => boolean) | undefined;
 
   return (
-    <div class={styles.curvePart} data-calibrated={props.calibrated ? '' : undefined}>
+    <div
+      class={styles.curvePart}
+      data-calibrated={props.calibrated ? '' : undefined}
+      data-headed={props.headed ? '' : undefined}
+    >
       <Show
         when={props.look === 'curve'}
         fallback={
@@ -105,7 +127,7 @@ function PressureCurvePart(props: ReturnType<typeof curveNeeds>) {
           </div>
         }
       >
-        <Show when={grid.length(props.span.rows) - curveHeadHeight >= pressureCurveMinimum().height}>
+        <Show when={!props.headed && grid.length(props.span.rows) - curveHeadHeight >= pressureCurveMinimum().height}>
           <div class={styles.curveHead}>
             <span class={styles.curveCaption}>
               <Show when={fits(props.label, curveCaptionStyle, grid.length(props.span.columns) - curveHeadChrome)}>
@@ -211,7 +233,8 @@ function curveNeeds(services: LegoServices, frame: PartBinding) {
       services.operators.dispatch('studio.openPen', { measure: true }, { source: 'part' })
     ),
     onReset: frame.command(() => services.operators.dispatch('pen.resetCurve', undefined, { source: 'part' })),
-    onOpen: (anchor: Element) => frame.onPopup(anchor, { kind: 'part', partKind: frame.kind })
+    onOpen: (anchor: Element) => frame.onPopup(anchor, { kind: 'part', partKind: frame.kind }),
+    onDone: frame.onDone
   };
 }
 

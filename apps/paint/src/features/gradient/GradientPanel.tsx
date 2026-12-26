@@ -1,4 +1,5 @@
 import { For, Show } from 'solid-js';
+import { ScrubNumber } from '../../shared/ui/ScrubNumber';
 import panelStyles from '../../shared/ui/ToolPanel.module.css';
 import { gradientKinds, gradientPresets, gradientRepeats, type GradientSettings } from './createGradient';
 import gradientStyles from './Gradient.module.css';
@@ -74,18 +75,16 @@ export function GradientPanel(props: {
           <option value="classic">Classic</option>
         </select>
       </label>
-      <label class={panelStyles.range}>
-        <span>
-          Opacity
-          <output>{Math.round(props.settings.opacity * 100)}%</output>
-        </span>
-        <input
-          aria-label="Gradient opacity"
-          type="range"
+      <label class={panelStyles.number}>
+        Opacity
+        <ScrubNumber
+          label="Gradient opacity"
           min={1}
           max={100}
+          unit="%"
           value={Math.round(props.settings.opacity * 100)}
-          onInput={(event) => props.onChange({ opacity: event.currentTarget.valueAsNumber / 100 })}
+          onInput={(percent) => props.onChange({ opacity: percent / 100 })}
+          onChange={(percent) => props.onChange({ opacity: percent / 100 })}
         />
       </label>
       <Show when={!props.compact}>

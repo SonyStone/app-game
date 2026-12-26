@@ -225,7 +225,7 @@ it('hides the look chooser for an invalid value record', () => {
     span: { columns: 2, rows: 1 },
     [partData]: { record: { kind: 'value:size', cell: 'invalid' }, invalid: true }
   };
-  renderOwned(() => <LookChooser part={part} onLook={vi.fn()} />);
+  renderOwned(() => <LookChooser part={part} onLook={vi.fn()} onDone={vi.fn()} />);
   expect(document.querySelector('button')).toBeNull();
 });
 
