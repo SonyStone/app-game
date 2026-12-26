@@ -126,7 +126,7 @@ test('free multi-tile marquee block stays rigid across portrait rotation and ren
   );
 
   // Switch corners to round and verify a 3-column free island has no semicircle bulge on flat edges.
-  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
   await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await page.locator('[data-corners="round"]').click();
   await page.getByRole('button', { name: 'Close', exact: true }).click();
