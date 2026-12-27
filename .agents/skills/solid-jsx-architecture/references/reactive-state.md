@@ -4,7 +4,7 @@ Examples illustrate the stated requirements, not universal syntax rules. Imports
 
 ### Reset editable state from its reactive source
 
-Context: an editor remains mounted when its image changes. Zoom and selection reset on a different image ID; a grid preference persists. Replacing the image object or its URL with the same ID should preserve edits. `Rect` is the selection rectangle; `ZoomLevel` and `Percent` are the project's branded numeric types.
+Context: an editor remains mounted when its image changes. Zoom and selection reset on a different image ID; a grid preference persists. Replacing the image object or its URL with the same ID should preserve edits. `Rect` is the selection rectangle; `ZoomLevel` and `Percent` are branded numeric types.
 
 **BAD**
 
@@ -57,7 +57,7 @@ function createZoom(initialValue: MaybeAccessor<number> = 1) {
 
 Reading `props.image` directly in the signal's source instead ties resets to object replacement. Even reading `props.image.id` directly can track the parent object; the memo creates an equality boundary on the ID. Choose object identity instead when each replacement is intentionally a new session.
 
-See [Solid's avoid-unnecessary-effects guide](https://v2.solidjs.com/guides/avoid-unnecessary-effects) for writable derivations and effect boundaries. Effects remain appropriate for driving imperative systems from reactive state.
+See [Solid's avoid-unnecessary-effects guide](https://docs.solidjs.com/guides/avoid-unnecessary-effects) for writable derivations and effect boundaries. Effects remain appropriate for driving imperative systems from reactive state.
 
 ### Expose replaceable store collections through projections
 

@@ -7,7 +7,13 @@ description: 'Use when implementing, refactoring, reviewing, or fixing SolidJS c
 
 Keep application composition visible in JSX. Give state, operations, and reusable behavior focused APIs. Choose boundaries from what the code does, not component names or file length.
 
-For Solid 2 API semantics, reactive scheduling, ownership, and async boundaries, use [solid2](../solid2/SKILL.md). This skill describes the project's architectural preferences.
+This skill holds architectural preferences for Solid 2. API semantics come from the installed release, which ships its own agent documentation. Paths below are inside `node_modules`, resolved from the package you are editing; in a workspace that may be the package's own `node_modules`:
+
+- `solid-js/skills/solid-2.0/SKILL.md`: primer on reads, writes, effects, and Solid 1 habits. Read it before writing Solid 2 code.
+- `solid-js/CHEATSHEET.md`: exact signatures and forms, including async, actions, and SSR. Some releases ship only this file and the diagnostics.
+- `solid-js/skills/reactivity-diagnostics/SKILL.md`: one section per `[CODE]` printed in development.
+- `@solidjs/web/skills/server-components/SKILL.md`: server components.
+- <https://docs.solidjs.com/llms.txt>: index of guides and the Router, Meta, and Vite references, which the packages do not bundle.
 
 Read the linked examples only for the decisions being made. Reuse material already read; reopen only missing sections or changed files.
 
@@ -37,9 +43,9 @@ When choosing factory/component boundaries or render-prop placement, read [compo
 
 - Use context to coordinate the parts of a reusable compound widget. A menu root owns open state, focus coordination, and item registration; its trigger, content, and items consume that context. Each menu instance has its own scope. The caller still chooses and arranges menu items through children.
 
-- Providers can also scope a real shared resource, such as one GPU device or connection used by a subtree. Name context accessors `use*` (`useMenu()`). Keep unrelated application state out of a widget's context.
+- Providers can also scope a real shared resource, such as one GPU device or connection used by a subtree. Name context accessors `use*` (`useMenu()`); a context without a default already throws outside its provider, so the accessor needs no check of its own. Keep unrelated application state out of a widget's context.
 
-- Use a small ref API when a parent needs commands such as open, close, or focus while the component owns its state. Clear the ref on disposal. Invoke ref commands from a handler, `onClick={() => menuRef()?.open()}`: Solid reads event-handler expressions once at creation, so `onClick={menuRef()?.open}` binds `undefined` before the ref is set. When the parent must determine the current state, expose controlled props and use a compatible `@solid-primitives/controlled-signal` API to support controlled and uncontrolled usage. Both modes can share the same internal context.
+- Use a small ref API when a parent needs commands such as open, close, or focus while the component owns its state. Publish the ref from `onSettled` and clear it in the returned cleanup: writing the parent's signal from the component body throws in Solid 2. Invoke ref commands from a handler, `onClick={() => menuRef()?.open()}`: Solid reads event-handler expressions once at creation, so `onClick={menuRef()?.open}` binds `undefined` before the ref is set. When the parent must determine the current state, expose controlled props and use a compatible `@solid-primitives/controlled-signal` API to support controlled and uncontrolled usage. Both modes can share the same internal context.
 
 - Use event channels when independent senders and receivers or multiple subscribers need them. Queue commands before readiness only when delivery is required.
 
@@ -53,11 +59,11 @@ When choosing context, ref commands, or controlled state, read [coordination exa
 
 - Separate persistent intent from a replaceable target. If enabled state must survive element replacement, store that choice and derive `enabled() ? element() : undefined`. If selecting a target fully represents the choice, target presence can be the state. Avoid storing both intent and a manually synchronized derived target.
 
-- Track target replacement and removal through an owned binding or ref utility, such as `<Ref>` from `@solid-primitives/refs` feeding a signal. Native DOM ref callbacks in Solid 2 run without an owner, so effects or `onCleanup` created inside them never dispose; register cleanup in owned setup instead. Disabled behavior should release the listener rather than keep receiving events and immediately return.
+- Track target replacement and removal through an owned binding or ref utility, such as `<Ref>` from `@solid-primitives/refs` feeding a signal created with `{ ownedWrite: true }`. Solid 2 rejects `onCleanup` and new effects inside native DOM ref callbacks; register them in owned setup instead. Disabled behavior should release the listener rather than keep receiving events and immediately return.
 
 - Factories and components own their resources under Solid's owner. Specify which inputs update resources and which require remounting. Close old resources before replacements, cancel pending work, and release late results. Keep JSX mounting explicit; factories and event handlers must not secretly mount component trees.
 
-- Reserve `createRoot` for runtime entry points or explicitly independent lifetimes. Workers need their own compatible JSX runtime and owner, with a disposer invoked on cooperative shutdown. Forced termination does not run cleanup. Bridge messages to local reactive state.
+- Reserve `createRoot` for runtime entry points or explicitly independent lifetimes. A root created under an owner is disposed with that owner; use `runWithOwner(null, () => createRoot(...))` when it must outlive it. Workers need their own compatible JSX runtime and owner, with a disposer invoked on cooperative shutdown. Forced termination does not run cleanup. Bridge messages to local reactive state.
 
 When binding behavior to replaceable elements or separating target presence from persistent intent, read [participation examples](references/participation.md).
 
@@ -77,7 +83,9 @@ When changing reset dependencies or exposing replaceable store collections, read
 
 ## Implementation checks
 
-- Match the installed Solid version, including effect cleanup, store setters, and projections. Use [solid-primitives](../solid-primitives/SKILL.md) before writing custom reactive infrastructure, as required by the project's `AGENTS.md`.
+- Match the installed Solid version, including effect cleanup, store setters, and projections. When documentation and behavior disagree, the installed types and runtime source decide; report the mismatch instead of upgrading dependencies.
+
+- Before writing or keeping manual reactive forwarding, synchronized derived state, or resource-lifetime machinery, look for a built-in Solid API, then for a primitive through [solid-primitives](../solid-primitives/SKILL.md). Judge a replacement by what callers need: reactive reads, callback identity, ownership, and cancellation.
 
 - For render scenes, expose drawing elements through JSX and separate preparation from drawing. Check `jsx-tokenizer`, `context`, and `refs` before writing custom infrastructure.
 

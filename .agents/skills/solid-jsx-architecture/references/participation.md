@@ -31,7 +31,7 @@ import { createEventListener } from '@solid-primitives/event-listener';
 import { Ref } from '@solid-primitives/refs';
 
 const { zoom, zoomIn, zoomOut } = createZoom();
-const [image, setImage] = createSignal<Element>();
+const [image, setImage] = createSignal<Element | undefined>(undefined, { ownedWrite: true });
 const [wheelEnabled, setWheelEnabled] = createSignal(false);
 const wheelTarget = createMemo(() => (wheelEnabled() ? image() : undefined));
 
@@ -67,4 +67,4 @@ return (
 );
 ```
 
-`Ref` from `@solid-primitives/refs` reports the current child element or `undefined` when absent. `createEventListener` accepts an accessor target: it removes listeners from the previous target when the accessor changes, attaches nothing for `undefined`, and removes everything on disposal. The explicit `{ wheel: WheelEvent }` event map is needed because `Element`'s event map has no `wheel` entry. The application keeps the wheel-to-zoom decision beside the target choice. `<Show>` around the listener setup is another valid lifetime boundary; it is unnecessary when target absence already expresses detachment.
+`Ref` from `@solid-primitives/refs` reports the current child element or `undefined` when absent. It reports removal from its cleanup, which counts as an owned scope, so without `ownedWrite` the setter throws in development when the viewer unmounts. `createEventListener` accepts an accessor target: it removes listeners from the previous target when the accessor changes, attaches nothing for `undefined`, and removes everything on disposal. The explicit `{ wheel: WheelEvent }` event map is needed because `Element`'s event map has no `wheel` entry. The application keeps the wheel-to-zoom decision beside the target choice. `<Show>` around the listener setup is another valid lifetime boundary; it is unnecessary when target absence already expresses detachment.

@@ -43,6 +43,18 @@
       "skillPath": "skills/caveman-stats/SKILL.md",
       "computedHash": "47ce2de3d6cb39a75047b5c962e4eb3da15594e7397c94103e9a104d42626553"
     },
+    "solid-jsx-architecture": {
+      "source": "SonyStone/solid-skills",
+      "sourceType": "github",
+      "skillPath": "skills/solid-jsx-architecture/SKILL.md",
+      "computedHash": "9f3c02c1fb4f91b27a282ca5ac414296505c9b00f5298c59c46de7c2cc991fd6"
+    },
+    "solid-primitives": {
+      "source": "SonyStone/solid-skills",
+      "sourceType": "github",
+      "skillPath": "skills/solid-primitives/SKILL.md",
+      "computedHash": "5bbc4e92b9e556f4196e155a430e4f572352f98b7940a027db5520c8651b5b8a"
+    },
     "typegpu": {
       "source": "software-mansion-labs/skills",
       "sourceType": "github",

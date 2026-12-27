@@ -90,13 +90,15 @@ function MenuItem(props: { onSelect: () => void; children: JSX.Element }) {
   const { close } = useMenu();
 
   function select() {
+    onFlush(close);
     props.onSelect();
-    close();
   }
 
   return <button role="menuitem" onClick={select}>{props.children}</button>;
 }
 ```
+
+Solid 2 lands writes from one handler together. If `onSelect` starts async work such as a navigation, a plain `close()` waits for it and the menu stays open; `onFlush` closes it right away.
 
 Context belongs here because the components implement one coordinated widget. The caller still assembles the actions. This differs from grouping unrelated screen consumers under a state provider.
 
@@ -133,6 +135,17 @@ return (
     <Menu ref={setMenuRef}>{items}</Menu>
   </>
 );
+```
+
+`Menu` publishes the commands after it settles. Calling `props.ref` in the component body would write the parent's signal inside an owned scope, which throws in Solid 2:
+
+```tsx
+// Inside Menu; the prop is ref?: (ref: MenuRef | undefined) => void.
+onSettled(() => {
+  props.ref?.({ open: () => setOpen(true), close: () => setOpen(false) });
+
+  return () => props.ref?.(undefined);
+});
 ```
 
 If the parent actually needs to determine the current open state, the controlled value/change API is appropriate. Inside `Menu`, use the controlled-signal primitive instead of manually synchronizing internal and external signals:

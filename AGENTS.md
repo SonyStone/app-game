@@ -27,7 +27,9 @@ When implementing features, fixing bugs, or refactoring SolidJS code, read these
 
 - `.agents/skills/solid-primitives/SKILL.md` to reuse Solid Primitives before writing custom reactive infrastructure.
 - `.agents/skills/solid-jsx-architecture/SKILL.md` for component, factory, context, and resource-lifetime boundaries.
-- `.agents/skills/solid2/SKILL.md` for Solid 2 API semantics; open only the bundled pages the task needs.
+- `node_modules/solid-js/skills/solid-2.0/SKILL.md` for Solid 2 API semantics, shipped with the installed version; look up exact forms in `node_modules/solid-js/CHEATSHEET.md`.
+
+The first two are installed from [SonyStone/solid-skills](https://github.com/SonyStone/solid-skills). Change them there, then run `npx skills update` here.
 
 ### Simplification preference
 
