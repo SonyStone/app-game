@@ -9,7 +9,7 @@ Keep application composition visible in JSX. Choose boundaries from what the cod
 
 This skill holds architectural preferences for Solid 2. API semantics come from the installed release, which ships its own agent documentation. Paths below are inside `node_modules`, resolved from the package you are editing; in a workspace that may be the package's own `node_modules`:
 
-- Before writing Solid 2 code, read the primer `solid-js/skills/solid-2.0/SKILL.md`. Prereleases may lack it; read `solid-js/CHEATSHEET.md` instead.
+- Before writing Solid 2 code, read the primer `solid-js/skills/solid-2.0/SKILL.md`.
 - Before using an unfamiliar signature, async computation, action, or SSR API, read its section in `solid-js/CHEATSHEET.md`.
 - When development prints a `[CODE]`, find its section in `solid-js/skills/reactivity-diagnostics/SKILL.md`.
 - For server components, read `@solidjs/web/skills/server-components/SKILL.md`.
@@ -59,11 +59,11 @@ When choosing context, ref commands, or controlled state, read [coordination exa
 
 - Separate persistent intent from a replaceable target. If enabled state must survive element replacement, store that choice and derive `enabled() ? element() : undefined`. If selecting a target fully represents the choice, target presence can be the state. Avoid storing both intent and a manually synchronized derived target.
 
-- Track target replacement and removal through an owned binding or ref utility, such as `<Ref>` from `@solid-primitives/refs` feeding a signal created with `{ ownedWrite: true }`. Solid 2 rejects `onCleanup` and new effects inside native DOM ref callbacks; register them in owned setup instead. For a binding on a native element, hold the element in a signal: `const [el, setEl] = createSignal<HTMLElement>()`, `ref={setEl}`, `createEventListener(el, …)`. An accessor over a plain `let` ref silently misses an element mounted or replaced later, and before `event-listener` 3.0.2 it never attaches at all. A signal set by a native ref keeps a removed element; use `<Ref>` when absence matters. Disabled behavior should release the listener rather than keep receiving events and immediately return.
+- Hold a bound element in a signal, so the binding follows replacement. For an element you render, set it with a native ref: `const [el, setEl] = createSignal<HTMLElement>()`, `ref={setEl}`, `createEventListener(el, …)`. A native ref keeps the last element after removal. When removal must detach the binding while its owner stays mounted, as for a tooltip under `<Show>`, or when the element comes from `children`, wrap it in `<Ref>` from `@solid-primitives/refs` and create the signal with `{ ownedWrite: true }`: `<Ref>` writes during cleanup and throws without it. An accessor over a plain `let` ref silently misses an element mounted or replaced later, and before `event-listener` 3.0.2 it never attaches at all. Solid 2 rejects `onCleanup` and new effects inside native ref callbacks; register them in owned setup instead. Disabled behavior should release the listener rather than keep receiving events and immediately return.
 
 - Factories and components own their resources under Solid's owner. Specify which inputs update resources and which require remounting. Close old resources before replacements, cancel pending work, and release late results. An async `createMemo` cleans up its committed run only after the replacement settles, so a resource that needs exclusive access must be closed explicitly first. Keep JSX mounting explicit; factories and event handlers must not secretly mount component trees.
 
-- Reserve `createRoot` for runtime entry points or explicitly independent lifetimes. A root created under an owner is disposed with that owner; use `runWithOwner(null, () => createRoot(...))` when it must outlive it. Workers need their own compatible JSX runtime and owner, with a disposer invoked on cooperative shutdown. Forced termination does not run cleanup. Bridge messages to local reactive state.
+- Reserve `createRoot` for runtime entry points or explicitly independent lifetimes. A root created under an owner is disposed with that owner; use `runWithOwner(null, () => createRoot(...))` when it must outlive it. A worker that only computes needs no Solid: post progress and results, write them to local signals, and terminate it on cleanup. A worker that runs Solid code needs its own owner, and a compatible JSX runtime if it renders JSX, with a disposer invoked on cooperative shutdown; forced termination does not run cleanup. Bridge messages to local reactive state.
 
 When binding behavior to replaceable elements or separating target presence from persistent intent, read [participation examples](references/participation.md).
 
@@ -71,7 +71,7 @@ When binding behavior to replaceable elements or separating target presence from
 
 - Derive observations instead of synchronizing copies. Tie resets to the dependency that invalidates the state.
 
-- In Solid 2, prefer function-form `createSignal` or `createStore` for editable state that resets from a reactive source. Keep this dependency in the state declaration instead of relaying resets through an effect. Select the reset key deliberately: if only an entity ID should reset edits, derive that ID with `createMemo` so replacing the entity object with the same ID preserves them, and read initial values taken from the entity inside `untrack`. A tracked read of any entity field resets the edits on every replacement.
+- In Solid 2, prefer function-form `createSignal` or `createStore` for editable state that resets from a reactive source. Keep this dependency in the state declaration instead of relaying resets through an effect. Select the reset key deliberately: if only an entity ID should reset edits, derive that ID with `createMemo` so replacing the entity object with the same ID preserves them, and read initial values taken from the entity inside `untrack`. A tracked read of any entity field resets the edits on every replacement. When async data reads the same key, render it under `<Loading on={id()}>`: under a plain `<Loading>`, the key change and the reset wait for the load, and edits made meanwhile stay invisible and are then overwritten.
 
 - When a factory returns collections from a store whose arrays get replaced, wrap each in `createProjection(() => snapshot.messages, [])`. Returning `snapshot.messages` directly hands out the current array, which goes stale after the next replacement. Projections are stores, not accessors: pass `messages={messages}` without a call. A whole store or accessor API remains appropriate when that is the intended contract.
 
@@ -87,6 +87,6 @@ When changing reset dependencies or exposing replaceable store collections, read
 
 - Before writing or keeping manual reactive forwarding, synchronized derived state, or resource-lifetime machinery, look for a built-in Solid API, then for a primitive through [solid-primitives](../solid-primitives/SKILL.md). Judge a replacement by what callers need: reactive reads, callback identity, ownership, and cancellation.
 
-- For render scenes, expose drawing elements through JSX and separate preparation from drawing. Check `jsx-tokenizer`, `context`, and `refs` before writing custom infrastructure.
+- For render scenes, expose drawing elements through JSX and separate preparation from drawing. Check `jsx-tokenizer`, `context`, and `refs` before writing custom infrastructure. Declare shapes that may sit inside a context provider with `createObjectToken`; `createToken` shapes are dropped there.
 
 - Verify changed reactive behavior: updates, target replacement/removal, cancellation, late completion, and disposal. For collections, check replacement through the returned API. For scenes, check dynamic insertion/removal and draw order.

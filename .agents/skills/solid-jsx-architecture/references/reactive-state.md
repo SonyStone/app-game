@@ -38,6 +38,8 @@ const [selection, setSelection] = createSignal<Rect | undefined>(() => {
 const [showGrid, setShowGrid] = createSignal(false);
 ```
 
+If the viewer also loads data by `imageId()`, render that data under `<Loading on={imageId()} fallback={…}>`. Under a plain `<Loading>`, the viewer keeps showing the previous image until the load finishes, and zoom clicks made during it are lost. Progress of the pending work, reset the same way, stays frozen for the same reason.
+
 When the initial value comes from the entity, as in an edit form, read it inside `untrack`. A tracked `props.user.name` would follow every replacement of `props.user` and wipe the edits, whatever the memo does:
 
 ```tsx

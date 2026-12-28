@@ -96,7 +96,7 @@ function MenuItem(props: { onSelect: () => void; children: JSX.Element }) {
 }
 ```
 
-Solid 2 lands writes from one handler together. If `onSelect` writes state that an async computation depends on, such as a navigation, a plain `close()` waits for that computation and the menu stays open; `onFlush(close)` lets the menu close independently. Prereleases may not export `onFlush`; there, call `close()`, then `flush()`, then `props.onSelect()`.
+Solid 2 lands writes from one handler together. If `onSelect` writes state that an async computation depends on, such as a navigation, a plain `close()` waits for that computation and the menu stays open; `onFlush(close)` lets the menu close independently.
 
 Context belongs here because the components implement one coordinated widget. The caller still assembles the actions.
 
