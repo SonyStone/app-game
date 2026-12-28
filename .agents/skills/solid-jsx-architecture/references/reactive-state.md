@@ -1,7 +1,5 @@
 # Reactive state and public contracts
 
-Examples illustrate the stated requirements, not universal syntax rules. Imports and unrelated implementation are omitted. Helper names do not require matching abstractions in another application.
-
 ### Reset editable state from its reactive source
 
 Context: an editor remains mounted when its image changes. Zoom and selection reset on a different image ID; a grid preference persists. Replacing the image object or its URL with the same ID should preserve edits. `Rect` is the selection rectangle; `ZoomLevel` and `Percent` are branded numeric types.
@@ -39,6 +37,21 @@ const [selection, setSelection] = createSignal<Rect | undefined>(() => {
 });
 const [showGrid, setShowGrid] = createSignal(false);
 ```
+
+When the initial value comes from the entity, as in an edit form, read it inside `untrack`. A tracked `props.user.name` would follow every replacement of `props.user` and wipe the edits, whatever the memo does:
+
+```tsx
+const userId = createMemo(() => props.user.id);
+const [draft, setDraft] = createStore(
+  () => {
+    userId();
+    return untrack(() => ({ name: props.user.name, email: props.user.email }));
+  },
+  { name: '', email: '' }
+);
+```
+
+`untrack` is intentional here: a later version of the same user must not overwrite the draft. `createSignal(fn)` takes the same shape for a single field.
 
 The zoom factory accepts a value or a reactive source. `access` and `MaybeAccessor` come from `@solid-primitives/utils`:
 
@@ -100,6 +113,14 @@ const participants = createProjection(() => snapshot.participants, []);
 return { error, ready, messages, participants, send };
 ```
 
+Projecting a store branch follows a replacement without matching items, so fresh objects recreate their `<For>` rows even when the IDs are the same. To keep those rows, reconcile in the setter instead of assigning the array:
+
+```tsx
+setSnapshot((state) => {
+  reconcile(nextMessages, 'id')(state.messages);
+});
+```
+
 The caller receives collections, not accessor functions:
 
 ```tsx
@@ -119,3 +140,5 @@ return (
 ```
 
 `createConnection` owns transport setup, room replacement, cleanup, and updates to the snapshot. `MessageList` and `ParticipantList` only display data; `MessageComposer` owns its draft and invokes `send`. No connection component is required solely because setup and cleanup exist. Use a branded room identifier in the connection API.
+
+This shape is for a long-lived connection. Load request/response data with an async `createMemo` under `<Loading>` and `<Errored>`.

@@ -1,7 +1,5 @@
 # Context and coordination
 
-Examples illustrate the stated requirements, not universal syntax rules. Imports and unrelated implementation are omitted. Helper names do not require matching abstractions in another application.
-
 ### Remove forwarding layers before introducing context
 
 Context: an image editor draws annotations. `AnnotationLayout` positions children in image coordinates. `AnnotationLabel` compensates for zoom to keep text readable. `DragHandle` converts pointer movement to image coordinates and reports the new position. These components have reusable behavior; an intermediate annotation wrapper only assembles them.
@@ -41,7 +39,7 @@ return (
 );
 ```
 
-An item has `id`, `text`, `position`, and `onMove(id, position)`. The children receive a reactive scalar prop and read `props.zoom`; they do not receive zoom commands or call `props.zoom()`.
+`annotations` is a store array, so a move updates `position` in place and keeps the row being dragged. An item has `id`, `text`, `position`, and `onMove(id, position)`. The children receive a reactive scalar prop and read `props.zoom`; they do not receive zoom commands or call `props.zoom()`.
 
 ### Use context inside a compound widget
 
@@ -98,9 +96,9 @@ function MenuItem(props: { onSelect: () => void; children: JSX.Element }) {
 }
 ```
 
-Solid 2 lands writes from one handler together. If `onSelect` starts async work such as a navigation, a plain `close()` waits for it and the menu stays open; `onFlush` closes it right away.
+Solid 2 lands writes from one handler together. If `onSelect` writes state that an async computation depends on, such as a navigation, a plain `close()` waits for that computation and the menu stays open; `onFlush(close)` lets the menu close independently. Prereleases may not export `onFlush`; there, call `close()`, then `flush()`, then `props.onSelect()`.
 
-Context belongs here because the components implement one coordinated widget. The caller still assembles the actions. This differs from grouping unrelated screen consumers under a state provider.
+Context belongs here because the components implement one coordinated widget. The caller still assembles the actions.
 
 ### Distinguish external commands from state ownership
 
@@ -116,14 +114,19 @@ const [open, setOpen] = createSignal(false);
 return (
   <>
     <button onClick={() => setOpen(true)}>Open actions</button>
-    <Menu open={open()} onOpenChange={setOpen}>{items}</Menu>
+    <Menu open={open()} onOpenChange={setOpen}>
+      <MenuTrigger>Actions</MenuTrigger>
+      <MenuContent>
+        <MenuItem onSelect={save}>Save</MenuItem>
+      </MenuContent>
+    </Menu>
   </>
 );
 ```
 
 **GOOD**
 
-The menu owns its state and exposes commands through a ref. Here `items` is the caller's JSX containing the menu trigger, content, and actions. The handler reads `menuRef()` at click time; Solid evaluates `onClick={...}` once, so `onClick={menuRef()?.open}` would bind `undefined` before `Menu` sets the ref.
+The menu owns its state and exposes commands through a ref. The handler reads `menuRef()` at click time. Write the children inside `<Menu>`: JSX stored in a variable beforehand, such as `const items = <MenuContent>…</MenuContent>`, runs outside the menu's provider and throws.
 
 ```tsx
 type MenuRef = { open: () => void; close: () => void };
@@ -132,7 +135,12 @@ const [menuRef, setMenuRef] = createSignal<MenuRef>();
 return (
   <>
     <button onClick={() => menuRef()?.open()}>Open actions</button>
-    <Menu ref={setMenuRef}>{items}</Menu>
+    <Menu ref={setMenuRef}>
+      <MenuTrigger>Actions</MenuTrigger>
+      <MenuContent>
+        <MenuItem onSelect={save}>Save</MenuItem>
+      </MenuContent>
+    </Menu>
   </>
 );
 ```

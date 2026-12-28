@@ -1,7 +1,5 @@
 # Participation and lifetime
 
-Examples illustrate the stated requirements, not universal syntax rules. Imports and unrelated implementation are omitted. Helper names do not require matching abstractions in another application.
-
 ### Derive a replaceable target from persistent intent
 
 Context: wheel zoom can be enabled or disabled. The image element can be replaced while that choice remains enabled. The wheel listener must be non-passive so it can call `preventDefault`.

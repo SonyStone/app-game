@@ -1,7 +1,5 @@
 # Composition and factories
 
-Examples illustrate the stated requirements, not universal syntax rules. Imports and unrelated implementation are omitted. Helper names do not require matching abstractions in another application.
-
 ### Extract an operation, keep the screen composition
 
 Context: one image viewer has zoom buttons and a percentage display. Their grouping has no independent interaction behavior. Zooming has its own commands, step size, and derived percentage.
@@ -65,7 +63,7 @@ function createZoom() {
 }
 ```
 
-The useful extraction is the zoom operation, even though it is small. Branded zoom and percentage types can refine this API according to the project's conventions; their construction is omitted here.
+Branded zoom and percentage types can refine this API according to the project's conventions; their construction is omitted here.
 
 ### Expose placement while owning behavior
 
@@ -93,4 +91,4 @@ The component internally chooses the main actions. Adding an action requires edi
 </LanguageMenu>
 ```
 
-The render prop provides a trigger element with its behavior attached. The caller chooses placement and surrounding content. This is a composition decision, not a component created just to expose local state.
+The render prop provides a trigger element with its behavior attached. The caller chooses placement and surrounding content.

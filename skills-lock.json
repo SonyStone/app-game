@@ -47,13 +47,13 @@
       "source": "SonyStone/solid-skills",
       "sourceType": "github",
       "skillPath": "skills/solid-jsx-architecture/SKILL.md",
-      "computedHash": "9f3c02c1fb4f91b27a282ca5ac414296505c9b00f5298c59c46de7c2cc991fd6"
+      "computedHash": "d78cc12925949a97f14ea397547d7dcbb4cea305db5afacd5a3ce1aef5218d5c"
     },
     "solid-primitives": {
       "source": "SonyStone/solid-skills",
       "sourceType": "github",
       "skillPath": "skills/solid-primitives/SKILL.md",
-      "computedHash": "5bbc4e92b9e556f4196e155a430e4f572352f98b7940a027db5520c8651b5b8a"
+      "computedHash": "b024d75679171ea867791e4c776f877d12ce91c28938a994f56c0ea68e4ba9ea"
     },
     "typegpu": {
       "source": "software-mansion-labs/skills",
