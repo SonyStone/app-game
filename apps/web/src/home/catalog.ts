@@ -2,7 +2,7 @@ import { countPages, type FolderGroups, type Routes } from '@app-game/app-router
 import { escyRoutes } from '@app-game/ecsy-pages/routes';
 import { mathRoutes } from '@app-game/math-examples/routes';
 import { oglRoutes } from '@app-game/ogl-examples/routes';
-import { paintRoutes } from '@app-game/paint-examples/routes';
+import { paintFolderGroups, paintRoutes } from '@app-game/paint-examples/routes';
 import { phaserRoutes } from '@app-game/phaser-examples/routes';
 import { threeRoutes } from '@app-game/three-examples';
 import { twglRoutes } from '@app-game/twgl-examples/routes';
@@ -54,6 +54,7 @@ import greasePencilPreview from '../previews/grease-pencil.webp?url';
 import nightDefensePreview from '../previews/night-defense.webp?url';
 import paintDemoFillPreview from '../previews/pages/paint/demo-fill.webp?url';
 import paintDesktopPreview from '../previews/pages/paint/desktop.webp?url';
+import paintProcreatePreview from '../previews/pages/paint/procreate.webp?url';
 import paintDeckPreview from '../previews/paint-deck.webp?url';
 import paintDialPreview from '../previews/paint-dial.webp?url';
 import paintGlassPreview from '../previews/paint-glass.webp?url';
@@ -88,7 +89,7 @@ export type Project = {
   icon: string;
   art?: string;
   previews?: string[];
-  /** The hub route of a folder; its pages are counted from it. */
+  /** The hub route of a folder; its pages are counted from it and live under its path, which `href` may differ from. */
   folder?: Routes;
   /** How an opened folder groups its pages; one untitled group of the hub's pages when absent. */
   folderGroups?: FolderGroups;
@@ -123,19 +124,28 @@ export const catalog: ProjectGroup[] = [
       {
         href: String(paintRoutes.path),
         name: 'Paint',
-        sources: ['apps/paint', 'packages/paint-examples', 'packages/paint-core'],
+        sources: ['apps/paint', 'packages/paint-core'],
         icon: paletteIcon,
-        art: paintStillLifeArt,
+        art: paintStillLifeArt
+      },
+      {
+        // Paint itself opens at once; its other interfaces, demos and experiments open from this folder.
+        href: `${String(paintRoutes.path)}/variants`,
+        name: 'Paint variants',
+        sources: ['apps/paint-lab', 'packages/paint-examples'],
+        icon: paletteIcon,
         previews: [
-          paintStillLifeArt,
           paintGlassPreview,
           paintDialPreview,
           paintDeckPreview,
           paintHudPreview,
           paintPiePreview,
           paintDemoFillPreview,
-          paintDesktopPreview
-        ]
+          paintDesktopPreview,
+          paintProcreatePreview
+        ],
+        folder: paintRoutes,
+        folderGroups: paintFolderGroups
       },
       {
         href: '/solid-svg-editor',

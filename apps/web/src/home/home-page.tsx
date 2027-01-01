@@ -162,6 +162,7 @@ export default function HomePage() {
                         </Show>
                         <InlineFolder
                           path={split().folder.href}
+                          pagesPath={String(split().folder.folder!.path)}
                           title={split().folder.name}
                           hue={accent}
                           muted={group.id === 'archive'}
@@ -228,6 +229,7 @@ const accent = 255;
 
 const sizes: Record<string, TileSize> = {
   Paint: 'hero',
+  'Paint variants': 'wide',
   'Solid SVG Editor': 'wide',
   'GPU Text Rendering': 'wide',
   'ABR Viewer': 'medium',

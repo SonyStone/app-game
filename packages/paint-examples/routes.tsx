@@ -1,25 +1,25 @@
-import { Thumbnail, type FolderGroups, type Routes } from '@app-game/app-router';
+import { FolderIndex, Thumbnail, type FolderGroups, type Routes } from '@app-game/app-router';
 import multitouchThumbnail from '@app-game/hammer-examples/thumbnail.png';
 import { nativeShell } from '@app-game/paint/native-shell';
 import { featureDemos, paintVariants, type PaintVariant } from '@app-game/paint-lab/variants';
 import { Ripple } from '@app-game/ui-components/ripple';
 
-import { For, lazy } from 'solid-js';
+import { lazy } from 'solid-js';
 import texturesViewThumbnail from './thumbnail/chrome_2024-06-13_07-04-13.png?url';
 
 export const rendererRoutes: Routes[] = [];
 
 /** Complete Paint programs that share one drawing session and differ in UI; see `paintVariants`. */
-export const variantRoutes: Routes[] = paintVariants.map((variant) => variantRoute(variant, 'Paint'));
+export const variantRoutes: Routes[] = paintVariants.map(variantRoute);
 
 /** One Paint feature each, on a drawing of its own; see `featureDemos`. */
-export const demoRoutes: Routes[] = featureDemos.map((demo) => variantRoute(demo, 'Demo'));
+export const demoRoutes: Routes[] = featureDemos.map(variantRoute);
 
 /** Paint's UI parts side by side in their variants and states, to compare and star; see `ComponentCanvas`. */
 export const componentCanvasRoutes: Routes[] = [
   {
     path: '/lego/parts',
-    name: 'Paint · LEGO parts',
+    name: 'LEGO parts',
     Preview: (props) => <Thumbnail href={props.path} name={props.name} />,
     component: lazy(() =>
       import('@app-game/paint/lego-parts').then(({ PartsShowcase }) => ({ default: PartsShowcase }))
@@ -27,7 +27,7 @@ export const componentCanvasRoutes: Routes[] = [
   },
   {
     path: '/components',
-    name: 'Paint · Component canvas',
+    name: 'Component canvas',
     Preview: (props) => <Thumbnail href={props.path} name={props.name} />,
     component: lazy(() =>
       import('@app-game/paint-lab/component-canvas').then(({ ComponentCanvas }) => ({ default: ComponentCanvas }))
@@ -128,7 +128,7 @@ export const restRoutes: Routes[] = [
   },
   {
     path: '/layers-prototype',
-    name: 'Paint · Layers prototype',
+    name: 'Layers prototype',
     Preview: (props) => <Thumbnail href={props.path} name={props.name} />,
     component: lazy(() =>
       import('@app-game/paint-lab/layers-prototype').then(({ LayersPrototype }) => ({ default: LayersPrototype }))
@@ -136,7 +136,7 @@ export const restRoutes: Routes[] = [
   },
   {
     path: '/tile-cluster',
-    name: 'Paint · Tile cluster mockup',
+    name: 'Tile cluster mockup',
     Preview: (props) => <Thumbnail href={props.path} name={props.name} />,
     component: lazy(() =>
       import('@app-game/paint-lab/tile-cluster-mockup').then(({ TileClusterMockup }) => ({ default: TileClusterMockup }))
@@ -144,7 +144,7 @@ export const restRoutes: Routes[] = [
   },
   {
     path: '/puck-gallery',
-    name: 'Paint · Puck gallery',
+    name: 'Puck gallery',
     Preview: (props) => <Thumbnail href={props.path} name={props.name} />,
     component: lazy(() => import('@app-game/paint-lab/puck-gallery').then(({ PuckGallery }) => ({ default: PuckGallery })))
   },
@@ -168,7 +168,10 @@ export const restRoutes: Routes[] = [
   }
 ];
 
-/** The Paint folder's pages: whole Paint programs first, then the parts and experiments they are built from. */
+/**
+ * The pages of the start page's Paint variants folder, which `/paint/variants` opens: whole Paint programs first,
+ * then the parts and experiments they are built from.
+ */
 export const paintFolderGroups: FolderGroups = [
   { title: 'Variants', description: 'one drawing, different UIs', routes: variantRoutes },
   { title: 'Component canvas', description: 'UI parts side by side, to choose', routes: componentCanvasRoutes },
@@ -201,7 +204,7 @@ export const paintRoutes: Routes = {
     },
     {
       path: '/variants',
-      component: PaintVariants
+      component: FolderIndex
     },
     ...variantRoutes,
     ...componentCanvasRoutes,
@@ -213,42 +216,17 @@ export const paintRoutes: Routes = {
 };
 
 /**
- * The route of a Paint variant or feature demo at `/<id>`, named `<prefix> · <name>`. It links back to the Paint
- * experiments, except in the Android shell app, which opens one variant as an app of its own.
+ * The route of a Paint variant or feature demo at `/<id>`. It links back to the Paint variants folder, except in the
+ * Android shell app, which opens one variant as an app of its own.
  */
-function variantRoute(variant: PaintVariant, prefix: string): Routes {
+function variantRoute(variant: PaintVariant): Routes {
   const experimentsHref = nativeShell() ? undefined : '/paint/variants';
   return {
     path: `/${variant.id}`,
-    name: `${prefix} · ${variant.name}`,
+    name: variant.name,
     Preview: (props) => <Thumbnail href={props.path} name={props.name} />,
     component: lazy(() =>
       variant.load().then((Variant) => ({ default: () => <Variant experimentsHref={experimentsHref} /> }))
     )
   };
-}
-
-/** The remaining interfaces and experiments, linked from each embedded studio's Exit button. */
-function PaintVariants() {
-  return (
-    <main style={{ padding: '24px', font: '14px/1.5 system-ui, sans-serif' }}>
-      <h1>Paint variants and experiments</h1>
-      <For each={paintFolderGroups}>
-        {(group) => (
-          <section>
-            <h2>{group.title}</h2>
-            <ul>
-              <For each={group.routes}>
-                {(route) => (
-                  <li>
-                    <a href={`/paint${route.path}`}>{route.name}</a>
-                  </li>
-                )}
-              </For>
-            </ul>
-          </section>
-        )}
-      </For>
-    </main>
-  );
 }

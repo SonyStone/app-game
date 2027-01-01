@@ -30,8 +30,10 @@ export function FolderIndex() {
  * morph; the close button only reports the panel to `onClose`.
  */
 export function InlineFolder(props: {
-  /** The folder's route path, which its pages are under. */
+  /** The folder's own address, which opens it. */
   path: string;
+  /** The route path its pages are under, when that is not the folder's own address. */
+  pagesPath?: string | undefined;
   title: string;
   /** The folder tile's hue, in OKLCH degrees. */
   hue: number;
@@ -88,7 +90,7 @@ export function InlineFolder(props: {
                     {(route, index) => (
                       <RouteTile
                         route={route}
-                        folderPath={props.path}
+                        folderPath={props.pagesPath ?? props.path}
                         folderTitle={props.title}
                         hue={props.hue + ((index() * 47) % 100) - 50}
                         muted={props.muted}

@@ -18,7 +18,7 @@ async function openFolder(page: Page, name: string, path: string) {
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
-  await expect(folderTile(page, 'Paint')).toBeVisible();
+  await expect(folderTile(page, 'Paint variants')).toBeVisible();
 });
 
 test('opens a folder in place at its own address, in place of its tile', async ({ page }) => {
@@ -27,7 +27,7 @@ test('opens a folder in place at its own address, in place of its tile', async (
   await expect(panel(page)).toBeInViewport();
   await expect(panel(page).getByRole('heading', { name: 'WebGL' })).toBeVisible();
   await expect(folderTile(page, 'WebGL')).toHaveCount(0);
-  await expect(folderTile(page, 'Paint')).toBeVisible();
+  await expect(folderTile(page, 'Paint variants')).toBeVisible();
 });
 
 test('Back steps through the folders opened, then closes the last', async ({ page }) => {
@@ -77,6 +77,15 @@ test('Back from a page inside a folder returns to the open folder', async ({ pag
   await page.goBack();
 
   await expect(panel(page)).toHaveAttribute('data-folder-panel', '/math');
+});
+
+test('the Paint variants folder opens pages that live under /paint', async ({ page }) => {
+  await openFolder(page, 'Paint variants', '/paint/variants');
+  await expect(panel(page).locator('a[href="/paint/procreate"]')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Close folder' }).click();
+  await expect(page).toHaveURL('/');
+  await expect(folderTile(page, 'Paint variants')).toBeVisible();
 });
 
 test("tiles inside an open folder keep to the start page's columns", async ({ page }) => {
